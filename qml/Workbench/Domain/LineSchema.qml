@@ -1,4 +1,4 @@
-import QtQuick
+import QtQml
 import Workbench.Models
 import "BindingCatalog.js" as Bindings
 import "MonitorValues.js" as Values

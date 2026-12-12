@@ -114,49 +114,50 @@ function exportTemplates(records) {
             Name:p[0],DataType:p[1],Length:p[2],Access:{RW:"ReadWrite",RO:"ReadOnly",WO:"WriteOnly"}[Catalog.access(p[3])],
             Note:p[4],Address:p[5],SlotId:p[6],Decimals:p[7]||0}))}))}
 }
-function device(d) {
+function device(d,profiles) {
     const transport=String(d.transportKind||"Tcp").toLowerCase()
     if(transport!=="tcp"&&transport!=="serial")throw Error("未知连接方式："+d.transportKind)
     const id=required(d.routeId,"设备 ID"), protocol=required(d.protocolId,"设备协议")
+    const profile=profiles?.[protocol]
     let endpoint
     if(transport==="serial"){
         const parity={none:"N",even:"E",odd:"O",mark:"M",space:"S"}[String(d.parity||"None").toLowerCase()]
         if(!parity)throw Error("串口校验位无效："+id)
         const stop={one:"1",onepointfive:"1.5",two:"2","1":"1","1.5":"1.5","2":"2"}[String(d.stopBits||"1").toLowerCase()]
         if(!stop)throw Error("串口停止位无效："+id)
-        endpoint=required(d.serialPort,"串口")+" · "+(d.baudRate||9600)+" "+(d.dataBits||8)+parity+stop
+        endpoint=required(d.serialPort,"串口")+" · "+(d.baudRate||9600)+" "+(d.dataBits||profile?.bits||8)+parity+stop
     }else{
         let host=required(d.address,"设备地址")
         if(host.includes(":")&&!host.startsWith("["))host="["+host+"]"
-        const port=String(d.port ?? Endpoints.defaultTcpPort(protocol)).trim()
+        const port=String(d.port ?? Endpoints.defaultTcpPort(profile)).trim()
         if(port && !Endpoints.validTcpPort(port))throw Error("TCP 端口无效："+id)
         endpoint=port ? host+":"+Number(port) : host
     }
     const result={id:id,name:d.name||id,protocol:protocol,transport:transport,endpoint:endpoint,station:d.station||"1",
-            order:d.byteOrder||"ABCD",minIoIntervalMs:d.minIoIntervalMs??15}
-    if (protocol==="siemens-s7-1200" || protocol==="siemens-s7-200smart") {
+            order:d.byteOrder||profile?.order||"ABCD",minIoIntervalMs:d.minIoIntervalMs??(transport==="serial"?15:0)}
+    if (profile?.slot>=0) {
         result.rack=d.rack??0
-        result.slot=d.slot??0
+        result.slot=d.slot??profile.slot
     }
     if(d.autoConnect!==undefined)result.autoConnect=d.autoConnect!==false
     if(d.timeoutMs!==undefined)result.timeoutMs=d.timeoutMs
     return result
 }
-function exportDevice(d) {
+function exportDevice(d,profiles) {
     const portPattern=/^([^\s·,]+)(?:\s*[·, ]\s*(\d+)\s+([5-8])([NEOMS])(1\.5|1|2))?$/i
     const endpoint=String(d.endpoint||"").trim(), protocol=d.protocol
-    const serial=d.transport?d.transport.toLowerCase()==="serial":protocol==="raw-serial" || /^(COM\d+\b|\/dev\/)/i.test(endpoint)
-        || (protocol==="modbus-rtu"||protocol==="modbus-ascii")&&!endpoint.includes(":")
+    const profile=profiles?.[protocol]
+    const serial=d.transport?d.transport.toLowerCase()==="serial":Endpoints.prefersSerial(profile,endpoint)
     const row={RouteId:d.id,Name:d.name,ProtocolId:protocol,TransportKind:serial?"Serial":"Tcp",
         Address:"",Port:0,SerialPort:"",BaudRate:0,DataBits:8,Parity:"None",StopBits:"1",
-        Station:String(d.station==="—"?"":d.station??""),ByteOrder:d.order||"ABCD",MinIoIntervalMs:d.minIoIntervalMs??(serial?15:0)}
+        Station:String(d.station==="—"?"":d.station??""),ByteOrder:d.order||profile?.order||"ABCD",MinIoIntervalMs:d.minIoIntervalMs??(serial?15:0)}
     if(serial) {
         const m=portPattern.exec(endpoint)
         if(!m)throw Error(d.name+" · 串口参数无效")
-        row.SerialPort=m[1];row.BaudRate=Number(m[2]||9600);row.DataBits=Number(m[3]||(protocol==="modbus-ascii"?7:8))
+        row.SerialPort=m[1];row.BaudRate=Number(m[2]||9600);row.DataBits=Number(m[3]||profile?.bits||8)
         row.Parity={N:"None",E:"Even",O:"Odd",M:"Mark",S:"Space"}[(m[4]||"N").toUpperCase()];row.StopBits=m[5]||"1"
     }else{
-        const address=Endpoints.tcpFields(protocol,endpoint,"")
+        const address=Endpoints.tcpFields(profile,endpoint,"")
         if(address.error)throw Error(d.name+" · "+address.error)
         row.Address=address.host;row.Port=Number(address.port)
     }
@@ -246,10 +247,10 @@ function lineRecords(records,devices) {
         return Object.assign({},l,{stations:stations,solos:solos,params:params,kpis:customs,stateKey:l.state?.variableId||""})
     })
 }
-function project(pack) {
+function project(pack,profiles) {
     // Materialize QVariantList sequences so the same converter also accepts native JavaScript arrays.
     pack=JSON.parse(JSON.stringify(pack))
-    const devices=list(fields(pack.devices),"设备").map(device)
+    const devices=list(fields(pack.devices),"设备").map(d=>device(d,profiles))
     const variables=list(fields(pack.variables),"变量").map(variable)
     const library=templates(pack.templates)
     const routeIds=new Set(devices.map(d=>d.id)), templateNames=new Map(library.map(t=>[t.id,t.name]))

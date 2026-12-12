@@ -1,6 +1,8 @@
 #include "modbuscodec.h"
 #include "plcprotocol.h"
 #include "workbenchruntime.h"
+#include "fieldservice.h"
+#include "fieldscheduler.h"
 #include <QSignalSpy>
 #include <QProcess>
 #include <QScopeGuard>
@@ -39,6 +41,77 @@ class RuntimeTests : public QObject
 {
     Q_OBJECT
 private slots:
+    void largePollingPlanAndGenerationFence()
+    {
+        FieldScheduler scheduler;
+        QVariantList plan;
+        for (int i=0; i<4000; ++i) {
+            plan.append(QVariantMap{{"deviceId","D"},{"address",QString::number(40001+i)},
+                {"key",QString::number(i)},{"poll",true},{"period",60000}});
+        }
+        QSignalSpy reads(&scheduler,&FieldScheduler::readRequested);
+        QSignalSpy samples(&scheduler,&FieldScheduler::pollResult);
+        scheduler.replacePolling(plan,1);
+        scheduler.linkState("D","online");
+        QTRY_COMPARE(reads.size(),1);
+        // In-flight replies from an obsolete project may never populate the new table.
+        scheduler.replacePolling(plan,2);
+        scheduler.complete("D",reads.first()[1].toString(),"read","stale",{});
+        QCOMPARE(samples.size(),0);
+        QTRY_COMPARE(reads.size(),2);
+        QElapsedTimer elapsed;
+        elapsed.start();
+        for (int i=0; i<4000; ++i) {
+            while (reads.size()<i+2 && elapsed.elapsed()<10000)
+                QCoreApplication::processEvents();
+            QCOMPARE(reads.size(),i+2);
+            QCOMPARE(reads.last()[2].toMap().value("key").toInt(),i);
+            scheduler.complete("D",reads.last()[1].toString(),"read","7",{});
+        }
+        QCOMPARE(samples.size(),4000);
+        QCOMPARE(samples.last()[2].toInt(),2);
+        QTest::qWait(10);
+        QCOMPARE(reads.size(),4001);
+    }
+
+    void fieldThreadPollAndResetWhileClientThreadIsBusy()
+    {
+        FieldService service;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QSignalSpy states(&service,&FieldService::deviceStateChanged);
+        QSignalSpy samples(&service,&FieldService::pollResult);
+        QSignalSpy results(&service,&FieldService::variableResult);
+        QSignalSpy notices(&service,&FieldService::pulseNotice);
+        const QVariantMap row{{"deviceId","d"},{"key","v"},{"address","A"},{"access","RW"},{"poll",true},{"period",60000}};
+        service.replacePolling({row},17);
+        service.connectDevice("d",{{"protocol","test-echo-codec"},{"endpoint",QString("127.0.0.1:%1").arg(server.serverPort())}});
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto peer=server.nextPendingConnection();
+        QTRY_VERIFY(!states.isEmpty() && states.last()[1].toString()=="online");
+        QTRY_VERIFY(peer->canReadLine());
+        QCOMPARE(peer->readLine(),QByteArray("1 R A \n"));
+        peer->write("1 25\n");
+        QTRY_COMPARE(samples.size(),1);
+        QCOMPARE(samples.first()[3].toString(),"25");
+        service.pulseVariable("d","client-ticket",row,"1",80);
+        QTRY_VERIFY(peer->canReadLine());
+        QCOMPARE(peer->readLine(),QByteArray("2 W A 1\n"));
+        peer->write("2 1\n");
+        peer->flush();
+        // No event processing in the UI/client thread until the reset arrives.
+        QVERIFY(peer->waitForReadyRead(1500));
+        QCOMPARE(peer->readLine(),QByteArray("3 W A 0\n"));
+        QCOMPARE(results.size(),0);
+        peer->write("3 0\n");
+        QTRY_COMPARE(results.size(),1);
+        QCOMPARE(results.first()[1].toString(),"client-ticket");
+        QVERIFY(results.first()[4].toString().isEmpty());
+        QCOMPARE(notices.size(),1);
+        service.disconnectDevice("d");
+        QTRY_COMPARE(states.last()[1].toString(),"offline");
+    }
+
     void externalCodecRoundTrip()
     {
         WorkbenchRuntime runtime;

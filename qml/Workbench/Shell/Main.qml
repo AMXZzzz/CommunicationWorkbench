@@ -16,9 +16,7 @@ import QtQuick.Layouts
 import QtQuick.Window
 import QtQuick.Dialogs as Dialogs
 import "../Domain/BindingCatalog.js" as Bindings
-import "../Domain/DeviceStatus.js" as Status
 import "../Domain/WebExchange.js" as Exchange
-import "../Domain/MesObservations.js" as Observations
 
 ApplicationWindow {
     id: win
@@ -54,12 +52,19 @@ ApplicationWindow {
     property var runtime: null
     property var remoteAccess: null
     property var appUpdater: null
-    RemoteBridge {
-        id:browserBridge
-        workspace:win; variables:vars; pages:secondary; monitor:fieldMonitor
+    required property var workspace
+    Connections {
+        target:win.workspace
+        function onNotice(message,level,source){win.displayNotice(message,level,source)}
+        function onReloaded(){
+            win.selectedDevice=-1
+            fieldMonitor.resetView()
+            secondary.resetWorkspace()
+        }
+        function onRemoved(index){
+            win.selectedDevice=win.selectedDevice===index?-1:win.selectedDevice>index?win.selectedDevice-1:win.selectedDevice
+        }
     }
-    function remoteRequest(action,args){return browserBridge.dispatch(action,args)}
-    function normalizeRemoteLines(lines){return lineSchema.migrateLines(lines,devicesData,vars.variableRows)}
     property var projectStore: null
     property bool transientPreview: false
     property bool openManualOnStart: false
@@ -68,21 +73,17 @@ ApplicationWindow {
     property string closeAction: "ask"
     property bool realExitRequested: false
     property bool minimizedToTrayFlag: false
-    property bool workspaceReady: false
-    property bool configDirty: false
-    property bool readableProject: true
-    property string saveProblem: ""
-    property var stagedImport: null
-    property var importedAlarmHistory: []
+    readonly property bool workspaceReady:workspace.workspaceReady
+    readonly property bool readableProject:workspace.readableProject
+    readonly property string saveProblem:workspace.saveProblem
     property int removingDevice: -1
-    property bool discardOnClose: false
     property int selectedDevice: -1
     property bool returningToSolo: false
     property string returnContextPage: ""
     property string returnContextLabel: ""
     property string feedback: ""
     readonly property var names: ({mes:"MES 监控",lines:"产线配置",devices:"设备管理",variables:"变量配置",templates:"寄存器模板",log:"通讯日志",settings:"系统设置"})
-    property var devicesData: []
+    readonly property var devicesData:workspace.devicesData
     readonly property int onlineCount: devicesData.filter(d=>d.online).length
     title: names[section] || "通讯调试工具"
     color: t.base
@@ -117,8 +118,10 @@ ApplicationWindow {
     Binding { target: win.sharedToolTip?.background?.border ?? null; property: "color"; value: t.borderStrong }
 
     function showNotice(message, level, source) {
+        workspace.showNotice(message,level,source)
+    }
+    function displayNotice(message,level,source) {
         feedback = message
-        logOnly(message, level, source)
         noticeTimer.restart()
         if (!transientPreview && toastBanner) toastBanner.show(message, level || "INF", source || "")
     }
@@ -134,10 +137,10 @@ ApplicationWindow {
         if (!projectStore) return
         const res = projectStore.quarantineCurrent()
         if (res.error) { showNotice("隔离失败 · " + res.error, "ERR", "工程文件"); return }
-        readableProject = true
-        saveProblem = ""
-        const err = projectStore.save(document(), true)
-        if (err) { saveProblem = err; showNotice("新建空工程失败 · " + err, "ERR", "工程文件"); return }
+        workspace.readableProject = true
+        workspace.saveProblem = ""
+        const err = projectStore.save(workspace.document(), true)
+        if (err) { workspace.saveProblem = err; showNotice("新建空工程失败 · " + err, "ERR", "工程文件"); return }
         showNotice("已将损坏文件隔离至 " + (res.movedTo || "quarantine/") + " 并新建空工程", "WRN", "工程文件")
     }
     function handleGuideJump(guide) {
@@ -151,12 +154,6 @@ ApplicationWindow {
             returnContextLabel = "返回 MES 监控"
         }
     }
-    // Field-project messages also go to the daily log file next to the project.
-    function logOnly(message, level, source) {
-        secondary.record(message,level,source)
-        if(projectStore && !transientPreview)projectStore.appendLog(level || "INF",source || "现场工程",message)
-    }
-    LineSchema { id:lineSchema }
     function updateSolo(lineId, originalId, binding) {
         const line=secondary.lineRecords.find(l=>l.id===lineId)
         if(!line) { showNotice("这条产线已移除，请重新选择产线"); return }
@@ -179,104 +176,6 @@ ApplicationWindow {
         else return
         if(secondary.updateSolos(lineId,solos))showNotice(binding ? "已保存离散设备配置" : "已从产线移除离散设备")
     }
-    function deviceConfig(d) {
-        const copy=Object.assign({},d)
-        delete copy.online; delete copy.state; delete copy.lastError
-        return copy
-    }
-    function document() {
-        const data={format:"CommunicationWorkbench",version:1,devices:devicesData.map(deviceConfig),
-                variables:vars.exportConfig(),lines:secondary.lineRecords,templates:secondary.templateRecords}
-        if(importedAlarmHistory.length)data.importedAlarmHistory=importedAlarmHistory
-        return data
-    }
-    function changed() {
-        if (workspaceReady && projectStore && !transientPreview) { configDirty=true; saveTimer.restart() }
-    }
-    function saveLineRecords(records){
-        if(!projectStore || transientPreview)return ""
-        const data=Object.assign({},document(),{lines:records})
-        const error=readableProject ? projectStore.save(data) : "原工程无法读取，请先导出当前配置"
-        saveProblem=error
-        if(!error){configDirty=false;saveTimer.stop()}
-        return error
-    }
-    function persist() {
-        saveTimer.stop()
-        if (!configDirty || !projectStore || transientPreview) return true
-        const problem=readableProject ? projectStore.save(document()) : "原工程无法读取，可导出当前配置后导入有效工程"
-        if (problem && problem!==saveProblem) showNotice(problem,"ERR","工程文件")
-        saveProblem=problem
-        if(!problem)configDirty=false
-        return !problem
-    }
-    function disconnectAll() {
-        if(runtime) devicesData.forEach(d=>runtime.disconnectDevice(d.id))
-    }
-    function applyDocument(data) {
-        fieldMonitor.resetSession()
-        // Materialize nested QVariantList values as JavaScript arrays for the editable QML models.
-        data=JSON.parse(JSON.stringify(data))
-        importedAlarmHistory=data.importedAlarmHistory || []
-        selectedDevice=-1
-        devicesData=data.devices.map(d=>Object.assign(deviceConfig(d),{online:false,state:"未连接"}))
-        vars.loadConfig(data.variables)
-        secondary.resetWorkspace(lineSchema.migrateLines(data.lines,devicesData,vars.variableRows),data.templates)
-    }
-    function connectSavedDevices() {
-        for(const d of devicesData)if(d.autoConnect!==false && Status.canConnect(d))runtime.connectDevice(d.id,deviceConfig(d))
-    }
-    function updateDevices(records) {
-        const reconnect=[]
-        records=records.map(d=>{
-            const old=devicesData.find(item=>item.id===d.id)
-            if(old && (old.autoConnect!==false)===(d.autoConnect!==false) && ["endpoint","protocol","transport","order","station","rack","slot","timeoutMs","minIoIntervalMs"].every(key=>old[key]===d[key]))
-                return Object.assign({},d,{online:old.online,state:old.state,lastError:old.lastError||""})
-            if(old && runtime && !transientPreview)runtime.disconnectDevice(old.id)
-            if(d.autoConnect!==false)reconnect.push(d)
-            return Object.assign(deviceConfig(d),{online:false,state:"未连接"})
-        })
-        devicesData=records
-        if(!transientPreview && runtime)for(const d of reconnect)runtime.connectDevice(d.id,deviceConfig(d))
-        changed()
-    }
-    function connection(index,open) {
-        if(!runtime || transientPreview) return
-        const d=devicesData[index]
-        if(!d)return
-        if(open!==(d.autoConnect!==false)){
-            devicesData=devicesData.map((record,i)=>i===index?Object.assign({},record,{autoConnect:open}):record)
-            changed()
-        }
-        if(open){if(Status.canConnect(d))runtime.connectDevice(d.id,deviceConfig(d))}
-        else runtime.disconnectDevice(d.id)
-    }
-    function deleteDevice(index=removingDevice,removeVariables=true) {
-        if(index<0 || !devicesData[index])return
-        runtime.disconnectDevice(devicesData[index].id)
-        vars.removeDeviceAt(index,removeVariables)
-        selectedDevice=selectedDevice===index?-1:selectedDevice>index?selectedDevice-1:selectedDevice
-        devicesData=devicesData.filter((_,i)=>i!==index)
-        changed()
-    }
-    function importDocument() {
-        if(!stagedImport)return
-        const data=JSON.parse(JSON.stringify(stagedImport))
-        try {
-            data.lines=lineSchema.migrateLines(data.lines,data.devices,data.variables)
-            const history=Observations.mergeHistory(importedAlarmHistory,data.importedAlarmHistory||[])
-            if(history.length)data.importedAlarmHistory=history
-        } catch(error) {
-            showNotice("导入失败 · "+error.message,"ERR","工程导入");return
-        }
-        const error=projectStore.save(data,true)
-        if(error){showNotice(error,"ERR","工程导入");return}
-        workspaceReady=false;saveTimer.stop();disconnectAll()
-        readableProject=true;configDirty=false;saveProblem=""
-        applyDocument(data);stagedImport=null;workspaceReady=true
-        if(!transientPreview)connectSavedDevices()
-        showNotice("已导入现场工程，并按设备配置连接")
-    }
     Component.onCompleted: {
         if (projectStore) {
             const saved = projectStore.preferences
@@ -286,21 +185,8 @@ ApplicationWindow {
             if (!explicitTheme && !transientPreview && saved.hasTheme)
                 preferredTheme = saved.theme
         }
-        if (projectStore) {
-            const loaded = projectStore.load()
-            readableProject = !loaded.error
-            applyDocument(loaded.project || {devices:[], variables:[], lines:[], templates:[]})
-            if (loaded.error) {
-                saveProblem = loaded.error
-                showNotice("读取现场工程失败 · " + loaded.error, "ERR", "工程文件")
-            } else if (loaded.missing && !transientPreview) {
-                saveProblem = projectStore.save(document())
-                if (saveProblem) showNotice("创建现场工程失败 · " + saveProblem, "ERR", "工程文件")
-            }
-        }
-        workspaceReady=true
+        workspace.openProject()
         if (openManualOnStart) Qt.callLater(() => manualDialog.openForSection(win.section))
-        if (runtime && readableProject && !transientPreview) connectSavedDevices()
     }
     function chooseTheme(key) {
         const next = t.choices.find(p => p.id === key)
@@ -320,7 +206,6 @@ ApplicationWindow {
             wallpaperSave.stop()
             projectStore.setWallpaperTransparency(t.wallpaperTransparency)
         }
-        persist()
         minimizedToTrayFlag = true
         win.hide()
     }
@@ -338,7 +223,7 @@ ApplicationWindow {
             wallpaperSave.stop()
             projectStore.setWallpaperTransparency(t.wallpaperTransparency)
         }
-        if (!realExitRequested && !discardOnClose && trayAvailable && !transientPreview) {
+        if (!realExitRequested && !workspace.stopping && trayAvailable && !transientPreview) {
             event.accepted = false
             if (closeAction === "tray") {
                 minimizeToTray()
@@ -350,19 +235,20 @@ ApplicationWindow {
             }
             return
         }
-        if(!discardOnClose && !persist()){
+        const busy=workspace.transitionProblem()
+        if(busy){
             event.accepted=false
             realExitRequested=false
-            unsavedDialog.open()
+            showNotice(busy,"WRN","退出")
             return
         }
+        workspace.beginShutdown()
         if (trayAvailable && !transientPreview) Qt.quit()
     }
     Timer {
         id: wallpaperSave; interval: 180
         onTriggered: win.projectStore.setWallpaperTransparency(t.wallpaperTransparency)
     }
-    Timer {id:saveTimer;interval:140;onTriggered:win.persist()}
     // Silent background update check 5 s after launch when enabled by operator.
     Timer {
         interval: 5000; repeat: false
@@ -373,23 +259,6 @@ ApplicationWindow {
         target: win.appUpdater
         function onUpdateDiscovered(version, notes) {
             win.showNotice("发现新版本 v" + version + "，可在「系统设置 → 关于与更新」一键下载升级", "INF", "在线更新")
-        }
-    }
-    Connections {
-        target:win.runtime
-        function onDeviceStateChanged(id,state,message) {
-            if(!win.workspaceReady) return
-            const idx=win.devicesData.findIndex(d=>d.id===id)
-            if(idx<0)return
-            const record=win.devicesData[idx]
-            const previous=Status.code(record)
-            // Automatic retries flip between 重连中 and 连接中; only the first drop and the recovery are announced.
-            const retrying=previous==="reconnecting" && (state==="connecting" || state==="reconnecting")
-            const next=retrying?"reconnecting":state
-            const detail=message || (retrying?record.lastError:"") || ""
-            if(previous===next && (record.lastError||"")===detail)return
-            win.devicesData=win.devicesData.map((d,i)=>i===idx?Object.assign({},d,{online:next==="online",state:next,lastError:detail}):d)
-            if(!retrying)win.showNotice(record.name+" · "+Status.labels[next]+(message?" · "+message:""),state==="error"||state==="reconnecting"?"ERR":"INF","通讯")
         }
     }
     function goToPage(page, direction) {
@@ -460,7 +329,7 @@ ApplicationWindow {
         title:"导出现场工程";fileMode:Dialogs.FileDialog.SaveFile
         nameFilters:["工程 JSON (*.json)"];defaultSuffix:"json"
         onAccepted:{
-            const error=win.projectStore.exportFile(selectedFile,win.document())
+            const error=win.projectStore.exportFile(selectedFile,win.workspace.document())
             win.showNotice(error || "现场工程已导出",error?"ERR":"INF","工程文件")
         }
     }
@@ -470,7 +339,7 @@ ApplicationWindow {
         onAccepted:{
             const result=win.projectStore.importFile(selectedFile)
             if(result.error){win.showNotice(result.error,"ERR","工程导入");return}
-            win.stagedImport=result.project
+            win.workspace.stagedImport=result.project
             replaceDialog.open()
         }
     }
@@ -480,7 +349,7 @@ ApplicationWindow {
             const pack=win.projectStore.readWebDirectory(selectedFolder)
             try{
                 if(pack.error)throw Error(pack.error)
-                win.stagedImport=Exchange.project(pack)
+                win.workspace.stagedImport=Exchange.project(pack,win.runtime.protocolOptions)
                 replaceDialog.open()
             }catch(e){win.showNotice("Web 工程导入失败 · "+e.message,"ERR","工程导入")}
         }
@@ -497,19 +366,22 @@ ApplicationWindow {
             ShellButton {theme:t;text:confirm.buttonText;danger:true;DialogButtonBox.buttonRole:DialogButtonBox.AcceptRole}
         }
     }
-    ConfirmAction {id:replaceDialog;title:"导入现场工程";buttonText:"导入并连接";message:"将载入 "+(win.stagedImport?.devices?.length||0)+" 台设备、"+(win.stagedImport?.variables?.length||0)+" 个变量及 "+(win.stagedImport?.lines?.length||0)+" 条产线，替换当前配置并连接启用的设备。"+(win.stagedImport?.importedAlarmHistory?.length?"将合并 "+win.stagedImport.importedAlarmHistory.length+" 条恢复记录，去重后保留最近 200 条。":"");onAccepted:win.importDocument();onRejected:win.stagedImport=null}
+    ConfirmAction {id:replaceDialog;title:"导入现场工程";buttonText:"导入并连接";message:"将载入 "+(win.workspace.stagedImport?.devices?.length||0)+" 台设备、"+(win.workspace.stagedImport?.variables?.length||0)+" 个变量及 "+(win.workspace.stagedImport?.lines?.length||0)+" 条产线，替换当前配置并连接启用的设备。"+(win.workspace.stagedImport?.importedAlarmHistory?.length?"将合并 "+win.workspace.stagedImport.importedAlarmHistory.length+" 条恢复记录，去重后保留最近 200 条。":"");onAccepted:win.workspace.importDocument();onRejected:win.workspace.stagedImport=null}
     ConfirmAction {
         id:removeDialog;title:"删除设备";buttonText:"删除"
-        readonly property int count:vars.configuredRows.filter(r=>r.device===win.removingDevice).length
-        onAboutToShow:removePoints.checked=true
+        property var prior:null
+        readonly property int count:prior?.count||0
+        onAboutToShow:{prior=win.workspace.removalSnapshot(win.removingDevice);removePoints.checked=true}
         contentItem:ColumnLayout {
-            Word {Layout.fillWidth:true;text:"删除「"+(win.devicesData[win.removingDevice]?.name||"")+"」？产线中关联的点位需要重新选择。";wrapMode:Text.Wrap;elide:Text.ElideNone}
+            Word {Layout.fillWidth:true;text:"删除「"+(removeDialog.prior?.name||"")+"」？产线中关联的点位需要重新选择。";wrapMode:Text.Wrap;elide:Text.ElideNone}
             WorkbenchCheckBox {id:removePoints;theme:t;objectName:"removeDeviceVariables";visible:removeDialog.count>0;text:"同时删除设备的 "+removeDialog.count+" 条变量"}
             Word {visible:removePoints.visible&&!removePoints.checked;Layout.fillWidth:true;text:"变量将保留在原路由下，可在变量配置中重新绑定或清理。";wrapMode:Text.Wrap}
         }
-        onAccepted:win.deleteDevice(win.removingDevice,removePoints.checked)
+        onAccepted:{
+            const error=win.workspace.deleteDevice(win.removingDevice,removePoints.checked,prior)
+            if(error)win.showNotice(error,"ERR","删除设备")
+        }
     }
-    ConfirmAction {id:unsavedDialog;title:"工程尚未保存";buttonText:"放弃修改并关闭";message:win.saveProblem+"。可以取消并到系统设置导出工程。";onAccepted:{win.discardOnClose=true;win.close()}}
     Timer {id:noticeTimer; interval:3500; onTriggered:win.feedback=""}
     component Word: Text {
         color:t.ink; font.family:t.font; font.pixelSize:13
@@ -534,7 +406,7 @@ ApplicationWindow {
         Rectangle {anchors {top:parent.top;left:parent.left;right:parent.right} height:1;color:t.line}
         RowLayout {
             anchors.fill:parent;anchors.leftMargin:14;anchors.rightMargin:14;spacing:14
-            Word {Layout.fillWidth:true;text:win.feedback || win.saveProblem || ("现场工程 · "+(win.configDirty?"正在保存配置":"就绪"));color:win.saveProblem?t.red:win.feedback ? t.accentInk:t.dim;font.pixelSize:12}
+            Word {Layout.fillWidth:true;text:win.feedback || win.saveProblem || "现场工程 · 就绪";color:win.saveProblem?t.red:win.feedback ? t.accentInk:t.dim;font.pixelSize:12}
             Word {text:"Qt Quick";font.family:t.mono;color:t.dim;font.pixelSize:12}
             Word {text:win.onlineCount+" / "+win.devicesData.length+" 台设备在线";color:t.dim;font.pixelSize:12}
         }
@@ -604,13 +476,8 @@ ApplicationWindow {
                 }
 
                 FieldMonitor {
-                    historySeed:win.importedAlarmHistory
+                    workflow:win.workspace.workflow
                     id:fieldMonitor;anchors.fill:parent;visible:win.section==="mes";theme:t
-                    activeWorkspace:win.workspaceReady && win.readableProject && !win.transientPreview
-                    historyStore:win.transientPreview?null:win.projectStore
-                    submitWrite:(key,value,pulseMs,receipt)=>vars.requestMesWrite(key,value,pulseMs,receipt)
-                    requestConnection:id=>win.connection(win.devicesData.findIndex(d=>d.id===id),true)
-                    onNotify:(message,level)=>win.showNotice(message,level,"MES 控制")
                     lines:secondary.lineRecords;devices:win.devicesData;rows:vars.variableRows;readingRevision:vars.readingRevision;configuredRows:vars.configuredRows;rowPositions:vars.rowPositions
                     onNavigate:page=>win.showPage(page)
                     onConfigureLineParameters:lineId=>{win.showPage("lines");secondary.openLineParameters(lineId)}
@@ -620,6 +487,7 @@ ApplicationWindow {
                     onSoloRemoved:(lineId,soloId)=>win.updateSolo(lineId,soloId,null)
                 }
                 VariablesView {
+                    workspace:win.workspace.variables
                     id:vars; anchors.fill:parent; visible:win.section==="variables";theme:t;devices:win.devicesData;deviceIndex:win.selectedDevice
                     onDeviceChosen:index=>win.selectedDevice=index
                     canReturnToSolo:win.returningToSolo
@@ -628,14 +496,13 @@ ApplicationWindow {
                     onReturnToContext:{ const back=win.returnContextPage; win.returnContextPage=""; win.returnContextLabel=""; if(back) win.showPage(back) }
                     onManageDevices:win.showPage("devices")
                     onNotify:message=>win.showNotice(message)
-                    onLogged:(message,level)=>win.logOnly(message,level,"轮询")
                     runtime:win.transientPreview ? null : win.runtime
                     templateRecords:secondary.templateRecords
                     fileStore:win.projectStore
-                    onConfigurationChanged:win.changed()
                 }
                 Pages {
                     runtime:win.runtime
+                    workspace:win.workspace
                     id:secondary; anchors.fill:parent; visible:win.section!=="variables" && win.section!=="mes"
                     theme:t;devices:win.devicesData;section:win.section
                     activeAlarms:fieldMonitor.workflow.activeAlarms
@@ -643,18 +510,13 @@ ApplicationWindow {
                     appUpdater:win.appUpdater
                     fileStore:win.projectStore;saveProblem:win.saveProblem;readableProject:win.readableProject;closeAction:win.closeAction
                     variableRows:vars.configuredRows;protocols:win.runtime ? win.runtime.supportedProtocols : []
-                    onConnectionRequested:(index,open)=>win.connection(index,open)
                     onRemoveRequested:index=>{win.removingDevice=index;removeDialog.open()}
                     onTransferProject:importing=>{if(importing)importDialog.open();else exportDialog.open()}
                     onImportWeb:webFolder.open()
                     onQuarantineProject:win.quarantineCorruptProject()
                     onChooseCloseAction:action=>win.updateCloseAction(action)
-                    commitLineRecords:records=>win.saveLineRecords(records)
-                    onLineRecordsChanged:if(!secondary.publishingLines)win.changed()
                     onApplyTemplate:templateId=>{win.showPage("variables");vars.openTemplate(templateId)}
-                    onTemplateRecordsChanged:win.changed()
                     onSelectDevice:index=>win.openDevice(index)
-                    onUpdateDevices:records=>win.updateDevices(records)
                     onNavigate:page=>win.showPage(page)
                     onOpenDeviceVariables:deviceId=>win.openVariablesFromContext(deviceId, "lines", "返回产线配置")
                     onChooseTheme:key=>win.chooseTheme(key)
@@ -749,6 +611,6 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+5"; onActivated: win.showPage("templates") }
     Shortcut { sequence: "Ctrl+6"; onActivated: win.showPage("log") }
     Shortcut { sequence: "Ctrl+7"; onActivated: win.showPage("settings") }
-    Shortcut { sequence: "Ctrl+S"; onActivated: { if (win.section === "lines" && secondary.hasLineDraft) secondary.saveLineDrafts(); else if (win.persist()) win.showNotice("工程配置已保存", "INF", "保存") } }
+    Shortcut { sequence: "Ctrl+S"; onActivated: { if (win.section === "lines" && secondary.hasLineDraft) secondary.saveLineDrafts(); else if (!win.workspace.commit({})) win.showNotice("工程配置已保存", "INF", "保存") } }
     Shortcut { sequence: "Ctrl+F"; onActivated: { if (win.section === "variables") vars.focusSearch(); else secondary.focusSearch() } }
 }

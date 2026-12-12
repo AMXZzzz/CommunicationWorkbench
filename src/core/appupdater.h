@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <QCryptographicHash>
 #include <QFile>
 #include <QNetworkAccessManager>
@@ -61,9 +62,11 @@ public:
     Q_INVOKABLE void checkForUpdates(bool silent = false);
     Q_INVOKABLE void downloadUpdate();
     Q_INVOKABLE void cancel();
+    std::function<QString()> installGuard;
     Q_INVOKABLE QString installAndRestart();
 
 signals:
+    void installationStarted();
     void configChanged();
     void stateChanged();
     void releaseChanged();

@@ -1,15 +1,4 @@
-import QtQuick
-import Workbench.Theme
-import Workbench.Primitives
-import Workbench.Domain
-import Workbench.Models
-import Workbench.Mes
-import Workbench.Lines
-import Workbench.Devices
-import Workbench.Templates
-import Workbench.Variables
-import Workbench.Log
-import Workbench.Settings
+import QtQml
 import "../Domain/DeviceStatus.js" as Status
 import "../Domain/MesObservations.js" as Observations
 import "../Domain/WebExchange.js" as Exchange
@@ -19,8 +8,6 @@ QtObject {
     id: bridge
     required property var workspace
     required property var variables
-    required property var pages
-    required property var monitor
     property string rawOwner:""
     property string rawToken:""
     property double rawLastSeen:0
@@ -38,9 +25,39 @@ QtObject {
     property var lastConfiguration: null
     property var lastReadings: null
 
+    // A client can reuse unchanged sections only within this session and host lifetime.
+    readonly property string epoch:Date.now().toString(36)+"-"+Math.random().toString(36).slice(2)
+    property int deviceVersion:0
+    property int logVersion:0
+    property int receiptVersion:0
+    property int mesVersion:0
+    property int pointVersion:0
+    readonly property Connections projectEvents:Connections {
+        target:bridge.workspace
+        function onDevicesDataChanged(){++bridge.deviceVersion}
+        function onReloaded(){++bridge.pointVersion;++bridge.mesVersion}
+    }
+    readonly property Connections variableEvents:Connections {
+        target:bridge.variables
+        function onVariableRowsChanged(){++bridge.pointVersion}
+    }
+    readonly property Connections logEvents:Connections {
+        target:bridge.workspace.logs
+        function onCountsChanged(){++bridge.logVersion}
+    }
+    readonly property Connections mesEvents:Connections {
+        target:bridge.workspace.workflow
+        function onDowntimeChanged(){if(bridge.workspace.lineRecords.length)++bridge.mesVersion}
+        function onActiveAlarmsChanged(){++bridge.mesVersion}
+        function onHistoryChanged(){++bridge.mesVersion}
+        function onHoldsChanged(){++bridge.mesVersion}
+        function onLastOutcomeChanged(){++bridge.mesVersion}
+        function onPendingGroupsChanged(){++bridge.mesVersion}
+    }
+
     function configuration() {
         const devices=workspace.devicesData, points=variables.configuredRows
-        const lines=pages.lineRecords, templates=pages.templateRecords, history=workspace.importedAlarmHistory
+        const lines=workspace.lineRecords, templates=workspace.templateRecords, history=workspace.importedAlarmHistory
         const prior=lastConfiguration
         if(prior && prior.points===points && prior.lines===lines && prior.templates===templates && prior.history===history) {
             if(prior.devices===devices)return prior
@@ -70,8 +87,10 @@ QtObject {
     function denied(message){return {error:message}}
     function beginReceipt(owner,label){
         const ticket=++serial
+        ++receiptVersion
         receipts[owner]=(receipts[owner]||[]).concat([{ticket:ticket,label:label,status:"等待应答",detail:"",time:new Date().toLocaleTimeString()}]).slice(-25)
         return {ticket:ticket,finish:error=>{
+            ++receiptVersion
             const list=receipts[owner]
             if(list)receipts[owner]=list.map(r=>r.ticket===ticket?Object.assign({},r,{status:error?"失败":"成功",detail:error||"",time:new Date().toLocaleTimeString()}):r)
         }}
@@ -91,8 +110,8 @@ QtObject {
         return keys.length===Object.keys(b).length && keys.every(k=>Object.prototype.hasOwnProperty.call(b,k)&&sameContent(a[k],b[k]))
     }
     function monitorState(lines){
-        if(!monitor.workflow)return null
-        const flow=monitor.workflow, catalog=flow.catalog, now=Date.now(), views={}
+        if(!workspace.workflow)return null
+        const flow=workspace.workflow, catalog=flow.catalog, now=Date.now(), views={}
         for(const line of lines){
             const stations={},parameters={}
             const states=(line.stations||[]).map(s=>{
@@ -118,17 +137,28 @@ QtObject {
             releaseRaw(args.owner)
             delete receipts[args.owner];return result()
         }
-        if(!workspace.workspaceReady)return denied("工程正在加载")
+        if(!workspace.workspaceReady || workspace.stopping)return denied("工程正在加载")
         const snapshot=configuration(), doc=snapshot.document, rev=snapshot.revision, owner=args.owner
         if(route==="state"){
             const terminal=variables.remoteRawState()
             if(rawOwner===owner && (!terminal.active||terminal.token!==rawToken)){rawOwner="";rawToken=""}
             if(rawOwner===owner && args.watchRaw===terminal.key)rawLastSeen=Date.now()
-            const state={revision:rev,lineCatalog:snapshot.lineCatalog,live:true,config:doc,protocols:workspace.runtime?.supportedProtocols||[],
-                devices:workspace.devicesData.map(d=>({id:d.id,online:d.online,status:Status.labels[Status.code(d)],error:d.lastError||""})),
-                readings:readings(),logs:pages.copyLogs(),logSequence:pages.logSequence,templateIssues:snapshot.templateIssues,
-                receipts:receipts[owner]||[],raw:rawOwner===owner?variables.remoteRawState():null,
-                mes:monitorState(doc.lines)}
+            const raw=rawOwner && rawOwner===owner ? terminal : null
+            const parts=[Qt.md5(epoch+"|"+owner),rev,String(deviceVersion),pointVersion+"-"+variables.readingRevision,
+                String(logVersion),String(receiptVersion),String(mesVersion),raw?"1":"0"]
+            const cursor=parts.join(".")
+            const prior=String(args.cursor||"").split(".")
+            const reuse=prior.length===parts.length && prior[0]===parts[0] && !raw
+            if(reuse && cursor===args.cursor)return {unchanged:true}
+            const changed=i=>!reuse || parts[i]!==prior[i]
+            const state={revision:rev,cursor:cursor,partial:reuse,live:true,raw:raw}
+            if(changed(1))Object.assign(state,{lineCatalog:snapshot.lineCatalog,config:doc,
+                protocols:workspace.runtime?.supportedProtocols||[],protocolOptions:workspace.runtime?.protocolOptions||{},templateIssues:snapshot.templateIssues})
+            if(changed(2))state.devices=workspace.devicesData.map(d=>({id:d.id,online:d.online,status:Status.labels[Status.code(d)],error:d.lastError||""}))
+            if(changed(3))state.readings=readings()
+            if(changed(4)){state.logs=workspace.copyLogs();state.logSequence=workspace.logSequence}
+            if(changed(5))state.receipts=receipts[owner]||[]
+            if(changed(6)||changed(1)||changed(2)||changed(3))state.mes=monitorState(doc.lines)
             return state
         }
         if(args.kind==="editLine"){
@@ -143,7 +173,7 @@ QtObject {
         const kind=args.kind, d=workspace.devicesData.findIndex(x=>x.id===args.id)
         if(kind==="templatePack")return {pack:Exchange.exportTemplates(doc.templates)}
         if(kind==="configPack"){
-            if(args.section==="devices")return {pack:doc.devices.map(Exchange.exportDevice)}
+            if(args.section==="devices")return {pack:doc.devices.map(d=>Exchange.exportDevice(d,workspace.runtime.protocolOptions))}
             if(args.section==="variables")return {pack:doc.variables.map(Exchange.exportVariable)}
             return denied("不支持的分区")
         }
@@ -156,7 +186,7 @@ QtObject {
             if(!Array.isArray(records)||!records.length)return denied("设备列表为空")
             const merged=new Map(doc.devices.map(d=>[d.id,d]))
             for(const row of records){
-                const d=row.RouteId||row.routeId?Exchange.device(Exchange.fields(row)):row
+                const d=row.RouteId||row.routeId?Exchange.device(Exchange.fields(row),workspace.runtime.protocolOptions):row
                 if(!d.id||!d.name||!d.endpoint||!workspace.runtime.supportedProtocols.includes(d.protocol))return denied("设备配置无效")
                 merged.set(d.id,d)
             }
@@ -179,24 +209,24 @@ QtObject {
         }
         if(kind==="removeDevice"){
             if(d<0 || args.confirmed!==true)return denied("请确认待删除设备")
-            workspace.deleteDevice(d,args.removeVariables!==false)
-            return workspace.persist()?result("设备已删除"):denied(workspace.saveProblem)
+            const error=workspace.deleteDevice(d,args.removeVariables!==false)
+            return error?denied(error):result("设备已删除")
         }
-        if(kind==="clearLogs"){if(args.confirmed!==true)return denied("请确认清空日志");pages.clearLogs();return result("日志缓冲已清空")}
+        if(kind==="clearLogs"){if(args.confirmed!==true)return denied("请确认清空日志");workspace.clearLogs();return result("日志缓冲已清空")}
         if(kind==="templatePreview" || kind==="templateApply")
             return variables.remoteTemplate(args.id,args.device,kind==="templatePreview"?undefined:args.slots)
         if(kind==="batchConnection"){
             if(args.confirmed!==true || !Array.isArray(args.ids))return denied("请确认设备范围")
             const wanted=new Set(args.ids),open=args.online===true
             const indexes=workspace.devicesData.map((record,i)=>wanted.has(record.id)&&Status.canConnect(record)===open?i:-1).filter(i=>i>=0)
-            for(const i of indexes)workspace.connection(i,open)
-            return result("已处理 "+indexes.length+" 台设备")
+            const error=workspace.connections(indexes,open)
+            return error?denied(error):result("已处理 "+indexes.length+" 台设备")
         }
         if(kind==="connect"||kind==="disconnect"){
             if(d<0)return denied("设备已移除")
             const open=kind==="connect"
-            workspace.connection(d,open)
-            return result("连接操作已受理")
+            const error=workspace.connection(d,open)
+            return error?denied(error):result("连接操作已受理")
         }
         if(kind==="read"||kind==="write"){
             const row=variables.rowFor(args.id)
@@ -241,34 +271,34 @@ QtObject {
                 const lines=workspace.normalizeRemoteLines(records)
                 const error=workspace.saveLineRecords(lines)
                 if(error)return denied(error)
-                pages.setPublishedLines(lines)
                 return result("产线配置已保存")
             }
             if(section==="devices"){
                 if(records.some(r=>r.password||r.online!==undefined||r.state!==undefined))return denied("设备配置不可包含会话状态")
-                const old=workspace.devicesData
-                for(const d of old)if(!records.some(r=>r.id===d.id))workspace.runtime.disconnectDevice(d.id)
-                workspace.updateDevices(records.map(r=>Object.assign({},old.find(d=>d.id===r.id),r)))
-            }else if(section==="variables")variables.remoteConfigure(records)
-            else pages.templateRecords=records
-            workspace.changed()
-            if(!workspace.persist())return denied(workspace.saveProblem||"保存失败")
+                const problem=workspace.updateDevices(records)
+                if(problem)return denied(problem)
+            }else if(section==="variables"){
+                if(!variables.remoteConfigure(records))return denied(variables.store.saveError||"保存失败")
+            }else{
+                const problem=workspace.saveTemplates(records)
+                if(problem)return denied(problem)
+            }
             return result("配置已保存")
         }
-        if(!monitor.workflow)return denied("产线监控尚未就绪")
+        if(!workspace.workflow)return denied("产线监控尚未就绪")
         let error=""
         switch(kind){
         case "resetPreview":{
-            const flow=monitor.workflow, stationId=args.station||""
+            const flow=workspace.workflow, stationId=args.station||""
             error=flow.resetReview(args.line,stationId,args.alarmScope)
             if(error)return denied(error)
             const line=flow.lineBy(args.line)
             return {scope:flow.scopeName(line,flow.stationBy(line,stationId)),
                     points:flow.targets(args.line,stationId,"reset").map(t=>flow.targetDescription(t))}
         }
-        case "command":error=monitor.workflow.execute(args.line,args.station||"",args.command,args.confirmed===true,args.alarmScope);break
+        case "command":error=workspace.workflow.execute(args.line,args.station||"",args.command,args.confirmed===true,args.alarmScope);break
         case "parameter":{
-            const flow=monitor.workflow,line=flow.lineBy(args.line),param=line?.params?.find(p=>p.id===args.id)
+            const flow=workspace.workflow,line=flow.lineBy(args.line),param=line?.params?.find(p=>p.id===args.id)
             if(!param)return denied("参数不存在")
             const receipt=beginReceipt(owner,line.name+" · "+param.name)
             error=flow.parameter(args.line,args.id,args.value,args.confirmed===true,group=>
@@ -276,8 +306,8 @@ QtObject {
             if(error){receipt.finish(error);return denied(error)}
             return Object.assign(result("参数下发已受理，请核对各站回执"),{ticket:receipt.ticket})
         }
-        case "ack":monitor.workflow.acknowledge(args.id||"");break
-        case "cancelHold":monitor.workflow.cancelHold(args.line);break
+        case "ack":error=workspace.workflow.acknowledgeOccurrences(args.occurrences);break
+        case "cancelHold":workspace.workflow.cancelHold(args.line);break
         default:return denied("未知操作")
         }
         return error?denied(error):result(kind==="command"?"已受理，请核对现场回执":"已完成")

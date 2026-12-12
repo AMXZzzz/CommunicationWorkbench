@@ -18,6 +18,13 @@ Item {
     signal applyTemplate(string templateId)
     property int selected:0
     property var records:[]
+    property var commitRecords:null
+    function publish(next){
+        if(!commitRecords){records=next;return true}
+        error=commitRecords(next)
+        if(error)notify(error)
+        return !error
+    }
     readonly property var library:Catalog.normalize(records)
     readonly property int count:records.length
     readonly property var current:library[selected]||({id:"",name:"尚无模板",baseId:"",includes:[],points:[]})
@@ -39,7 +46,7 @@ Item {
         if(!owner || (add && !candidates.some(t=>t.id===id)))return
         owner.includes=add?owner.includes.concat(id):owner.includes.filter(i=>i!==id)
         owner.baseId=owner.includes[0]||""
-        records=next
+        if(!publish(next))return
     }
     readonly property int ownBytes:current.points.reduce((sum,p)=>sum+p[2],0)
     readonly property int fullBytes:slots.reduce((sum,p)=>sum+p.byteLength,0)
@@ -68,7 +75,7 @@ Item {
         } else {
             next=Catalog.removeTemplates(records,[removingTemplate])
         }
-        records=next
+        if(!publish(next))return
         selected=Math.max(0,Math.min(selected,next.length-1))
         notify(removingSlot?"已删除功能槽":"已删除模板")
     }
@@ -115,7 +122,7 @@ Item {
             const check=Catalog.resolve(list,t.id)
             if(check.error){error=check.error;return}
         }
-        records=list
+        if(!publish(list))return
         if(editMode==="new")selected=list.findIndex(t=>t.id===ownerId)
         editor.close();notify(slotEditor?"功能槽已保存":"模板已保存")
     }
@@ -128,7 +135,7 @@ Item {
         // The sync action stays unavailable until the selected graph is complete.
         for(const t of next){const issue=Catalog.resolve(next,t.id,true).error;if(issue)throw Error(issue)}
         const invalid=next.filter(t=>Catalog.resolve(next,t.id).error)
-        records=next
+        if(!publish(next))return
         notify("已导入 "+incoming.length+" 套模板"+(invalid.length?" · "+invalid.length+" 套引用待修复":""))
     }
     Dialogs.FileDialog {

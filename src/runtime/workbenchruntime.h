@@ -21,6 +21,7 @@ public:
     explicit WorkbenchRuntime(QObject *parent = nullptr, SerialPortFactory serialPorts = {});
     ~WorkbenchRuntime() override;
     QStringList supportedProtocols() const;
+    QVariantMap protocolOptions() const { return m_protocols.profiles(); }
     QStringList pluginProblems() const { return m_protocols.issues(); }
     Q_INVOKABLE QStringList protocolTransports(const QString &protocol) const;
     Q_INVOKABLE QString defaultByteOrder(const QString &protocol) const;

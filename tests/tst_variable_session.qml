@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtTest
+import Workbench.Test
 import Workbench.Theme
 import Workbench.Domain
 import Workbench.Devices
@@ -12,8 +13,18 @@ TestCase {
     when: windowShown
     property var routes: [{id:"line",online:true,endpoint:"localhost:1502",protocol:"modbus-tcp",order:"ABCD"}]
 
+    // Inject the same C++ pulse state machine used by FieldService, with a deterministic wire.
+    FieldScheduler {
+        id: scheduler
+        onWriteRequested:(id,token,row,value)=>transport.writeVariable(id,token,row,value)
+        onVariableResult:(id,token,op,value,error)=>transport.variableResult(id,token,op,value,error)
+        onPulseNotice:(id,token,message)=>transport.pulseNotice(id,token,message)
+    }
     QtObject {
         id: transport
+        signal pulseNotice(string id,string token,string message)
+        function pulseVariable(id,token,row,value,ms) {scheduler.pulse(id,token,row,value,ms)}
+        onDeviceStateChanged:(id,state,message)=>scheduler.linkState(id,state)
         property var calls: []
         signal deviceStateChanged(string id,string state,string message)
         signal variableResult(string id,string token,string operation,string value,string error)
@@ -43,7 +54,8 @@ TestCase {
             DevicePage {
                 id:cards;objectName:"cards";theme:colors;anchors.fill:parent;visible:false
                 property int requests:0
-                onConnectionRequested:(index,online)=>{requests++}
+                property var requestedIndices:[]
+                onConnectionRequested:(indices,online)=>{requests++;requestedIndices=indices}
             }
             VariablesView {
                 objectName:"vars";anchors.fill:parent;theme:colors;runtime:transport;devices:cards.devices
@@ -54,13 +66,25 @@ TestCase {
         return {key:key,deviceId:"line",name:key,kind:kind,address:address,access:kind==="自由协议"?"RAW":"RW",poll:false,period:200}
     }
     function init() {
+        scheduler.linkState("line","offline")
+        scheduler.linkState("line","online")
         session.reset()
         points.load([record("speed","Int16","40001"),record("start","UInt16","40002"),record("raw","自由协议","")])
         transport.calls=[];notices.clear()
     }
     function acknowledge(index,value,error) {
         const call=transport.calls[index]
-        transport.variableResult(call.id,call.token,call.type,value,error||"")
+        scheduler.complete(call.id,call.token,call.type,value,error||"")
+    }
+    function test_close_and_import_wait_for_pulse_completion() {
+        verify(session.request(points.lookup("start"),"write","1",true,30))
+        verify(session.transitionProblem("line").includes("复位"))
+        acknowledge(0,"1")
+        verify(session.transitionProblem().includes("复位"))
+        tryVerify(()=>transport.calls.length===2)
+        verify(session.transitionProblem().includes("复位"))
+        acknowledge(1,"0")
+        compare(session.transitionProblem(),"")
     }
     function test_fifo_pulse_and_pending_terminal() {
         verify(session.request(points.lookup("start"),"write","1",false,100))
@@ -127,11 +151,52 @@ TestCase {
         compare(received.length, 3)
         compare(received.join(","), "a:,b:,c:")
     }
+    function test_write_separates_reads_and_callbacks_observe_committed_value() {
+        const speed=points.lookup("speed"), values=[]
+        const read=()=>session.request(speed,"read","",true,0,e=>values.push(e||points.lookup("speed").value))
+        verify(read())
+        verify(session.request(speed,"write","42",true))
+        verify(read());verify(read())
+        acknowledge(0,"12")
+        compare(values.join(","),"12")
+        tryVerify(()=>transport.calls.length===2)
+        compare(transport.calls[1].type,"write")
+        acknowledge(1,"42")
+        tryVerify(()=>transport.calls.length===3)
+        compare(transport.calls[2].type,"read")
+        acknowledge(2,"42")
+        compare(values.join(","),"12,42,42")
+    }
+    function test_readdress_completes_waiters_and_never_reuses_invalid_read() {
+        const results=[]
+        const read=key=>session.request(points.lookup(key),"read","",true,0,e=>results.push(e))
+        verify(read("speed")); verify(read("start"));verify(read("start"))
+        points.updateConfig("start",{address:"40003"})
+        compare(results.length,2);verify(results.every(e=>!!e))
+        points.updateConfig("speed",{address:"40004"})
+        verify(read("speed"));acknowledge(0,"101")
+        tryVerify(()=>transport.calls.length===2)
+        compare(transport.calls[1].addr,"40004")
+        acknowledge(1,"8")
+        compare(results.length,4);verify(!!results[2]);compare(results[3],"")
+        compare(points.lookup("speed").value,"8")
+    }
+    function test_long_period_does_not_go_stale_between_polls() {
+        points.updateConfig("speed",{period:30000,poll:true})
+        const now=Date.now()
+        points.update("speed",{observedAt:now,lastReadAt:now,awaitingRead:false})
+        points.refreshAges(now+29999,routes)
+        verify(!points.lookup("speed").stale)
+        points.refreshAges(now+90001,routes)
+        verify(points.lookup("speed").stale)
+    }
     function test_reconnect_requires_a_new_read_or_raw_frame() {
         verify(session.request(points.lookup("speed"),"read","",false))
         acknowledge(0,"347")
         transport.deviceStateChanged("line","reconnecting","")
         compare(points.lookup("speed").age,"离线")
+        verify(points.tableModel.readingOf("speed").awaitingRead)
+        verify(points.tableModel.readingOf("raw").awaitingRead)
         transport.deviceStateChanged("line","online","")
         session.lastAgeTick=0;session.pump()
         compare(points.lookup("speed").value,"347")
@@ -298,6 +363,29 @@ TestCase {
         compare(transport.calls[0].type,"write");compare(transport.calls[0].addr,"40001");compare(transport.calls[0].value,"42")
         acknowledge(0,"42")
     }
+    function test_remote_change_invalidates_desktop_device_and_variable_drafts(){
+        const win=createTemporaryObject(fieldWindow,test)
+        const cards=findChild(win,"cards"),vars=findChild(win,"vars")
+        cards.protocols=["modbus-tcp"]
+        cards.devices=[Object.assign({},routes[0],{name:"回环",online:false})]
+        cards.edit(0)
+        cards.devices=[Object.assign({},cards.devices[0],{online:true,state:"online"})]
+        verify(cards.checkDraft())
+        cards.devices=[Object.assign({},cards.devices[0],{id:"another"})]
+        verify(!cards.checkDraft())
+        cards.devices=[Object.assign({},routes[0],{name:"回环"})]
+        vars.loadConfig([record("speed","Int16","40001")])
+        const editor=findChild(win,"variableEditor")
+        const row=vars.variableRows[0]
+        editor.showFor(row,true,0)
+        verify(editor.routeUnchanged())
+        vars.store.updateConfig("speed",{address:"40003"})
+        editor.submitted(Object.assign({},row,{address:"40002"}))
+        verify(editor.errorText.includes("已变更"))
+        compare(vars.variableRows[0].address,"40003")
+        cards.devices=[Object.assign({},cards.devices[0],{endpoint:"localhost:1503"})]
+        verify(!editor.routeUnchanged())
+    }
     function test_device_request_and_raw_send_need_runtime_events() {
         const win=createTemporaryObject(fieldWindow,test)
         verify(!!win)
@@ -305,6 +393,7 @@ TestCase {
         compare(cards.onlineCount,0);compare(vars.rowCount,0)
         cards.devices=[Object.assign({},routes[0],{name:"现场设备",online:false,state:"offline"})]
         cards.changeConnection([0],true);compare(cards.requests,1);compare(cards.onlineCount,0)
+        cards.changeConnection([0,1],true);compare(cards.requests,2);compare(cards.requestedIndices.join(","),"0,1")
         vars.loadConfig([Object.assign(record("raw","自由协议",""),{payload:"PING",rxEnd:"0A"})])
         vars.openRaw("raw")
         const terminal=findChild(win,"rawTerminal"), toggle=findChild(terminal,"rawToggle")

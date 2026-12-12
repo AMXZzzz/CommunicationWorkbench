@@ -3,7 +3,7 @@
 .import "BindingCatalog.js" as Bindings
 
 function freshReading(row,now) {
-    return !!row.lastReadAt && now-row.lastReadAt<=Math.max(10000,3*(row.period||200))
+    return !!row.lastReadAt && now-row.lastReadAt<=Bindings.freshnessMs(row)
 }
 function sample(catalog,owner,key,now) {
     const row=Bindings.point(catalog,key,owner,"read")
@@ -181,14 +181,14 @@ function observations(catalog,lines,previous,now) {
             const current=sample(catalog,owner.deviceId,rule.variableKey,now)
             const hit=current===null?null:Values.triggered(current,rule)
             if(!prior && hit!==true)continue
-            const definition=JSON.stringify([owner.deviceId,rule.variableKey,rule.op,rule.threshold])
-            if(prior && definition!==prior.definition)ended.push(Object.assign({},prior,{endedAt:now,reason:"规则已更改"}))
+            const device=catalog.byDevice[owner.deviceId],point=Bindings.rowFor(catalog,rule.variableKey)
+            const definition=JSON.stringify([owner.deviceId,rule.variableKey,rule.op,rule.threshold,Bindings.signalSignature(device,point)])
+            if(prior && definition!==prior.definition)ended.push(Object.assign({},prior,{endedAt:now,reason:"规则或信号来源已更改"}))
             const last=prior && definition===prior.definition?prior:null
             if(last && hit===false){ended.push(Object.assign({},last,{endedAt:now,reason:"条件已恢复",value:current}));continue}
             if(!last && hit!==true)continue
-            const device=catalog.byDevice[owner.deviceId],point=Bindings.rowFor(catalog,rule.variableKey)
             active.push({key:key,definition:definition,lineId:line.id,lineName:line.name,stationId:owner.id,deviceId:owner.deviceId,stationName:stationName(catalog,owner),
-                name:rule.name||stationName(catalog,owner)+" · "+(point?.name || "报警"),code:rule.code||"",severity:rule.severity,advice:rule.advice||"",raisedAt:last?.raisedAt??now,
+                name:rule.name||stationName(catalog,owner)+" · "+(point?.name || "报警"),code:rule.code||"",severity:rule.severity,advice:rule.advice||"",raisedAt:last?.raisedAt??Math.max(now,(prior?.raisedAt||0)+1),
                 ackedAt:last?.ackedAt||0,waiting:hit===null,value:current??last?.value,variable:point?.name||rule.variableKey,
                 device:device?.name||owner.deviceId,endpoint:device?.endpoint||"",address:point?.address||"",
                 condition:(Values.labels[rule.op]||rule.op)+(rule.op==="on"||rule.op==="off"?"":" "+rule.threshold)})

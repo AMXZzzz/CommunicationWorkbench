@@ -15,10 +15,6 @@
 
 namespace {
 constexpr int maxFrame = 1024 * 1024;
-QStringList builtInProtocols()
-{
-    return {"modbus-tcp","modbus-rtu","modbus-ascii","panasonic-mewtocol","siemens-s7-1200","siemens-s7-200smart","raw-tcp","raw-serial"};
-}
 struct Pending {
     QString key;
     Modbus::Request request;
@@ -145,22 +141,23 @@ public:
         static const QRegularExpression serialPortName(R"(^COM\d+(?:[\s·,]|$))",QRegularExpression::CaseInsensitiveOption);
         const QString transport=config.value("transport").toString().trimmed().toLower();
         const bool serialEndpoint=serialPortName.match(endpoint).hasMatch() || endpoint.startsWith("/dev/");
-        const auto modes=owner->protocolTransports(protocol);
+        const auto profile=owner->m_protocols.profile(protocol);
+        const auto modes=profile.value("modes").toStringList();
         if (!transport.isEmpty() && !modes.contains(transport)) {
             failConfig("所选协议不支持此传输方式"); return;
         }
         const bool useTcp=!transport.isEmpty() ? transport=="tcp" : modes.size()==1 ? modes.contains("tcp") :
-                          !serialEndpoint && (mew() || driver || endpoint.contains(':'));
+                          !serialEndpoint && (!profile.value("serialFirst").toBool() || endpoint.contains(':'));
         minIoInterval=qMax(0,config.value("minIoIntervalMs").toInt());
         if (!useTcp && !minIoInterval) minIoInterval=15;
         if (s7()) {
             bool rackOk,slotOk;
-            rack=config.value("rack",0).toInt(&rackOk); slot=config.value("slot",smart()?0:1).toInt(&slotOk);
+            rack=config.value("rack",0).toInt(&rackOk); slot=config.value("slot",profile.value("slot")).toInt(&slotOk);
             if (!rackOk || !slotOk || rack<0 || rack>7 || slot<0 || slot>31) { failConfig("S7 机架应为 0–7，槽位应为 0–31");return; }
         }
         if (useTcp) {
             const QUrl address("tcp://" + endpoint, QUrl::StrictMode);
-            const int port = address.port(protocol == "modbus-tcp" ? 502 : s7() ? 102 : mew() ? 9094 : -1);
+            const int port = address.port(profile.value("port").toInt());
             if (!address.isValid() || address.host().isEmpty() || port < 1 || port > 65535
                 || !address.path().isEmpty() || address.hasQuery() || address.hasFragment() || !address.userInfo().isEmpty()) {
                 failConfig("请填写有效的主机名或 IP 和端口"); return;
@@ -188,8 +185,8 @@ public:
             const auto info = params.match(endpoint);
             if (!info.hasMatch()) { failConfig("串口格式示例：COM4 · 19200 8N1"); return; }
             const int baud = info.captured(2).isEmpty() ? 9600 : info.captured(2).toInt();
-            const int bits = info.captured(3).isEmpty() ? (protocol == "modbus-ascii" ? 7 : 8) : info.captured(3).toInt();
-            if (baud <= 0 || (protocol == "modbus-rtu" && bits != 8)) { failConfig("串口波特率或数据位无效"); return; }
+            const int bits = info.captured(3).isEmpty() ? profile.value("bits").toInt() : info.captured(3).toInt();
+            if (baud <= 0 || (profile.value("fixedBits").toBool() && bits != profile.value("bits").toInt())) { failConfig("串口波特率或数据位无效"); return; }
             const QString parityCode = info.captured(4).isEmpty() ? QStringLiteral("N") : info.captured(4).toUpper();
             const QString stopCode = info.captured(5).isEmpty() ? QStringLiteral("1") : info.captured(5);
             const auto stopBits=stopCode=="2" ? QSerialPort::TwoStop : stopCode=="1.5" ? QSerialPort::OneAndHalfStop : QSerialPort::OneStop;
@@ -521,7 +518,7 @@ public:
 };
 
 WorkbenchRuntime::WorkbenchRuntime(QObject *parent, SerialPortFactory serialPorts)
-    : QObject(parent), m_protocols(QCoreApplication::applicationDirPath()+"/plugins",builtInProtocols()), m_serialPorts(std::move(serialPorts))
+    : QObject(parent), m_protocols(QCoreApplication::applicationDirPath()+"/plugins"), m_serialPorts(std::move(serialPorts))
 {
     if (!m_serialPorts) m_serialPorts=[](const QString &name,QObject *owner){ return new QSerialPort(name,owner); };
 }
@@ -573,18 +570,15 @@ void SerialBus::wake()
 }
 QStringList WorkbenchRuntime::supportedProtocols() const
 {
-    return builtInProtocols()+m_protocols.ids();
+    return ProtocolCatalog::builtins()+m_protocols.ids();
 }
 QStringList WorkbenchRuntime::protocolTransports(const QString &protocol) const
 {
-    if (auto *driver=m_protocols.plugin(protocol)) return driver->transports(protocol);
-    if (protocol=="modbus-rtu" || protocol=="modbus-ascii" || protocol=="panasonic-mewtocol") return {"tcp","serial"};
-    if (protocol=="raw-serial") return {"serial"};
-    return builtInProtocols().contains(protocol) ? QStringList{"tcp"} : QStringList{};
+    return m_protocols.profile(protocol).value("modes").toStringList();
 }
 QString WorkbenchRuntime::defaultByteOrder(const QString &protocol) const
 {
-    return protocol=="panasonic-mewtocol" ? QStringLiteral("CDAB") : QStringLiteral("ABCD");
+    return m_protocols.profile(protocol).value("order","ABCD").toString();
 }
 QVariantMap WorkbenchRuntime::describeAddress(const QString &protocol,const QString &address) const
 {

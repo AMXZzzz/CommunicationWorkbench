@@ -1,17 +1,11 @@
 // Shared by the Qt and browser device editors. The saved route still uses a single endpoint.
-function defaultTcpPort(protocol) {
-    if (protocol === "modbus-tcp") return "502"
-    if (protocol === "siemens-s7-1200" || protocol === "siemens-s7-200smart") return "102"
-    return protocol === "panasonic-mewtocol" ? "9094" : ""
+function defaultTcpPort(profile) {
+    return profile?.port > 0 ? String(profile.port) : ""
 }
 
-function isRawProtocol(protocol) {
-    return protocol === "raw-tcp" || protocol === "raw-serial"
-}
-
-function prefersSerial(protocol, endpoint) {
-    return /^(COM\d+\b|\/dev\/)/i.test(endpoint)
-        || (protocol === "modbus-rtu" || protocol === "modbus-ascii") && !endpoint.includes(":")
+function prefersSerial(profile, endpoint) {
+    if (profile?.modes?.length === 1) return profile.modes[0] === "serial"
+    return /^(COM\d+\b|\/dev\/)/i.test(endpoint) || (!!profile?.serialFirst && !endpoint.includes(":"))
 }
 
 function splitTcpEndpoint(value) {
@@ -26,9 +20,9 @@ function validTcpPort(value) {
     return /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 65535
 }
 
-function tcpFields(protocol, hostText, portText) {
+function tcpFields(profile, hostText, portText) {
     const parts = splitTcpEndpoint(hostText)
-    const host = parts.host, port = parts.port || String(portText ?? "").trim() || defaultTcpPort(protocol)
+    const host = parts.host, port = parts.port || String(portText ?? "").trim() || defaultTcpPort(profile)
     if (!host) return {field: "host", error: "请输入设备 IP 或主机名。"}
     const invalidHost = {field: "host", error: "请输入有效的设备 IP 或主机名。"}
     if (/[\s\/\\@?#\[\]]/.test(host)) return invalidHost
@@ -46,9 +40,9 @@ function tcpFields(protocol, hostText, portText) {
     return {host: host, port: String(Number(port)), endpoint: address + ":" + Number(port), error: ""}
 }
 
-function tcpHint(protocol, host) {
+function tcpHint(profile, host) {
     if (/^(localhost\.?|127(?:\.\d+){3}|::1)$/i.test(splitTcpEndpoint(host).host))
         return "此地址连接本机。连接现场设备时，请填写设备 IP。"
-    return protocol === "raw-tcp" ? "本软件作为 TCP 客户端连接设备的监听端口。" : ""
+    return profile?.raw ? "本软件作为 TCP 客户端连接设备的监听端口。" : ""
 }
 

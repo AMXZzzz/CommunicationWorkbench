@@ -6,6 +6,7 @@ import Workbench.Templates
 import Workbench.Models
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../Domain/BindingCatalog.js" as Bindings
 
 WorkbenchPopup {
     id: editor
@@ -19,6 +20,15 @@ WorkbenchPopup {
         ? runtime.describeAddress(deviceChoices[chosenDevice]?.protocol||"",addressInput.text) : ({})
     property var availability: null
     property int chosenDevice: 0
+    property string chosenRoute:""
+    function chooseDevice(index) {
+        chosenDevice=index
+        chosenRoute=deviceChoices[index]?Bindings.routeSignature(deviceChoices[index]):""
+    }
+    function routeUnchanged() {
+        const device=deviceChoices[chosenDevice]
+        return !!device && chosenRoute===Bindings.routeSignature(device)
+    }
     property var original: ({})
     property var kinds: ["Bool", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Float", "Double", "String", "Hex"]
     property bool raw: dataType.currentText === "自由协议"
@@ -37,7 +47,7 @@ WorkbenchPopup {
     scrimColor: "#660F1C30"
 
     function showFor(entry, available, targetDevice) {
-        chosenDevice = targetDevice !== undefined ? targetDevice : (entry ? entry.device : 0)
+        chooseDevice(targetDevice !== undefined ? targetDevice : (entry ? entry.device : 0))
         targetPicker.currentIndex = chosenDevice
         original = entry || ({})
         editingKey = original.key || ""
@@ -91,7 +101,6 @@ WorkbenchPopup {
             unit: raw ? "" : unitInput.text.trim(), decimals:numeric ? places.value : 0, note:noteInput.text.trim(),
             period: raw || accessPicker.currentIndex === 2 ? 0 : rate, poll: !raw && accessPicker.currentIndex !== 2 && pollInput.checked,
             rxStart: rxStart.text, rxEnd: rxEnd.text, txStart: txStart.text, txEnd: txEnd.text})
-        close()
     }
     component Caption: Text {
         color: editor.theme.muted
@@ -117,7 +126,7 @@ WorkbenchPopup {
                 id:targetPicker; objectName:"variableDevice";Layout.fillWidth:true;Layout.preferredHeight:32
                 model:editor.deviceChoices; textRole:"label"
                 displayText:editor.chosenDevice===-2?"请选择已配置的设备":currentText
-                onActivated: function(index){ editor.chosenDevice=index; if(editor.availability)editor.canUseRaw=editor.availability(index,editor.editingKey) }
+                onActivated: function(index){ editor.chooseDevice(index); if(editor.availability)editor.canUseRaw=editor.availability(index,editor.editingKey) }
             }
             Caption { text: "变量名称" }
             VarInput { id: nameInput; objectName: "variableName"; theme: editor.theme; Layout.fillWidth: true; placeholderText: "输入变量名称" }

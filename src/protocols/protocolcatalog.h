@@ -8,7 +8,10 @@
 
 class ProtocolCatalog {
 public:
-    explicit ProtocolCatalog(const QString &directory, const QStringList &builtins);
+    explicit ProtocolCatalog(const QString &directory);
+    static QStringList builtins();
+    QVariantMap profile(const QString &id) const;
+    QVariantMap profiles() const;
     WorkbenchProtocolPlugin *plugin(const QString &id) const { return m_plugins.value(id); }
     QStringList ids() const;
     QStringList issues() const { return m_issues; }

@@ -1,4 +1,6 @@
 module Workbench.Domain
+VariableWorkspace 2.0 VariableWorkspace.qml
+TemplatePlan 2.0 TemplatePlan.qml
 LineSchema 2.0 LineSchema.qml
 MesWorkflow 2.0 MesWorkflow.qml
 VarLiveSession 2.0 VarLiveSession.qml

@@ -146,7 +146,7 @@ ColumnLayout {
                 Label {Layout.maximumWidth:alert.width*0.36;color:alert.modelData.severity==="alarm"?monitor.theme.red:alert.modelData.severity==="warning"?monitor.theme.amber:monitor.theme.accentInk;text:[alert.modelData.code,alert.modelData.name].filter(Boolean).join(" · ")}
                 Label {Layout.fillWidth:true;text:[alert.modelData.stationName,alert.modelData.waiting?"等待读值":alert.modelData.advice].filter(Boolean).join(" · ");secondary:true}
                 ShellButton {theme:monitor.theme;text:"详情";onClicked:monitor.showAlarm(alert.modelData)}
-                ShellButton {theme:monitor.theme;text:alert.modelData.ackedAt?"已确认":"确认";enabled:!alert.modelData.ackedAt;onClicked:controller.acknowledge(alert.modelData.key)}}
+                ShellButton {theme:monitor.theme;text:alert.modelData.ackedAt?"已确认":"确认";enabled:!alert.modelData.ackedAt;onClicked:controller.acknowledge(alert.modelData.key,alert.modelData.raisedAt)}}
         }
     }
 }

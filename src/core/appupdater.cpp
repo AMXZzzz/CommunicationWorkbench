@@ -15,7 +15,7 @@
 #include <QVersionNumber>
 
 #ifndef WORKBENCH_APP_VERSION
-#define WORKBENCH_APP_VERSION "1.0.2"
+#define WORKBENCH_APP_VERSION "1.0.3"
 #endif
 
 namespace {
@@ -435,6 +435,10 @@ QString AppUpdater::installAndRestart()
     if (m_state != QLatin1String("ready") || m_downloadedPath.isEmpty() || !QFileInfo::exists(m_downloadedPath))
         return QStringLiteral("尚未下载可执行的安装包");
 
+    if (installGuard) {
+        const auto problem = installGuard();
+        if (!problem.isEmpty()) return problem;
+    }
     // Launch Inno Setup silently with /RESTARTAPP so the upgraded version relaunches automatically.
     const QStringList args{
         QStringLiteral("/SILENT"),
@@ -445,6 +449,7 @@ QString AppUpdater::installAndRestart()
     if (!QProcess::startDetached(m_downloadedPath, args))
         return QStringLiteral("无法启动安装程序：") + m_downloadedPath;
 
+    emit installationStarted();
     QTimer::singleShot(150, qApp, &QCoreApplication::quit);
     return {};
 }

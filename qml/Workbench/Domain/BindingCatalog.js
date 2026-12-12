@@ -1,5 +1,17 @@
 .pragma library
 
+// Physical identity excludes names, online state and display preferences.
+function routeSignature(d) {
+    return JSON.stringify([d.id,d.protocol,d.transport,d.endpoint,d.station,d.order,d.rack,d.slot,
+        d.host,d.port,d.addressMode,d.baudRate,d.dataBits,d.parity,d.stopBits])
+}
+function signalSignature(d,r) {
+    return !d || !r ? "" : JSON.stringify([routeSignature(d),r.key,r.address,r.kind,r.byteLength||2,r.decimals||0,r.access])
+}
+function freshnessMs(row) {
+    return row.poll ? Math.max(10000,3*(row.period||200)) : 10000
+}
+
 function deviceOf(row, devices) {
     if (row?.deviceId) return row.deviceId
     return Number.isInteger(row?.device) && row.device >= 0 ? devices[row.device]?.id || "" : ""

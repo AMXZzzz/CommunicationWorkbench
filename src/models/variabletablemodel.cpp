@@ -378,10 +378,11 @@ void VariableTableModel::markDeviceOffline(const QString &deviceId, const QStrin
     for (int i = 0; i < m_entries.size(); ++i) {
         Entry &e = m_entries[i];
         if (e.deviceId != deviceId) continue;
-        if (!e.stale || e.age != ageLabel || e.awaitingRead) {
+        const bool waitForSample = e.access != QLatin1String("WO");
+        if (!e.stale || e.age != ageLabel || e.awaitingRead != waitForSample) {
             e.stale = true;
             e.age = ageLabel;
-            e.awaitingRead = false;
+            e.awaitingRead = waitForSample;
             m_dirtyRows.insert(i);
             any = true;
         }
@@ -389,25 +390,37 @@ void VariableTableModel::markDeviceOffline(const QString &deviceId, const QStrin
     if (any) scheduleFlush();
 }
 
-void VariableTableModel::refreshAges(double nowMs, const QStringList &onlineDeviceIds)
+QVariantList VariableTableModel::refreshAges(double nowMs, const QStringList &onlineDeviceIds)
 {
     const QSet<QString> online(onlineDeviceIds.cbegin(), onlineDeviceIds.cend());
-    bool any = false;
+    QVariantList changes;
     for (int i = 0; i < m_entries.size(); ++i) {
         Entry &e = m_entries[i];
-        if (e.observedAt <= 0 || !online.contains(e.deviceId)) continue;
-        const qint64 delta = qint64(std::max(0.0, nowMs - e.observedAt));
-        const qint64 sec = delta / 1000;
-        const QString age = sec < 1 ? QStringLiteral("0.0s") : QString::number(sec) + QLatin1Char('s');
-        const bool stale = e.poll && delta > std::max<qint64>(10000, qint64(e.period) * 3);
-        if (e.age != age || e.stale != stale) {
-            e.age = age;
-            e.stale = stale;
-            m_dirtyRows.insert(i);
-            any = true;
+        if (!online.contains(e.deviceId)) continue;
+        QString age;
+        bool stale = false;
+        if (e.awaitingRead) {
+            age = e.kind == QStringLiteral("自由协议") ? QStringLiteral("等待报文") : QStringLiteral("等待读取");
+            stale = true;
+        } else if (e.access == QLatin1String("WO")) {
+            age = QStringLiteral("—");
+        } else {
+            if (e.observedAt <= 0) continue;
+            const qint64 delta = qint64(std::max(0.0, nowMs - e.observedAt));
+            if (delta >= 3600000) age = QString::number(delta / 3600000) + QLatin1Char('h');
+            else if (delta >= 60000) age = QString::number(delta / 60000) + QLatin1Char('m');
+            else age = QString::number(delta / 1000.0, 'f', 1) + QLatin1Char('s');
+            stale = delta > (e.poll ? std::max<qint64>(10000, qint64(e.period) * 3) : 10000);
         }
+        if (e.age == age && e.stale == stale) continue;
+        e.age = age;
+        e.stale = stale;
+        m_dirtyRows.insert(i);
+        changes.append(QVariantMap{{QStringLiteral("key"),e.key}, {QStringLiteral("age"),age},
+                                   {QStringLiteral("stale"),stale}});
     }
-    if (any) scheduleFlush();
+    if (!changes.isEmpty()) scheduleFlush();
+    return changes;
 }
 
 void VariableTableModel::scheduleFlush()

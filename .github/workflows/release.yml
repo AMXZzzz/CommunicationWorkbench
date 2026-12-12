@@ -9,7 +9,7 @@ on:
       version:
         description: '发布版本号（不带 v，例如 1.0.1）'
         required: true
-        default: '1.0.1'
+        default: '1.0.3'
       notes:
         description: '本次更新说明（将显示在 Release 与软件在线更新弹窗中）'
         required: false
@@ -38,6 +38,10 @@ jobs:
           }
           if ($v -notmatch '^\d+\.\d+\.\d+$') {
             throw "版本号格式应为 X.Y.Z（例如 1.0.1），当前为：$v"
+          }
+          $notesFile = "docs/releases/$v.txt"
+          if ("${{ github.event_name }}" -eq "push" -and (Test-Path -LiteralPath $notesFile)) {
+            $notes = (Get-Content -LiteralPath $notesFile -Raw -Encoding UTF8).Trim()
           }
           $tag = "v$v"
           $vnum = "$v.0"
@@ -73,7 +77,7 @@ jobs:
       - name: Build, Deploy & Run All Tests
         shell: pwsh
         run: |
-          cmake --build build --config Release --target deploy workbench_model_tests workbench_runtime_tests workbench_project_tests workbench_qml_tests -- /m /v:minimal
+          cmake --build build --config Release --target deploy workbench_model_tests workbench_runtime_tests workbench_project_tests workbench_qml_tests workbench_remote_tests -- /m /v:minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir build -C Release --output-on-failure
 

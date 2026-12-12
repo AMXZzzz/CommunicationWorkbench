@@ -129,7 +129,8 @@ public:
     Q_INVOKABLE bool removeRow(const QString &key);
     Q_INVOKABLE void updateReading(const QString &key, const QVariantMap &patch);
     Q_INVOKABLE void markDeviceOffline(const QString &deviceId, const QString &ageLabel = QStringLiteral("离线"));
-    Q_INVOKABLE void refreshAges(double nowMs, const QStringList &onlineDeviceIds);
+    // Returns the changed ages for the session's non-visual snapshot.
+    Q_INVOKABLE QVariantList refreshAges(double nowMs, const QStringList &onlineDeviceIds);
     Q_INVOKABLE void flushNow();
 
     Q_INVOKABLE int indexOfKey(const QString &key) const;

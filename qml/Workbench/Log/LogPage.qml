@@ -37,9 +37,10 @@ Item {
 
     function focusSearch() { query.forceActiveFocus(); query.selectAll() }
 
-    LogBufferModel {
-        id: logModel
-        onRowAppended: if (root.followEnd && !logModel.frozen) Qt.callLater(stream.followArrival)
+    property LogBufferModel logModel:LogBufferModel {}
+    Connections {
+        target:root.logModel
+        function onRowAppended(){if (root.followEnd && !root.logModel.frozen) Qt.callLater(stream.followArrival)}
     }
     LogFilterProxy {
         id: logProxy
@@ -53,8 +54,9 @@ Item {
         logModel.record(message, severity || "INF", source || "现场工程")
     }
     function clearLogs() { logModel.clear() }
+    function resetFilters(){level = "ALL"; category = ""; query.text = ""}
     function reset(initial) {
-        level = "ALL"; category = ""; query.text = ""
+        resetFilters()
         logModel.reset(initial || [])
     }
     function toggleFreeze() {

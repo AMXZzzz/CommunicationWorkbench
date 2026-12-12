@@ -13,3 +13,17 @@ function canConnect(device) {
     const state=code(device)
     return state==="offline" || state==="error"
 }
+
+// Connection state changes do not invalidate a configuration edit.
+function configuration(device) {
+    const copy=Object.assign({},device)
+    delete copy.online
+    delete copy.state
+    delete copy.lastError
+    return copy
+}
+function configKey(device) {
+    if(!device)return ""
+    const config=configuration(device)
+    return JSON.stringify(Object.keys(config).sort().map(k=>[k,config[k]]))
+}

@@ -1,0 +1,154 @@
+import QtQml
+import QtTest
+import Workbench.Shell
+
+TestCase {
+    id:test
+    name:"WorkbenchSession"
+    QtObject {
+        id:storage
+        property string error:""
+        property var saved:null
+        property int attempts:0
+        function save(doc,replace) {attempts++;if(!error)saved=JSON.parse(JSON.stringify(doc));return error}
+        function checkConfiguration(doc){return ""}
+        function load(){return {project:saved}}
+        function appendLog(level,source,message){}
+        function loadAlarmHistory(){return []}
+        function saveAlarmHistory(events){return ""}
+    }
+    QtObject {
+        id:transport
+        property var supportedProtocols:["modbus-tcp"]
+        property var calls:[]
+        signal deviceStateChanged(string id,string state,string message)
+        signal variableResult(string id,string token,string op,string value,string error)
+        function connectDevice(id,d){calls=calls.concat(["connect "+id])}
+        function disconnectDevice(id){calls=calls.concat(["disconnect "+id])}
+        function pulseVariable(id,token,row,value,ms){calls=calls.concat([token])}
+    }
+    WorkbenchSession {id:work;runtime:transport;projectStore:storage}
+    function init(){
+        storage.error=""
+        storage.saved={devices:[{id:"d",name:"设备",endpoint:"localhost:1502",order:"ABCD",protocol:"modbus-tcp",autoConnect:false}],
+            variables:[{key:"a",deviceId:"d",name:"状态",kind:"UInt16",address:"40001",access:"RW"}],
+            lines:[],templates:[]}
+        work.openProject()
+        transport.calls=[]
+        storage.attempts=0
+    }
+    function act(data){
+        const state=work.remoteRequest("state",{owner:"test"})
+        verify(!!state.revision,JSON.stringify(state))
+        return work.remoteRequest("action",Object.assign({owner:"test",revision:state.revision},data))
+    }
+    function test_remote_and_desktop_edits_leave_live_project_intact_when_save_fails(){
+        const before=work.document(),next=Object.assign({},before.devices[0],{autoConnect:true,endpoint:"localhost:2502"})
+        storage.error="模拟保存冲突"
+        compare(act({kind:"configure",section:"devices",records:[next]}).error,storage.error)
+        compare(act({kind:"configure",section:"variables",records:[Object.assign({},before.variables[0],{address:"40003"})]}).error,storage.error)
+        compare(act({kind:"removeDevice",id:"d",confirmed:true}).error,storage.error)
+        compare(act({kind:"connect",id:"d"}).error,storage.error)
+        verify(!work.variables.store.updateConfig("a",{address:"40009"}))
+        compare(work.saveTemplates([{id:"new"}]),storage.error)
+        compare(work.saveLineRecords([{id:"l"}]),storage.error)
+        compare(JSON.stringify(work.document()),JSON.stringify(before))
+        compare(transport.calls.length,0)
+        storage.error=""
+        verify(act({kind:"configure",section:"devices",records:[next]}).ok)
+        compare(storage.saved.devices[0].endpoint,"localhost:2502")
+        compare(work.devicesData[0].endpoint,"localhost:2502")
+        compare(transport.calls.join(","),"disconnect d,connect d")
+    }
+    function test_open_delete_confirmation_does_not_follow_a_replaced_point(){
+        const prior=work.removalSnapshot(0)
+        compare(prior.count,1)
+        transport.deviceStateChanged("d","online","")
+        compare(work.removalSnapshot(0).signature,prior.signature)
+        verify(work.variables.store.updateConfig("a",{address:"40002"}))
+        verify(work.deleteDevice(0,true,prior).includes("已变更"))
+        compare(work.devicesData.length,1)
+        compare(work.variables.rowFor("a").address,"40002")
+        compare(transport.calls.length,0)
+    }
+    function test_delete_and_keep_orphans_survives_reopen(){
+        verify(act({kind:"removeDevice",id:"d",confirmed:true,removeVariables:false}).ok)
+        compare(work.devicesData.length,0)
+        verify(storage.saved.variables[0].orphan)
+        work.openProject()
+        compare(work.variables.rowFor("a").device,-2)
+    }
+    function test_inflight_pulse_prevents_route_replacement_and_import(){
+        transport.deviceStateChanged("d","online","")
+        verify(work.variables.requestCommand("a","1",50))
+        const token=transport.calls[0]
+        const original=storage.saved
+        verify(work.transitionProblem().includes("复位"))
+        verify(!!act({kind:"removeDevice",id:"d",confirmed:true}).error)
+        work.stagedImport={devices:[],variables:[],lines:[],templates:[]}
+        work.importDocument()
+        compare(work.devicesData.length,1);verify(storage.saved===original)
+        transport.variableResult("d",token,"write","0","")
+        compare(work.transitionProblem(),"")
+        work.importDocument()
+        compare(work.devicesData.length,0)
+    }
+    function test_batch_connection_stages_once_and_respects_all_pending_writes(){
+        const second=Object.assign({},storage.saved.devices[0],{id:"e",name:"第二台",endpoint:"localhost:1503"})
+        compare(work.updateDevices(storage.saved.devices.concat([second])),"")
+        storage.attempts=0
+        storage.error="工程只读"
+        compare(work.connections([0,1],true),storage.error)
+        compare(transport.calls.length,0)
+        verify(work.devicesData.every(d=>!d.autoConnect))
+        storage.error=""
+        verify(act({kind:"batchConnection",ids:["d","e"],online:true,confirmed:true}).ok)
+        compare(storage.attempts,2)
+        compare(transport.calls.join(","),"connect d,connect e")
+        verify(storage.saved.devices.every(d=>d.autoConnect))
+        transport.deviceStateChanged("d","online","")
+        verify(work.variables.requestCommand("a","1",50))
+        verify(work.connections([1,0],false).includes("复位"))
+        compare(storage.attempts,2)
+        compare(transport.calls.length,3)
+        transport.variableResult("d",transport.calls[2],"write","0","")
+        compare(work.connections([0,1],false),"")
+        compare(storage.attempts,3)
+        verify(storage.saved.devices.every(d=>!d.autoConnect))
+    }
+    function test_resuming_remote_polling_requires_a_fresh_sample(){
+        const store=work.variables.store
+        store.update("a",{value:"17",lastReadValue:"17",lastReadAt:Date.now(),observedAt:Date.now()})
+        const edited=Object.assign({},work.variables.exportConfig()[0],{poll:true})
+        verify(act({kind:"configure",section:"variables",records:[edited]}).ok)
+        verify(store.lookup("a").awaitingRead)
+        verify(store.lookup("a").stale)
+    }
+    function test_state_cursor_is_per_owner_and_tracks_log_deletion(){
+        const read=(owner,cursor)=>work.remoteRequest("state",{owner:owner,cursor:cursor})
+        const first=read("a","")
+        verify(read("a",first.cursor).unchanged)
+        const other=read("b",first.cursor)
+        verify(!other.partial && !!other.config && other.cursor!==first.cursor)
+        work.logOnly("测试读数","INF","本机")
+        const delta=read("a",first.cursor)
+        verify(delta.partial && !!delta.logs && !delta.config && !delta.readings)
+        work.clearLogs()
+        const cleared=read("a",delta.cursor)
+        verify(cleared.partial && !!cleared.logs)
+        compare(cleared.logs.length,0)
+    }
+    function test_template_application_uses_no_popup(){
+        compare(work.saveTemplates([{id:"t",name:"面板",points:[["点1","UInt16",2,"只读","","40005","s",0]]}]),"")
+        const preview=act({kind:"templatePreview",id:"t",device:"d"})
+        verify(!preview.error,JSON.stringify(preview))
+        const apply={kind:"templateApply",id:"t",device:"d",slots:preview.slots}
+        storage.error="磁盘忙"
+        compare(act(apply).error,storage.error)
+        compare(work.variables.variableRows.length,1)
+        storage.error=""
+        verify(act(apply).ok)
+        compare(work.variables.variableRows.length,2)
+        compare(storage.saved.variables.length,2)
+    }
+}

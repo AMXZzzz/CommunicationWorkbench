@@ -232,6 +232,14 @@ Item {
         verify(elapsed < 400)
         compare(perfStore.lookup("d0-0").value, "100")
         compare(perfStore.tableModel.readingOf("d0-0").value, "100")
+        const start=Date.now()
+        perfStore.refreshAges(t0+61000,devs)
+        perfStore.tableModel.flushNow()
+        console.log("4000-row live age refresh: " + (Date.now()-start) + " ms")
+        compare(perfStore.lookup("d19-99").age,"1m")
+        compare(perfStore.tableModel.readingOf("d19-99").age,"1m")
+        verify(perfStore.lookup("d19-99").stale)
+        verify(perfStore.tableModel.readingOf("d19-99").stale)
         perfTable.visible = false
     }
 

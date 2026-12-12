@@ -53,7 +53,7 @@
     <td width="50%" valign="top">
       <strong>⚡ 高性能 C++ 增量模型与自愈</strong><br /><br />
       <ul>
-        <li><code>VariableTableModel</code> 33 ms 帧合流增量刷新 + 变值微闪，4,000 点轮询刷新仅约 <strong>12 ms</strong></li>
+        <li><code>VariableTableModel</code> 33 ms 帧合流增量刷新 + 变值微闪，内置 4,000 点数据模型和调度测试</li>
         <li><code>LogBufferModel</code> 2,000 条环形缓冲 + 按天落盘（自动保留 30 天）</li>
         <li>异常断线 <strong>5 → 10 → 20 → 40 → 60 s</strong> 指数退避重连、同 Key 并发读合并、脉冲复位重试与补发</li>
       </ul>
@@ -71,7 +71,7 @@
     <td width="50%" valign="top">
       <strong>📱 手机浏览器、33 套主题与在线更新</strong><br /><br />
       <ul>
-        <li>内置 HTTP 工作台，<code>ETag / 304</code> 500 ms 零流量同步 + 手机底部 5 键导航 + <code>frpc</code> 托管 + <code>--serve</code> 无头后台模式</li>
+        <li>内置 HTTP 工作台，<code>ETag / 304</code> 500 ms 分区增量同步 + 手机底部 5 键导航 + <code>frpc</code> 托管 + <code>--serve</code> 无头后台模式</li>
         <li>内置 <strong>33 套主题</strong>（20 纯色 + 13 二次元壁纸），支持导入本地图片自动取色并调节毛玻璃遮罩</li>
         <li>内置 <strong>在线静默更新</strong>，支持 GitHub Releases 与内网 <code>latest.json</code>，下载自动校验 SHA-256 并重启升级</li>
       </ul>
@@ -119,7 +119,7 @@
 
 ## 📊 性能实测
 
-在同台 Windows 11 工作站（256 点持续变化、200 ms 周期）与原 `.NET WebMaster` 实测对比，完整数据与复现条件见 [docs/WebMaster与Qt性能实测.md](docs/WebMaster与Qt性能实测.md)：
+下表记录通讯调度迁入独立线程前的历史基准。两款程序在同一台 Windows 11 工作站测试，256 个点持续变化，轮询周期 200 ms。详见 [测试条件与原始数据](docs/WebMaster与Qt性能实测.md)。
 
 | 指标（4 台 × 64 点 · 全点持续变化） | Qt 桌面工作台 | .NET WebMaster | 表现对比 |
 | :--- | :---: | :---: | :--- |
@@ -129,7 +129,7 @@
 | **应用 CPU 占用（逻辑核）** | **0.74 核** | 2.42 核 | 降低 **69%** |
 | **应用私有内存** | **81 MiB** | 135 MiB | 降低 **40%** |
 
-> 单元测试内建 **4,000 点性能门禁**（`workbench_models`）：4,000 点批量读值合流 + 刷新耗时实测约 **12 ms**（远低于 33 ms 帧预算）。
+> **4,000 点测试**分两组执行。`workbench_models` 检查批量更新与刷新耗时低于 150 ms、数据时间更新低于 100 ms。`workbench_runtime` 检查调度顺序和过期应答丢弃。实机采集吞吐还取决于传输介质、站数和设备应答时间。
 
 ---
 
@@ -137,29 +137,25 @@
 
 ```mermaid
 flowchart LR
-    subgraph UI["界面与远程接入"]
-        QML["Qt Quick / QML 工作台<br/>MES · 拓扑 · 设备 · 变量 · 日志 · F1 手册"]
-        WEB["内置 HTTP 浏览器端<br/>500 ms ETag 同步 · 手机 5 键导航"]
+    UI["Qt Quick 桌面"] --> S["WorkbenchSession<br/>工程配置 · 变量 · MES"]
+    HTTP["浏览器"] --> R["RemoteAccess / RemoteBridge"]
+    R --> S
+    S <--> M["workbench_models<br/>变量表与日志"]
+    S --> ST["workbench_storage<br/>工程存储与单实例"]
+    UI --> D["workbench_desktop<br/>壁纸与更新"]
+    S <--> F["FieldService"]
+    subgraph IO["FieldIO 通讯线程"]
+        Q["FieldScheduler<br/>轮询和脉冲时序"] <--> RT["WorkbenchRuntime<br/>连接 · 收发 · 重连"]
+        RT --> P["ProtocolCatalog<br/>内置协议和动态插件"]
     end
-
-    subgraph CORE["C++17 核心层 (workbench_core)"]
-        MDL["增量数据模型<br/>VariableTableModel · LogBufferModel"]
-        RT["通讯运行调度<br/>指数退避重连 · RS-485 共享 · 并发合并"]
-        ST["安全与运维<br/>原子存储 · 滚动备份 · 单实例 · 在线更新"]
-    end
-
-    subgraph PROTO["协议与插件层"]
-        BUILTIN["Modbus · MEWTOCOL<br/>Siemens S7 · 自由协议"]
-        PLUG["plugins/*.dll<br/>外部动态协议插件"]
-    end
-
-    QML <--> MDL
-    WEB <--> RT
-    MDL <--> RT
-    RT <--> ST
-    RT <--> BUILTIN
-    RT <--> PLUG
+    F <--> Q
+    F <--> RT
 ```
+
+- [工程会话](qml/Workbench/Shell/WorkbenchSession.qml) 为桌面和浏览器共用。工程文件保存成功后才替换生效配置。批量连接一次保存所选设备，实际连接结果按设备返回。
+- [应用调度](src/application) 与 [通讯内核](src/runtime) 各自编译，不依赖 Qt Quick。每条路由按到期时间选择下一次轮询，切换点表后丢弃旧计划的应答。界面繁忙时，已确认置位的脉冲仍由通讯线程按原点位发出复位请求。
+- [协议目录](src/protocols/protocolcatalog.cpp) 提供传输方式、端口、字节序、串口数据位及 S7 槽位默认值，桌面、浏览器和工程转换共用。
+- `--serve` 使用 `QCoreApplication` 和非可视 QML 会话。浏览器通过 `X-Workbench-Cursor` 请求有变化的分区，未变化时返回 HTTP 304。更换会话或宿主重启后重新取得完整状态。
 
 ---
 
@@ -184,11 +180,11 @@ flowchart LR
 **环境要求**：Qt `6.10+`（`Quick`、`QuickControls2`、`Network`、`SerialPort`、`WebSockets`、`HttpServer`、`Widgets`、`Concurrent`）、CMake `3.22+`、Visual Studio（MSVC x64）、Inno Setup 6（仅打安装包需要）。
 
 ```powershell
-# 1. 配置与编译（含全部 6 套 C++ / QML 测试）
+# 1. 配置与编译（含 C++、QML 和 HTTP 集成测试）
 cmake --preset qt-msvc-x64 -DWORKBENCH_BUILD_TESTS=ON
-cmake --build build --config Release --target deploy workbench_model_tests workbench_runtime_tests workbench_project_tests workbench_qml_tests -- /m
+cmake --build build --config Release --target deploy workbench_model_tests workbench_runtime_tests workbench_project_tests workbench_qml_tests workbench_remote_tests -- /m
 
-# 2. 运行全部自动化测试
+# 2. 运行回归，HTTP 用例会自动启动临时工程及 256 点 Modbus TCP 回环从站
 ctest --test-dir build -C Release --output-on-failure
 
 # 3. 打包 Windows 安装程序与在线更新清单 latest.json

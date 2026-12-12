@@ -10,6 +10,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
@@ -30,7 +31,7 @@
 #include "singleinstance.h"
 #include "variabletablemodel.h"
 #include "wallpapercatalog.h"
-#include "workbenchruntime.h"
+#include "fieldservice.h"
 #include "workbenchtray.h"
 #ifdef Q_OS_WIN
 #include "windowframe.h"
@@ -62,18 +63,20 @@ static void reportFatalStartup(const QString &logDir, const QString &message, bo
 
 int main(int argc, char *argv[])
 {
-    for (int i = 1; i < argc; ++i) {
-        if (qstrcmp(argv[i], "--serve") == 0) {
-            qputenv("QT_QPA_PLATFORM", "offscreen");
-            break;
-        }
+    // The service has no display dependency, window, tray, updater or wallpaper scanner.
+    bool serving = false;
+    for (int i = 1; i < argc; ++i)
+        if (qstrcmp(argv[i], "--serve") == 0) serving = true;
+    std::unique_ptr<QCoreApplication> application;
+    if (serving) {
+        application = std::make_unique<QCoreApplication>(argc,argv);
+    } else {
+        application = std::make_unique<QApplication>(argc,argv);
+        QGuiApplication::setApplicationDisplayName(QStringLiteral("通讯调试工具"));
+        QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/ui/assets/workbench.png")));
+        QQuickStyle::setStyle(QStringLiteral("Basic"));
     }
-    QApplication application(argc, argv);
-    QGuiApplication::setApplicationName(QStringLiteral("CommunicationWorkbench"));
-    QGuiApplication::setApplicationDisplayName(QStringLiteral("通讯调试工具"));
-    QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/ui/assets/workbench.png")));
-    QQuickStyle::setStyle(QStringLiteral("Basic"));
-
+    QCoreApplication::setApplicationName(QStringLiteral("CommunicationWorkbench"));
     registerWorkbenchModels();
 
     QCommandLineParser parser;
@@ -95,13 +98,10 @@ int main(int argc, char *argv[])
     const QCommandLineOption manualOption(QStringLiteral("manual"),
         QStringLiteral("Open the built-in F1 user manual on startup."));
     parser.addOptions({screenshotOption, sizeOption, pageOption, themeOption, projectOption, serveOption, trayOption, manualOption});
-    parser.process(application);
-
-    QVariantMap initial;
-    WorkbenchRuntime runtime;
+    parser.process(*application);
+    if (parser.isSet(serveOption) != serving) return EXIT_FAILURE;
     ProjectStore projectStore(parser.value(projectOption));
     const bool preview = parser.isSet(screenshotOption);
-    const bool serving = parser.isSet(serveOption);
 
     // Prevent two desktop/serve instances from concurrently polling or writing to the same PLCs.
     std::unique_ptr<SingleInstanceGuard> instanceGuard;
@@ -114,29 +114,43 @@ int main(int argc, char *argv[])
         }
     }
 
+    FieldService runtime;
     RemoteAccess remote(projectStore.filePath() + QStringLiteral(".access.json"));
-    AppUpdater updater(projectStore.preferencesPath());
-
-    std::unique_ptr<WallpaperCatalog> wallpapers;
-    if (!serving) {
-        wallpapers = std::make_unique<WallpaperCatalog>(QCoreApplication::applicationDirPath());
-        initial.insert(QStringLiteral("wallpaperCatalog"), QVariant::fromValue(wallpapers.get()));
-        if ((parser.isSet(screenshotOption) || parser.value(themeOption).startsWith(QLatin1String("local:"))) && !wallpapers->ready()) {
-            QEventLoop initialScan;
-            QObject::connect(wallpapers.get(), &WallpaperCatalog::initialScanFinished, &initialScan, &QEventLoop::quit);
-            initialScan.exec();
-        }
+    if (serving && preview) {
+        reportFatalStartup(projectStore.logDirectory(), QStringLiteral("--serve cannot capture a window"), true);
+        return EXIT_FAILURE;
     }
+    QQmlApplicationEngine engine;
+    engine.addImportPath(QStringLiteral("qrc:/ui/qml"));
+    engine.setInitialProperties({{"runtime",QVariant::fromValue(&runtime)},
+                                 {"projectStore",QVariant::fromValue(&projectStore)},
+                                 {"transientPreview",preview}});
+    engine.load(QUrl(QStringLiteral("qrc:/ui/qml/Workbench/Shell/WorkbenchSession.qml")));
+    if (engine.rootObjects().isEmpty()) {
+        reportFatalStartup(projectStore.logDirectory(), QStringLiteral("无法创建工程会话"), serving || preview);
+        return EXIT_FAILURE;
+    }
+    auto *workspace = engine.rootObjects().constFirst();
+    remote.setBridge(workspace);
     if (serving) {
-        if (preview) { reportFatalStartup(projectStore.logDirectory(), QStringLiteral("--serve cannot capture a window"), true); return EXIT_FAILURE; }
         remote.restore();
         if (!remote.isListening()) {
             reportFatalStartup(projectStore.logDirectory(), QStringLiteral("无头浏览器服务未能启动：") + remote.status(), true);
             return EXIT_FAILURE;
         }
-        application.setQuitOnLastWindowClosed(false);
+        if (!QMetaObject::invokeMethod(workspace,"openProject")) return EXIT_FAILURE;
+        return application->exec();
     }
 
+    AppUpdater updater(projectStore.preferencesPath());
+    WallpaperCatalog wallpapers(QCoreApplication::applicationDirPath());
+    if ((preview || parser.value(themeOption).startsWith(QLatin1String("local:"))) && !wallpapers.ready()) {
+        QEventLoop initialScan;
+        QObject::connect(&wallpapers, &WallpaperCatalog::initialScanFinished, &initialScan, &QEventLoop::quit);
+        initialScan.exec();
+    }
+    QVariantMap initial;
+    initial.insert(QStringLiteral("wallpaperCatalog"), QVariant::fromValue(&wallpapers));
     initial.insert(QStringLiteral("remoteAccess"), QVariant::fromValue(&remote));
     initial.insert(QStringLiteral("appUpdater"), QVariant::fromValue(&updater));
     initial.insert(QStringLiteral("runtime"), QVariant::fromValue(&runtime));
@@ -144,7 +158,7 @@ int main(int argc, char *argv[])
     initial.insert(QStringLiteral("transientPreview"), parser.isSet(screenshotOption));
     initial.insert(QStringLiteral("openManualOnStart"), parser.isSet(manualOption));
     initial.insert(QStringLiteral("explicitTheme"), parser.isSet(themeOption));
-    initial.insert(QStringLiteral("trayAvailable"), !serving && !preview && QSystemTrayIcon::isSystemTrayAvailable());
+    initial.insert(QStringLiteral("trayAvailable"), !preview && QSystemTrayIcon::isSystemTrayAvailable());
     initial.insert(QStringLiteral("visible"), false);
 
     if (parser.isSet(pageOption)) {
@@ -170,10 +184,8 @@ int main(int argc, char *argv[])
             QStringLiteral("ink-newspaper"), QStringLiteral("crimson-katana"), QStringLiteral("violet-slash"),
             QStringLiteral("sky-mirror-train"), QStringLiteral("seaside-bookstore"), QStringLiteral("summer-coastal"),
             QStringLiteral("starry-town")};
-        if (wallpapers) {
-            const auto pictures = wallpapers->pictures();
-            for (const auto &picture : pictures) themes.append(picture.toMap().value(QStringLiteral("id")).toString());
-        }
+        const auto pictures = wallpapers.pictures();
+        for (const auto &picture : pictures) themes.append(picture.toMap().value(QStringLiteral("id")).toString());
         if (!themes.contains(theme)) {
             qCritical().noquote() << "Available themes:" << themes.join(QStringLiteral(", "));
             return EXIT_FAILURE;
@@ -191,15 +203,26 @@ int main(int argc, char *argv[])
         initial.insert(QStringLiteral("height"), result.captured(2).toInt());
     }
 
-    QQmlApplicationEngine engine;
-    engine.addImportPath(QStringLiteral("qrc:/ui/qml"));
-    engine.setInitialProperties(initial);
-    engine.load(QUrl(QStringLiteral("qrc:/ui/qml/Workbench/Shell/Main.qml")));
-    if (engine.rootObjects().isEmpty()) {
+    updater.installGuard = [workspace] {
+        QVariant problem;
+        if (!QMetaObject::invokeMethod(workspace,"transitionProblem",Q_RETURN_ARG(QVariant,problem)))
+            return QStringLiteral("无法核对现场回执");
+        return problem.toString();
+    };
+    QObject::connect(&updater,&AppUpdater::installationStarted,workspace,[workspace] {
+        QMetaObject::invokeMethod(workspace,"beginShutdown");
+    });
+    initial.insert("workspace",QVariant::fromValue(workspace));
+    // Destroy the view before its session. A second engine root would be deleted
+    // after the session and invalidate the view's bindings during shutdown.
+    QQmlComponent view(&engine, QUrl(QStringLiteral("qrc:/ui/qml/Workbench/Shell/Main.qml")));
+    std::unique_ptr<QObject> desktop(view.createWithInitialProperties(initial));
+    if (!desktop) {
+        qCritical().noquote() << view.errorString();
         reportFatalStartup(projectStore.logDirectory(), QStringLiteral("界面资源加载失败（Main.qml 未能创建主窗口）。"), serving || preview);
         return EXIT_FAILURE;
     }
-    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+    auto *window = qobject_cast<QQuickWindow *>(desktop.get());
     if (!window) {
         reportFatalStartup(projectStore.logDirectory(), QStringLiteral("主窗口对象类型无效。"), serving || preview);
         return EXIT_FAILURE;
@@ -213,7 +236,7 @@ int main(int argc, char *argv[])
         });
     }
 
-    if (!serving && !parser.isSet(screenshotOption) && !parser.isSet(sizeOption)) {
+    if (!preview && !parser.isSet(sizeOption)) {
         auto *screen = QGuiApplication::screenAt(QCursor::pos());
         if (!screen) screen = window->screen();
         if (screen) {
@@ -227,20 +250,19 @@ int main(int argc, char *argv[])
         }
     }
 
-    remote.setBridge(window);
-    if (!serving && !parser.isSet(screenshotOption)) remote.restore();
+    if (!preview) remote.restore();
 #ifdef Q_OS_WIN
-    if (!serving) installWindowFrame(window);
+    installWindowFrame(window);
 #endif
     QMenu trayMenu;
     QSystemTrayIcon tray;
-    const bool haveTray = !serving && !preview && QSystemTrayIcon::isSystemTrayAvailable();
+    const bool haveTray = !preview && QSystemTrayIcon::isSystemTrayAvailable();
     if (haveTray) {
-        application.setQuitOnLastWindowClosed(false);
+        QGuiApplication::setQuitOnLastWindowClosed(false);
         configureWorkbenchTray(tray, trayMenu, *window, remote);
         tray.show();
     }
-    if (!serving && !(haveTray && parser.isSet(trayOption))) window->show();
+    if (!(haveTray && parser.isSet(trayOption))) window->show();
 
     if (parser.isSet(screenshotOption)) {
         const QString output = parser.value(screenshotOption);
@@ -252,11 +274,11 @@ int main(int argc, char *argv[])
                 QCoreApplication::exit(!image.isNull() && image.save(output, "PNG") ? EXIT_SUCCESS : EXIT_FAILURE);
             });
         }, Qt::ConnectionType(Qt::SingleShotConnection | Qt::QueuedConnection));
-        QTimer::singleShot(10000, &application, [] {
+        QTimer::singleShot(10000, application.get(), [] {
             qCritical("The window did not present a frame");
             QCoreApplication::exit(EXIT_FAILURE);
         });
         window->requestUpdate();
     }
-    return application.exec();
+    return application->exec();
 }

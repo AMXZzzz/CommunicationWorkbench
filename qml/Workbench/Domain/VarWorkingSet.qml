@@ -1,4 +1,4 @@
-import QtQuick
+import QtQml
 import Workbench.Models
 import "BindingCatalog.js" as Bindings
 
@@ -13,6 +13,15 @@ QtObject {
     readonly property VariableTableModel tableModel: VariableTableModel { flushIntervalMs: 33 }
     readonly property int readingRevision: tableModel.readingRevision
     signal configurationChanged()
+    property var commitConfig:null
+    property string saveError:""
+    function commitRows(next){
+        saveError=commitConfig?commitConfig(next.map(row=>configOf(row))):""
+        if(saveError)return false
+        replaceRows(next)
+        configurationChanged() // persistence succeeded
+        return true
+    }
     function indexDevices(list) {
         const indexes=new Map()
         for(let i=0;i<list.length;i++) if (!indexes.has(String(list[i].id))) indexes.set(String(list[i].id),i)
@@ -146,32 +155,28 @@ QtObject {
         return list.map(r=>r.key)
     }
     function refreshAges(now, onlineList) {
-        const onlineIds=onlineList.map(d=>String(d.id))
-        const onlineSet=new Set(onlineIds)
-        for(const r of rows) {
-            if(!onlineSet.has(String(r.deviceId)))continue
-            if(r.awaitingRead) {
-                const waiting=r.kind==="自由协议"?"等待报文":"等待读取"
-                if(r.age!==waiting || !r.stale){ r.age=waiting; r.stale=true; tableModel.updateReading(r.key,{age:waiting,stale:true}) }
-                continue
-            }
-            if(!r.observedAt)continue
-            const sec=Math.max(0,now-r.observedAt)/1000
-            const age=r.access==="WO"?"—":sec<60?sec.toFixed(1)+"s":sec<3600?Math.floor(sec/60)+"m":Math.floor(sec/3600)+"h"
-            const stale=r.access!=="WO" && sec>10
-            if(r.age!==age || r.stale!==stale){ r.age=age; r.stale=stale; tableModel.updateReading(r.key,{age:age,stale:stale}) }
+        const changes=tableModel.refreshAges(now,onlineList.map(d=>String(d.id)))
+        for(const patch of changes) {
+            const row=lookup(patch.key)
+            row.age=patch.age
+            row.stale=patch.stale
         }
+    }
+    // All editors use the same policy for retaining or invalidating a previous observation.
+    function revisedRow(old, fields) {
+        if(!old)return Object.assign(emptyReading(),fields)
+        const next=Object.assign({},old,fields)
+        if(["address","kind","byteLength","decimals","deviceId","access"].some(k=>old[k]!==next[k]))
+            Object.assign(next,emptyReading())
+        if(next.poll && !old.poll)Object.assign(next,{awaitingRead:true,stale:true,age:"等待读取"})
+        return next
     }
     function updateConfig(key, changes) {
         var old=lookup(key)
-        if(!old || !Object.keys(changes).some(k=>old[k]!==changes[k]))return
-        const affectsWire=["address","kind","byteLength","decimals","deviceId"]
-        if(affectsWire.some(k=>k in changes && changes[k]!==old[k]))changes=Object.assign(emptyReading(),changes)
-        if(changes.poll && !old.poll)changes=Object.assign({},changes,{awaitingRead:true,stale:true,age:"等待读取"})
+        if(!old || !Object.keys(changes).some(k=>old[k]!==changes[k]))return !!old
         const next=rows.slice()
-        next[layout.positions[key]]=Object.assign({},old,changes)
-        replaceRows(next)
-        configurationChanged()
+        next[layout.positions[key]]=revisedRow(old,changes)
+        return commitRows(next)
     }
     function applyTemplateRows(device, template, edits, obsoleteKeys) {
         const remove=new Set(obsoleteKeys||[])
@@ -187,24 +192,22 @@ QtObject {
                 if(cfg.access==="WO"){cfg.poll=false;cfg.period=0}
                 else if(old.access==="WO" && !old.period)cfg.period=200
                 if(Object.keys(cfg).every(k=>cfg[k]===old[k]))continue
-                const resets=old.address!==cfg.address || old.kind!==cfg.kind || old.byteLength!==cfg.byteLength || (old.decimals||0)!==cfg.decimals || (cfg.access==="WO" && old.access!=="WO")
-                next[idx]=Object.assign({},old,resets?emptyReading():{},cfg);updated++
+                next[idx]=revisedRow(old,cfg);updated++
             }else{
                 next.push(Object.assign(emptyReading(),{unit:"",period:cfg.access==="WO"?0:200,poll:false},cfg,{key:newKey()}));added++
             }
         }
-        if(added||updated||next.length!==rows.length){replaceRows(next);configurationChanged()}
+        if((added||updated||next.length!==rows.length) && !commitRows(next))return {error:saveError}
         return {added:added,updated:updated}
     }
     function remove(key) {
         if(!lookup(key))return
-        replaceRows(rows.filter(r=>r.key!==key))
-        configurationChanged()
+        return commitRows(rows.filter(r=>r.key!==key))
     }
     function detachTemplate(deviceId) {
         const next=rows.filter(r=>r.deviceId!==deviceId || !(r.templateId||r.templateName))
         const count=rows.length-next.length
-        if(count){replaceRows(next);configurationChanged()}
+        if(count && !commitRows(next))return -1
         return count
     }
     function newKey() {
@@ -219,16 +222,11 @@ QtObject {
         fields=Object.assign({},fields,{deviceId:devices[device] ? String(devices[device].id || "") : (found ? found.deviceId || "" : fields.deviceId || "")})
         if (found) {
             var next = Object.assign({}, fields, { device:device })
-            if (found.device !== device || found.kind !== fields.kind || found.address !== fields.address)
-                Object.assign(next,{ value:"",updated:"",age:"—",error:false,stale:false })
-            updateConfig(found.key,next)
-            return found.key
+            return updateConfig(found.key,next)?found.key:""
         }
         var added=Object.assign(emptyReading(),{unit:"",period:200,poll:false,access:"RW"},fields,{device:device})
         added.key=fields.key || newKey()
-        replaceRows(rows.concat([added]))
-        configurationChanged()
-        return added.key
+        return commitRows(rows.concat([added]))?added.key:""
     }
     function byteCount(kind) { return ({Bool:1, Int16:2, UInt16:2, Int32:4, UInt32:4, Float:4, Int64:8, UInt64:8, Double:8})[kind] || 0 }
     function formatInput(kind, input, decimals) {

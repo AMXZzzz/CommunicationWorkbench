@@ -92,10 +92,14 @@ function auth(show) {
     el("password").focus();
   }
 }
+function protocolProfile(id) { return state?.protocolOptions?.[id] || {}; }
+function isRawProtocol(id) { return !!protocolProfile(id).raw; }
+
 async function api(path, body, resume=true, etag="") {
   const opts = { credentials: "same-origin", cache: "no-store", headers: {} };
   if(path==="session")opts.headers["X-Workbench-Client"]="session";
   if(!body && etag) opts.headers["If-None-Match"] = etag;
+  if(path==="state" && etag && state?.cursor) opts.headers["X-Workbench-Cursor"]=state.cursor;
   if (body) {
     opts.method = "POST";
     opts.headers["Content-Type"] = "application/json";
@@ -130,14 +134,15 @@ async function refresh(force=false) {
     if (next && next.notModified) return;
     lastEtag = next.__etag || "";
     delete next.__etag;
-    state = next;
+    // The server only sends sections changed since this client's last applied snapshot.
+    state = next.partial ? { ...state, ...next } : next;
     for (const [key, sent] of mesParamSends) {
       if (!sent.ticket) continue;
-      const receipt = next.receipts.find(r => r.ticket === sent.ticket);
+      const receipt = state.receipts.find(r => r.ticket === sent.ticket);
       if (receipt && receipt.status !== "等待应答") {
         if (receipt.status === "成功" && mesParamDrafts.get(key) === sent.value) mesParamDrafts.delete(key);
         mesParamSends.delete(key);
-      } else if (next.receipts.length && next.receipts[0].ticket > sent.ticket) {
+      } else if (state.receipts.length && state.receipts[0].ticket > sent.ticket) {
         mesParamSends.delete(key);
       }
     }
@@ -339,8 +344,7 @@ function recordForm(section, record) {
   if (dev) {
     add("protocol", "协议", next.protocol || "modbus-tcp", state.protocols);
     const originalEndpoint = String(next.endpoint || "");
-    const serialAtOpen = next.transport ? next.transport === "serial" : next.protocol === "raw-serial"
-      || !["modbus-tcp","raw-tcp","siemens-s7-1200","siemens-s7-200smart"].includes(next.protocol) && prefersSerial(next.protocol, originalEndpoint);
+    const serialAtOpen = next.transport ? next.transport === "serial" : prefersSerial(protocolProfile(next.protocol),originalEndpoint);
     const savedAddress = splitTcpEndpoint(serialAtOpen ? "" : originalEndpoint);
     const [hostLabel, host] = field("设备 IP / 主机名", savedAddress.host);
     const [tcpPortLabel, tcpPort] = field("TCP 端口", savedAddress.port);
@@ -370,38 +374,38 @@ function recordForm(section, record) {
       ["0", "否"],
     ]);
     add("rack", "S7 机架", next.rack ?? 0);
-    add("slot", "S7 槽位", next.slot ?? (next.protocol==="siemens-s7-200smart"?0:1));
+    add("slot", "S7 槽位", next.slot ?? protocolProfile(inputs.protocol.value).slot ?? 0);
     const parsed=serialAtOpen ? /^([^\s·,]+)(?:\s*[·, ]\s*(\d+)\s+([5-8])([NEOMS])(1\.5|1|2))?$/i.exec(originalEndpoint) : null;
     const [portLabel,port]=field("串口",parsed&&!parsed[1].includes(":")?parsed[1]:""), list=node("datalist");list.id="serial-ports";
     port.setAttribute("list",list.id);portLabel.append(list);fields.push(portLabel);
     const formParts=[portLabel], framing={};
-    for(const [key,title,value,opts] of [["baud","波特率",parsed?.[2]||"9600"],["bits","数据位",parsed?.[3]||(next.protocol==="modbus-ascii"?"7":"8"),["5","6","7","8"]],["parity","校验位",parsed?.[4]||"N",["N","E","O","M","S"]],["stop","停止位",parsed?.[5]||"1",["1","1.5","2"]]]){
+    for(const [key,title,value,opts] of [["baud","波特率",parsed?.[2]||"9600"],["bits","数据位",parsed?.[3]||String(protocolProfile(inputs.protocol.value).bits||8),["5","6","7","8"]],["parity","校验位",parsed?.[4]||"N",["N","E","O","M","S"]],["stop","停止位",parsed?.[5]||"1",["1","1.5","2"]]]){
       const [l,i]=field(title,value,opts);fields.push(l);formParts.push(l);framing[key]=i
     }
     let modes;
     function serialMode(){
       if(modes.length===1)return modes[0]==="serial";
-      return inputs.transport.value ? inputs.transport.value==="serial" : prefersSerial(inputs.protocol.value,originalEndpoint);
+      return inputs.transport.value ? inputs.transport.value==="serial" : prefersSerial(protocolProfile(inputs.protocol.value),originalEndpoint);
     }
     function showMedia(){
-      const protocol=inputs.protocol.value, serial=serialMode(), address=tcpFields(protocol,host.value,tcpPort.value);
-      const defaultPort=defaultTcpPort(protocol);
+      const protocol=inputs.protocol.value, serial=serialMode(), address=tcpFields(protocolProfile(protocol),host.value,tcpPort.value);
+      const defaultPort=defaultTcpPort(protocolProfile(protocol));
       tcpPort.placeholder=defaultPort ? defaultPort+"（协议默认）" : "设备监听端口，1–65535";
       hostLabel.hidden=tcpPortLabel.hidden=host.disabled=tcpPort.disabled=serial;
       host.setCustomValidity(!serial && address.field==="host" ? address.error : "");
       tcpPort.setCustomValidity(!serial && address.field==="port" ? address.error : "");
       hint.textContent=address.error && (host.value || tcpPort.value || originalEndpoint)
-        ? address.error : tcpHint(protocol,host.value);
+        ? address.error : tcpHint(protocolProfile(protocol),host.value);
       hint.hidden=serial || !hint.textContent;
       inputs.transport.parentNode.hidden=modes.length===1;
       inputs.station.parentNode.hidden=inputs.order.parentNode.hidden=isRawProtocol(protocol);
       for(const part of formParts)part.hidden=!serial;
-      inputs.rack.parentNode.hidden=inputs.slot.parentNode.hidden=!inputs.protocol.value.startsWith("siemens-s7-");
+      inputs.rack.parentNode.hidden=inputs.slot.parentNode.hidden=!(protocolProfile(protocol).slot>=0);
     }
     host.oninput=tcpPort.oninput=showMedia;
     host.onchange=()=>{
       const parts=splitTcpEndpoint(host.value);
-      if(parts.port && !tcpFields(inputs.protocol.value,host.value,tcpPort.value).error){
+      if(parts.port && !tcpFields(protocolProfile(inputs.protocol.value),host.value,tcpPort.value).error){
         host.value=parts.host;tcpPort.value=parts.port;
       }
       showMedia();
@@ -409,11 +413,12 @@ function recordForm(section, record) {
     let job=0;
     async function chooseProtocol(changed){
       const token=++job,protocol=inputs.protocol.value;
-      modes=protocol==="raw-serial"?["serial"]:["modbus-tcp","raw-tcp","siemens-s7-1200","siemens-s7-200smart"].includes(protocol)?["tcp"]:["tcp","serial"];
+      const profile=protocolProfile(protocol);
+      modes=profile.modes||["tcp"];
       if(changed){
-        inputs.transport.value="";inputs.order.value=protocol==="panasonic-mewtocol"?"CDAB":"ABCD";
-        if(protocol.startsWith("siemens-s7-")){inputs.rack.value="0";inputs.slot.value="0"}
-        if(["modbus-rtu","modbus-ascii"].includes(protocol))framing.bits.value=protocol==="modbus-rtu"?"8":"7";
+        inputs.transport.value="";inputs.order.value=profile.order||"ABCD";
+        if(profile.slot>=0){inputs.rack.value="0";inputs.slot.value=String(profile.slot)}
+        if(modes.includes("serial"))framing.bits.value=String(profile.bits||8);
       }
       showMedia();
       try{
@@ -427,12 +432,13 @@ function recordForm(section, record) {
     }
     deviceEndpoint=()=>{
       if(!serialMode()){
-        const address=tcpFields(inputs.protocol.value,host.value,tcpPort.value);
+        const address=tcpFields(protocolProfile(inputs.protocol.value),host.value,tcpPort.value);
         if(address.error)throw Error(address.error);
         return address.endpoint;
       }
       if(!port.value.trim()||!/^[1-9]\d*$/.test(framing.baud.value))throw Error("请填写串口及有效波特率");
-      if(inputs.protocol.value==="modbus-rtu"&&framing.bits.value!=="8")throw Error("Modbus RTU 需要 8 个数据位");
+      const profile=protocolProfile(inputs.protocol.value);
+      if(profile.fixedBits && Number(framing.bits.value)!==profile.bits)throw Error(inputs.protocol.value+" 需要 "+profile.bits+" 个数据位");
       return port.value.trim()+" · "+framing.baud.value+" "+framing.bits.value+framing.parity.value+framing.stop.value
     };
     inputs.protocol.onchange=()=>chooseProtocol(true);inputs.transport.onchange=showMedia;chooseProtocol(false);
@@ -517,7 +523,7 @@ function recordForm(section, record) {
         bounded("timeoutMs", 100, 60000);
         if (next.minIoIntervalMs) bounded("minIoIntervalMs", 0, 2147483647);
         else delete next.minIoIntervalMs;
-        if (next.protocol.startsWith("siemens")) {
+        if (protocolProfile(next.protocol).slot>=0) {
           bounded("rack", 0, 7);
           bounded("slot", 0, 31);
         } else {
@@ -866,7 +872,7 @@ function alarmItem(a) {
       detail,
       a.ackedAt
         ? node("small", "已确认")
-        : button("确认", () => act("ack", { id: a.key })),
+        : button("确认", () => act("ack", { occurrences: [JSON.stringify([a.key,a.raisedAt])] })),
       ...(a.ackedAt?[button(a.stationId?"工站复位":"整线复位",()=>confirmReset(a.lineId,a.stationId||"",{occurrence:JSON.stringify([a.key,a.raisedAt])}))]:[]),
     ),
   ];
@@ -910,7 +916,7 @@ function monitorSummary(mes) {
   panel.append(
     title(
       "活动报警",
-      button("全部确认", () => act("ack", { id: "" })),
+      button("全部确认", () => act("ack", { occurrences: alarms.map(a=>JSON.stringify([a.key,a.raisedAt])) })),
       ...(alarms.length && !alarms.some(a=>!a.ackedAt || a.lineId!==alarms[0].lineId)?[button("整线复位",()=>confirmReset(alarms[0].lineId,"",{occurrence:""}))]:[]),
     ),
     table(["位置", "报警", "级别", "发生时间", "处置"], alarms.map(alarmItem)),

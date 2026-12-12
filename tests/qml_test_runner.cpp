@@ -3,11 +3,9 @@
 #include <QtQml/qqml.h>
 #include <QtQuickTest>
 
+#include "fieldscheduler.h"
 #include "logbuffermodel.h"
-#include "projectstore.h"
 #include "variabletablemodel.h"
-#include "wallpapercatalog.h"
-#include "workbenchruntime.h"
 
 class QmlTestSetup final : public QObject
 {
@@ -16,6 +14,7 @@ public slots:
     void applicationAvailable()
     {
         QQuickStyle::setStyle(QStringLiteral("Basic"));
+        qmlRegisterType<FieldScheduler>("Workbench.Test", 1, 0, "FieldScheduler");
         qmlRegisterType<VariableTableModel>("Workbench.Models", 1, 0, "VariableTableModel");
         qmlRegisterType<VariableFilterProxy>("Workbench.Models", 1, 0, "VariableFilterProxy");
         qmlRegisterType<LogBufferModel>("Workbench.Models", 1, 0, "LogBufferModel");

@@ -1,10 +1,10 @@
-import QtQuick
+import QtQml
 import Workbench.Models
 import "BindingCatalog.js" as Bindings
 import "MesObservations.js" as Observations
 import "MonitorValues.js" as Values
 
-Item {
+QtObject {
     id: flow
     property bool activeWorkspace: false
     property var devices: []
@@ -34,8 +34,8 @@ Item {
     property string historyError: ""
     property double historyRetryAt:0
     readonly property var labels: ({start:"启动",stop:"停止",reset:"复位"})
-    Timer {interval:250;repeat:true;running:flow.activeWorkspace;onTriggered:flow.service(Date.now())}
-    Timer {id:observer;interval:0;onTriggered:if(flow.activeWorkspace)flow.observe(Date.now())}
+    readonly property Timer serviceTimer:Timer {interval:250;repeat:true;running:flow.activeWorkspace;onTriggered:flow.service(Date.now())}
+    readonly property Timer observationTimer:Timer {id:observer;interval:0;onTriggered:if(flow.activeWorkspace)flow.observe(Date.now())}
     onRowsChanged:observer.restart()
     onReadingRevisionChanged:observer.restart()
     onDevicesChanged:observer.restart()
@@ -78,10 +78,19 @@ Item {
         })
         if(retained.length!==holds.length){for(const h of holds)if(!retained.includes(h))intents.delete(h.identity);holds=retained}
     }
-    function acknowledge(key){
-        if(!activeWorkspace)return
+    function acknowledge(key,raisedAt){
+        if(!activeWorkspace)return "产线监控未就绪"
+        const displayed=activeAlarms.filter(a=>!key || a.key===key && (raisedAt===undefined || raisedAt===a.raisedAt))
+        return acknowledgeOccurrences(displayed.map(Observations.occurrenceId))
+    }
+    function acknowledgeOccurrences(ids){
+        if(!activeWorkspace || !Array.isArray(ids))return "请刷新报警记录"
+        const targets=new Set(ids)
         observe(Date.now())
-        activeAlarms=activeAlarms.map(a=>(!key || key===a.key)&&!a.ackedAt?Object.assign({},a,{ackedAt:Date.now()}):a)
+        if(!targets.size || activeAlarms.filter(a=>targets.has(Observations.occurrenceId(a))).length!==targets.size)
+            return "报警已变化，请刷新后重新确认"
+        activeAlarms=activeAlarms.map(a=>targets.has(Observations.occurrenceId(a))&&!a.ackedAt?Object.assign({},a,{ackedAt:Date.now()}):a)
+        return ""
     }
     function cancelHold(lineId){
         const removed=holds.filter(h=>h.lineId===lineId)
@@ -89,10 +98,7 @@ Item {
         holds=holds.filter(h=>h.lineId!==lineId)
         if(removed.length)notify((lineBy(lineId)?.name||lineId)+" · 已撤销保持","INF")
     }
-    function signature(device,row){
-        return !device || !row ? "" : JSON.stringify([device.id,device.protocol,device.transport,device.endpoint,device.station,device.rack,device.slot,
-            device.order,row.key,row.kind,row.address,row.access,row.byteLength,row.decimals])
-    }
+    function signature(device,row){return Bindings.signalSignature(device,row)}
     function target(line,station,command,value,param) {
         const owner=station?station.deviceId:line.masterDeviceId
         const key=param?(station?station.paramBindings?.[param.id]:param.variableKey):station.bindings?.[command]

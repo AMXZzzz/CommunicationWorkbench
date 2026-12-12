@@ -18,18 +18,20 @@ Item {
     property int readingRevision: 0
     property var configuredRows: rows
     property var rowPositions: null
-    property alias workflow: controller
-    property alias activeWorkspace: controller.activeWorkspace
-    property alias historyStore: controller.historyStore
-    property alias historySeed: controller.historySeed
-    property alias submitWrite: controller.submitWrite
-    property alias requestConnection: controller.requestConnection
+    property bool activeWorkspace:false
+    property var historyStore:null
+    property var historySeed:[]
+    property var submitWrite:null
+    property var requestConnection:null
     signal notify(string message,string level)
-    function resetSession(){confirmDialog.close();alarms.close();frozen=null;showSolos=true;collapsedSolos={};parameterDrafts={};controller.resetSession()}
-    MesWorkflow {
-        id:controller;lines:monitor.lines;devices:monitor.devices;rows:monitor.rows;readingRevision:monitor.readingRevision;rowPositions:monitor.rowPositions
+    function resetView(){confirmDialog.close();alarms.close();frozen=null;showSolos=true;collapsedSolos={};parameterDrafts={}}
+    property MesWorkflow workflow:MesWorkflow {
+        lines:monitor.lines;devices:monitor.devices;rows:monitor.rows;readingRevision:monitor.readingRevision;rowPositions:monitor.rowPositions
+        activeWorkspace:monitor.activeWorkspace;historyStore:monitor.historyStore;historySeed:monitor.historySeed
+        submitWrite:monitor.submitWrite;requestConnection:monitor.requestConnection
         onNotify:(message,level)=>monitor.notify(message,level)
     }
+    readonly property var controller:workflow
     signal navigate(string page)
     signal configureLineParameters(string lineId)
     signal configureVariables(string deviceId)

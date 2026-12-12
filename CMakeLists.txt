@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.2 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.3 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -10,48 +10,50 @@ find_package(Qt6 6.10 REQUIRED COMPONENTS Quick QuickControls2 Network SerialPor
 qt_standard_project_setup()
 
 # ============================================================================
-# Layer 1-5: Shared Core Library (protocols, runtime, storage, C++ models)
-# Compiled once and reused by the application and every test suite.
-# ============================================================================
+# The field and application libraries deliberately have no Qt Quick/Gui dependency.
 add_library(workbench_core STATIC
-    src/core/appupdater.h
-    src/core/appupdater.cpp
-    src/core/valuecodec.h
-    src/core/valuecodec.cpp
-    src/core/projectstore.h
-    src/core/projectstore.cpp
-    src/core/wallpapercatalog.h
-    src/core/wallpapercatalog.cpp
+    src/core/valuecodec.h src/core/valuecodec.cpp
     src/protocols/protocolplugin.h
-    src/protocols/protocolcatalog.h
-    src/protocols/protocolcatalog.cpp
-    src/protocols/modbuscodec.h
-    src/protocols/modbuscodec.cpp
-    src/protocols/plcprotocol.h
-    src/protocols/mewtocol.cpp
-    src/protocols/s7protocol.cpp
-    src/runtime/workbenchruntime.h
-    src/runtime/workbenchruntime.cpp
-    src/models/variabletablemodel.h
-    src/models/variabletablemodel.cpp
-    src/models/logbuffermodel.h
-    src/models/logbuffermodel.cpp
-    src/platform/singleinstance.h
-    src/platform/singleinstance.cpp
+    src/protocols/protocolcatalog.h src/protocols/protocolcatalog.cpp
+    src/protocols/modbuscodec.h src/protocols/modbuscodec.cpp
+    src/protocols/plcprotocol.h src/protocols/mewtocol.cpp src/protocols/s7protocol.cpp
+    src/runtime/workbenchruntime.h src/runtime/workbenchruntime.cpp
 )
-target_include_directories(workbench_core PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/core"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/protocols"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/models"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/platform"
+target_include_directories(workbench_core PUBLIC src/core src/protocols src/runtime)
+target_link_libraries(workbench_core PUBLIC Qt6::Core Qt6::Network Qt6::SerialPort)
+
+add_library(workbench_application STATIC
+    src/application/fieldservice.h src/application/fieldservice.cpp
+    src/application/fieldscheduler.h src/application/fieldscheduler.cpp
 )
-target_link_libraries(workbench_core PUBLIC
-    Qt6::Core Qt6::Gui Qt6::Network Qt6::SerialPort Qt6::Concurrent
+target_include_directories(workbench_application PUBLIC src/application)
+target_link_libraries(workbench_application PUBLIC workbench_core)
+
+add_library(workbench_storage STATIC
+    src/core/projectstore.h src/core/projectstore.cpp
+    src/platform/singleinstance.h src/platform/singleinstance.cpp
 )
-target_compile_definitions(workbench_core PRIVATE WORKBENCH_APP_VERSION="${PROJECT_VERSION}")
+target_include_directories(workbench_storage PUBLIC src/core src/platform)
+target_link_libraries(workbench_storage PUBLIC Qt6::Core Qt6::Network)
+
+add_library(workbench_models STATIC
+    src/models/variabletablemodel.h src/models/variabletablemodel.cpp
+    src/models/logbuffermodel.h src/models/logbuffermodel.cpp
+)
+target_include_directories(workbench_models PUBLIC src/models)
+target_link_libraries(workbench_models PUBLIC Qt6::Core)
+
+add_library(workbench_desktop STATIC
+    src/core/appupdater.h src/core/appupdater.cpp
+    src/core/wallpapercatalog.h src/core/wallpapercatalog.cpp
+)
+target_include_directories(workbench_desktop PUBLIC src/core)
+target_link_libraries(workbench_desktop PUBLIC Qt6::Gui Qt6::Network Qt6::Concurrent)
+target_compile_definitions(workbench_desktop PRIVATE WORKBENCH_APP_VERSION="${PROJECT_VERSION}")
 if(MSVC)
-    target_compile_options(workbench_core PRIVATE /utf-8)
+    foreach(target workbench_core workbench_application workbench_storage workbench_models workbench_desktop)
+        target_compile_options(${target} PRIVATE /utf-8)
+    endforeach()
 endif()
 
 # ============================================================================
@@ -69,7 +71,7 @@ target_include_directories(CommunicationWorkbench PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform"
 )
 target_link_libraries(CommunicationWorkbench PRIVATE
-    workbench_core
+    workbench_application workbench_storage workbench_models workbench_desktop
     Qt6::Quick Qt6::QuickControls2 Qt6::HttpServer Qt6::Widgets
 )
 # Shared Qt 6 builds deploy QML runtime plugins via windeployqt; skipping the
@@ -120,7 +122,7 @@ if(WORKBENCH_BUILD_TESTS)
 
     # 1. C++ Model + 4000-pt Performance Gate Tests
     qt_add_executable(workbench_model_tests tests/model_tests.cpp)
-    target_link_libraries(workbench_model_tests PRIVATE workbench_core Qt6::Test)
+    target_link_libraries(workbench_model_tests PRIVATE workbench_models workbench_desktop Qt6::Test)
     set_target_properties(workbench_model_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>")
     if(MSVC)
         target_compile_options(workbench_model_tests PRIVATE /utf-8)
@@ -138,7 +140,7 @@ if(WORKBENCH_BUILD_TESTS)
 
     qt_add_executable(workbench_runtime_tests tests/runtime_tests.cpp)
     add_dependencies(workbench_runtime_tests workbench_test_codec)
-    target_link_libraries(workbench_runtime_tests PRIVATE workbench_core Qt6::Test)
+    target_link_libraries(workbench_runtime_tests PRIVATE workbench_application Qt6::Test)
     set_target_properties(workbench_runtime_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>")
     if(MSVC)
         target_compile_options(workbench_runtime_tests PRIVATE /utf-8)
@@ -148,7 +150,7 @@ if(WORKBENCH_BUILD_TESTS)
 
     # 3. C++ ProjectStore Tests
     qt_add_executable(workbench_project_tests tests/project_tests.cpp)
-    target_link_libraries(workbench_project_tests PRIVATE workbench_core Qt6::Test)
+    target_link_libraries(workbench_project_tests PRIVATE workbench_storage Qt6::Test)
     set_target_properties(workbench_project_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>")
     if(MSVC)
         target_compile_options(workbench_project_tests PRIVATE /utf-8)
@@ -156,11 +158,23 @@ if(WORKBENCH_BUILD_TESTS)
     add_test(NAME workbench_project COMMAND workbench_project_tests -o "${test_reports}/workbench_project.junit.xml,junitxml")
     set_tests_properties(workbench_project PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${test_qt_bin}")
 
-    # 4. Unified QML QuickTest Runner (links C++ models + runtime + store)
+    # End-to-end HTTP tests run the packaged entry point with a temporary project and loopback only.
+    qt_add_executable(workbench_remote_tests tests/remote_tests.cpp)
+    target_link_libraries(workbench_remote_tests PRIVATE Qt6::Network Qt6::Test)
+    add_dependencies(workbench_remote_tests CommunicationWorkbench)
+    target_compile_definitions(workbench_remote_tests PRIVATE WORKBENCH_TEST_APP="$<TARGET_FILE:CommunicationWorkbench>")
+    set_target_properties(workbench_remote_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>")
+    if(MSVC)
+        target_compile_options(workbench_remote_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME workbench_remote COMMAND workbench_remote_tests -o "${test_reports}/workbench_remote.junit.xml,junitxml")
+    set_tests_properties(workbench_remote PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${test_qt_bin}" TIMEOUT 45)
+
+    # QML QuickTest runner uses production models and the field scheduler.
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/qml_test_runner.cpp")
         qt_add_executable(workbench_qml_tests tests/qml_test_runner.cpp)
         target_compile_definitions(workbench_qml_tests PRIVATE WORKBENCH_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
-        target_link_libraries(workbench_qml_tests PRIVATE workbench_core Qt6::QuickTest Qt6::Quick Qt6::QuickControls2)
+        target_link_libraries(workbench_qml_tests PRIVATE workbench_application workbench_models Qt6::QuickTest Qt6::Quick Qt6::QuickControls2)
         set_target_properties(workbench_qml_tests PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>"
             QT_QML_MODULE_NO_IMPORT_SCAN TRUE)

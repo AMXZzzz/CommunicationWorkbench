@@ -112,7 +112,7 @@ Drawer {
                 observedAt: drawer.workflow.downtime[alarm.lineId]?.at || Date.now()
                 resetHint: drawer.past ? "" : drawer.workflow.resetBlockReason(alarm.lineId, alarm.stationId)
                 onToggleDetail: drawer.detail = expanded ? "" : modelData
-                onAcknowledge: drawer.workflow.acknowledge(alarm.key)
+                onAcknowledge: drawer.workflow.acknowledge(alarm.key,alarm.raisedAt)
                 onRequestReset: drawer.resetRequested(alarm.lineId, alarm.stationId, modelData)
             }
         }

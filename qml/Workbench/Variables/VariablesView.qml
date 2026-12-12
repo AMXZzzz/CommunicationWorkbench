@@ -31,30 +31,27 @@ Item {
     readonly property var rowPositions:store.layout.positions
     readonly property int readingRevision:store.readingRevision
     function rowFor(key){return store.lookup(key)}
-    signal configurationChanged()
-    function exportConfig(){return configuredRows.map(row=>store.configOf(row))}
-    function loadConfig(rows){
-        if(rawPopup.visible)rawPopup.close()
-        live.reset();inspector.clearDrafts();store.load(rows)
-        selectedKey="";rawKey="";table.query="";selectRouteTemplate()
+    property VariableWorkspace workspace:VariableWorkspace {
+        devices:view.devices;runtime:view.runtime;templateRecords:view.templateRecords
+        onNotify:message=>view.notify(message)
+        onLogged:(message,level)=>view.logged(message,level)
     }
-    function removeDeviceAt(index,removeVariables=true){
-        if(index<0 || index>=devices.length)return
-        const id=devices[index].id
-        if(rawPopup.visible && store.lookup(rawKey)?.device===index)rawPopup.close()
-        live.linkState(id,"offline")
-        store.replaceRows(store.rows.filter(r=>!removeVariables || r.device!==index).map(r=>{
-            if(r.device===index)return Object.assign({},r,store.emptyReading(),{device:-2,deviceId:id,orphan:true})
-            return r.device>index?Object.assign({},r,{device:r.device-1}):r
-        }))
-        configurationChanged()
+    readonly property var store:workspace.store
+    readonly property var live:workspace.live
+    function loadConfig(rows){workspace.loadConfig(rows)}
+    Connections {
+        target:view.workspace
+        function onValidation(key,message){if(view.current?.key===key)inspector.showError(message)}
+        function onReloaded(){
+            if(rawPopup.visible)rawPopup.close()
+            inspector.clearDrafts();view.selectedKey="";view.rawKey="";table.query="";view.selectRouteTemplate()
+        }
     }
-    onDevicesChanged: if(store && live){store.remapDevices(devices);live.invalidate()}
     property string selectedKey:""
     property string rawKey:""
-    property bool remoteCapture:false
-    property var remoteTraffic:({bytes:0,text:"",hex:"",feedback:"",error:false})
     property string deleteKey:""
+    property string deleteSnapshot:""
+    function rowConfig(row){return row?JSON.stringify(store.configOf(row)):""}
     property string deleteLabel:""
     property string detachDeviceId:""
     property string clearOrphanId:""
@@ -88,86 +85,24 @@ Item {
     signal logged(string message, string level)
     signal deviceChosen(int index)
     signal manageDevices()
-    VarWorkingSet {
-        id:store; objectName:"variableStore"; devices:view.devices
-        onConfigurationChanged:{live.invalidate();view.configurationChanged()}
-    }
-    VarLiveSession {
-        id:live; store:store; devices:view.devices; runtime:view.runtime
-        onNotice:message=>view.notify(message)
-        onLogged:(message,level)=>view.logged(message,level)
-        onTerminalState:function(active,pending,message,failed){
-            if(view.remoteCapture){view.remoteTraffic.feedback=message;view.remoteTraffic.error=failed;if(!active&&!pending)view.remoteCapture=false;return}
-            rawPopup.sending=false;if(active)rawPopup.receivedBytes=0;rawPopup.running=active;rawPopup.pending=pending;rawPopup.feedback=message;rawPopup.invalid=failed
+    Connections {
+        target:view.live
+        enabled:!view.workspace.remoteCapture
+        function onTerminalState(active,pending,message,failed){
+            rawPopup.sending=false;if(active)rawPopup.receivedBytes=0
+            rawPopup.running=active;rawPopup.pending=pending;rawPopup.feedback=message;rawPopup.invalid=failed
         }
-        onTerminalFrame:(text,hex)=>view.rawDisplay(text,hex)
-        onTerminalPreview:(text,hex)=>view.rawDisplay(text,hex)
-        onTerminalBytes:count=>{if(view.remoteCapture)view.remoteTraffic.bytes+=count;else rawPopup.receivedBytes+=count}
-        onTerminalSent:function(count,error){const msg=error||("已发送 "+count+" 字节")
-            if(view.remoteCapture){view.remoteTraffic.feedback=msg;view.remoteTraffic.error=!!error;return}
-            rawPopup.sending=false;rawPopup.invalid=!!error;rawPopup.feedback=msg
-        }
+        function onTerminalFrame(text,hex){rawPopup.presentFrame(text,hex)}
+        function onTerminalPreview(text,hex){rawPopup.presentFrame(text,hex)}
+        function onTerminalBytes(count){rawPopup.receivedBytes+=count}
+        function onTerminalSent(count,error){rawPopup.sending=false;rawPopup.feedback=error||("已发送 "+count+" 字节");rawPopup.invalid=!!error}
     }
-    function rawDisplay(text,hex){if(remoteCapture){remoteTraffic.text=text;remoteTraffic.hex=hex}else rawPopup.presentFrame(text,hex)}
     readonly property var deviceChoices:{
         const names=new Map()
         for(const d of devices)names.set(d.name,(names.get(d.name)||0)+1)
         return devices.map(d=>Object.assign({},d,{label:names.get(d.name)>1?d.name+" · "+d.id:d.name}))
     }
     function nameOf(index,missingRoute=""){return index===-1?"全部设备":index===-2?(missingRoute||orphanRoute||"未绑定设备"):deviceChoices[index]?.label||""}
-    function remoteRead(key,receipt){
-        const row=store.lookup(key)
-        if(!row||!isOnline(row.device)||row.kind==="自由协议"||row.access==="WO")return false
-        return live.request(row,"read","",true,0,receipt)
-    }
-    function remoteRawState(){return Object.assign({active:!!live.terminal,key:live.terminal?.key||"",token:live.terminal?.token||"",phase:live.terminal?.phase||""},remoteTraffic)}
-    function remoteClearRaw(){if(remoteCapture && live.terminal){runtime.clearRawDisplay(live.terminal.id,live.terminal.token);remoteTraffic.bytes=0;remoteTraffic.text="";remoteTraffic.hex=""}}
-    function previewImport(text,mode,route) {
-        const p=tools.planImport(text,mode,route)
-        return p.error?{error:p.error}:{records:p.rows.map(r=>store.configOf(r)),added:p.added,removed:p.removed,skipped:p.skipped}
-    }
-    function remoteStartRaw(key){
-        const row=store.lookup(key)
-        if(!row||row.kind!=="自由协议"||live.terminal)return false
-        remoteCapture=true;remoteTraffic={bytes:0,text:"",hex:"",feedback:"",error:false}
-        if(live.beginRaw(row))return true
-        remoteCapture=false;return false
-    }
-    function remoteStopRaw(){live.endRaw()}
-    function remoteTemplate(templateId,deviceId,chosen){
-        const component=Qt.createComponent("ApplyTemplate.qml")
-        const preview=component.createObject(view,{theme:theme,store:store,devices:devices,records:templateRecords})
-        if(!preview)return {error:"无法加载模板预览"}
-        try{
-            preview.templateId=templateId;preview.deviceId=deviceId;preview.rebuild()
-            if(preview.error||!preview.chosenDevice||!preview.template)return {error:preview.error||"请选择有效模板及设备"}
-            if(chosen===undefined)return {obsolete:preview.obsoleteKeys.length,slots:preview.edits.map(x=>({id:x.id,name:x.name,address:x.address,ownerName:x.ownerName,include:x.include,status:x.status,conflict:x.conflict}))}
-            if(!Array.isArray(chosen))return {error:"请重新预览模板"}
-            const edits=new Map(chosen.map(x=>[x.id,x]))
-            preview.edits=preview.edits.map(x=>Object.assign({},x,{include:edits.has(x.id),address:String(edits.get(x.id)?.address??x.address)}))
-            preview.confirm()
-            return preview.error?{error:preview.error}:{ok:true,message:"模板已应用"}
-        }finally{preview.destroy()}
-    }
-    function remoteSendRaw(value,hex){
-        if(live.terminal?.phase!=="active"||typeof value!=="string")return false
-        const row=store.lookup(live.terminal.key)
-        if(!value.length && !row?.txStart && !row?.txEnd)return false
-        live.sendRaw(value,hex);return true
-    }
-    function acceptsRemoteRow(v){
-        return v && typeof v.name==="string" && v.name.trim() && store.kinds.includes(v.kind)
-            && (v.kind==="自由协议"?v.access==="RAW":typeof v.address==="string"&&(v.address.trim()||v.templateId)&&["RW","RO","WO"].includes(v.access))
-    }
-    function remoteConfigure(records){
-        const rows=records.map(v=>{
-            const old=store.lookup(v.key), owner=store.indexFor(v.deviceId)
-            const prior=old ? store.configOf(old) : null
-            const keep=prior && ["deviceId","address","kind","decimals","byteLength","access"].every(k=>v[k]===prior[k])
-            return Object.assign({},keep?old:store.emptyReading(),store.configOf(v),{device:owner,key:v.key})
-        })
-        store.replaceRows(rows);store.configurationChanged()
-    }
     function detailOf(index){
         if(index===-1){
             const missing=store.layout.orphans.size
@@ -197,20 +132,7 @@ Item {
         if(!current)return false
         return requestWrite(current.key,input)
     }
-    function requestWrite(key,input){return requestCommand(key,input,0)}
-    function requestMesWrite(key,input,pulseMs,receipt){
-        return requestCommand(key,input,pulseMs,receipt)
-    }
-    function requestCommand(key,input,pulseMs,receipt){
-        var target=store.lookup(key)
-        if(!target || !isOnline(target.device) || target.access==="RO" || target.kind==="自由协议"){
-            notify("设备离线、点位不存在或变量不允许写入");return false
-        }
-        var result=store.formatInput(target.kind,String(input),target.decimals)
-        if(result.error){if(current?.key===key)inspector.showError(result.error);notify(result.error);return false}
-        inspector.showError("")
-        return live.request(target,"write",result.value,!!receipt,Math.max(0,Number(pulseMs)||0),receipt)
-    }
+    function requestWrite(key,input){return workspace.requestCommand(key,input,0)}
     function openRaw(key){
         var row=store.lookup(key || (current?current.key:""))
         if(!row||row.kind!=="自由协议")return
@@ -219,6 +141,7 @@ Item {
     }
     function askRemove(){
         if(!current||current.templateName||current.templateId)return
+        deleteSnapshot=rowConfig(current)
         deleteKey=current.key;deleteLabel=nameOf(current.device)+" · "+current.name+(current.address?" / "+current.address:"")
         confirmDelete.open()
     }
@@ -375,11 +298,18 @@ Item {
         id:editor;objectName:"variableEditor";theme:view.theme;deviceChoices:view.deviceChoices;runtime:view.runtime
         availability:function(index,key){return !store.hasRaw(index,key)}
         onSubmitted:function(fields){
+            if(!editor.routeUnchanged() || (fields.key && view.rowConfig(store.lookup(fields.key))!==view.rowConfig(editor.original))){
+                editor.errorText="设备或变量已变更，请重新打开编辑窗口"
+                return
+            }
             var target=fields.device
             if(fields.kind==="自由协议"&&store.hasRaw(target,fields.key)){view.notify("该设备已存在自由协议变量");return}
+            const key=store.save(target,fields)
+            if(!key){editor.errorText=store.saveError;return}
+            editor.close()
             if(view.deviceIndex!==-1&&view.deviceIndex!==target)view.deviceChosen(target)
             if(view.filterMode!=="all")view.filterMode="all"
-            table.query="";view.selectedKey=store.save(target,fields)
+            table.query="";view.selectedKey=key
             view.notify(fields.key?"已更新变量":"已添加变量")
         }
     }
@@ -395,10 +325,10 @@ Item {
         onOptionsEdited:function(changes){const row=store.lookup(view.rawKey);if(row?.kind==="自由协议"&&row.deviceId===route)store.updateConfig(row.key,changes)}
     }
     ApplyTemplate {
-        id:templateApply;objectName:"applyTemplateDialog";theme:view.theme;store:store;devices:view.devices;records:view.templateRecords
+        id:templateApply;objectName:"applyTemplateDialog";theme:view.theme;store:view.store;devices:view.devices;records:view.templateRecords
         onApplied:(index,message)=>{view.chosenTemplateId=templateId;view.deviceChosen(index);view.notify(message)}
     }
-    VarBulkPanel {id:tools;objectName:"variableBulkTools";theme:view.theme;fileStore:view.fileStore;store:store;devices:view.deviceChoices;selectedRoute:view.devices[view.deviceIndex]?.id||(view.deviceIndex===-2?view.orphanRoute:"");onNotify:message=>view.notify(message)}
+    VarBulkPanel {id:tools;objectName:"variableBulkTools";theme:view.theme;fileStore:view.fileStore;store:view.store;devices:view.deviceChoices;selectedRoute:view.devices[view.deviceIndex]?.id||(view.deviceIndex===-2?view.orphanRoute:"");onNotify:message=>view.notify(message)}
     WorkbenchPopup {
         theme: view.theme
         id:confirmDelete;objectName:"deleteConfirmation";modal:true;focus:true;padding:20;closePolicy:Popup.CloseOnEscape;parent:Overlay.overlay;anchors.centerIn:parent
@@ -413,9 +343,15 @@ Item {
             RowLayout{Layout.fillWidth:true;Item{Layout.fillWidth:true}
                 VarAction{id:cancelDelete;objectName:"cancelDeleteVariable";theme:view.theme;text:"取消";onClicked:confirmDelete.close()}
                 VarAction{objectName:"confirmDeleteVariable";theme:view.theme;danger:true;text:"确认删除";onClicked:{
-                    if(view.clearOrphanId){store.replaceRows(store.rows.filter(r=>r.device!==-2||r.deviceId!==view.clearOrphanId));store.configurationChanged();view.deviceChosen(-1);view.notify("已清理残留路由")}
-                    else if(view.detachDeviceId){const count=store.detachTemplate(view.detachDeviceId);view.chosenTemplateId="";view.notify("已解除模板 · 删除 "+count+" 条模板变量")}
-                    else {store.remove(view.deleteKey);view.notify("已删除变量")}
+                    if(view.clearOrphanId){if(!store.commitRows(store.rows.filter(r=>r.device!==-2||r.deviceId!==view.clearOrphanId)))return;view.deviceChosen(-1);view.notify("已清理残留路由")}
+                    else if(view.detachDeviceId){const count=store.detachTemplate(view.detachDeviceId);if(count<0)return;view.chosenTemplateId="";view.notify("已解除模板 · 删除 "+count+" 条模板变量")}
+                    else {
+                        if(view.deleteSnapshot!==view.rowConfig(store.lookup(view.deleteKey))){
+                            view.notify("变量已变更，请重新核对后删除");confirmDelete.close();return
+                        }
+                        if(!store.remove(view.deleteKey))return
+                        view.notify("已删除变量")
+                    }
                     confirmDelete.close()
                 }}
             }

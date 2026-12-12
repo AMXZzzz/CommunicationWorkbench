@@ -13,7 +13,9 @@ Item {
     id: page
     required property var theme
     property var devices: []
-    property var protocols: ["modbus-tcp","modbus-rtu","modbus-ascii","panasonic-mewtocol","siemens-s7-1200","siemens-s7-200smart","raw-tcp","raw-serial"]
+    property var protocols: runtime?.supportedProtocols||[]
+    readonly property var profiles:runtime?.protocolOptions||({})
+    readonly property var profile:profiles[editingProtocol]||({})
     property var runtime: null
     property var fileStore:null
     FileDialogs.FileDialog {
@@ -26,18 +28,18 @@ Item {
     }
     property var serialPorts: []
     readonly property string editingProtocol: protocolPicker.currentText
-    readonly property var editingMedia:runtime && typeof runtime.protocolTransports==="function" ? runtime.protocolTransports(editingProtocol) :
-        ["modbus-rtu","modbus-ascii","panasonic-mewtocol"].includes(editingProtocol)?["tcp","serial"]:editingProtocol==="raw-serial"?["serial"]:["tcp"]
+    readonly property var editingMedia:profile.modes||["tcp"]
     property string originalEndpoint: ""
     readonly property bool serialEditor: editingMedia.length === 1 ? editingMedia[0] === "serial"
-        : transportPicker.currentIndex === 1 || transportPicker.currentIndex === 0 && Endpoints.prefersSerial(editingProtocol, originalEndpoint)
-    readonly property bool rawEditor: Endpoints.isRawProtocol(editingProtocol)
-    readonly property string portDefault: Endpoints.defaultTcpPort(editingProtocol)
-    readonly property var tcpAddress: Endpoints.tcpFields(editingProtocol, hostField.text, tcpPortField.text)
+        : transportPicker.currentIndex === 1 || transportPicker.currentIndex === 0 && Endpoints.prefersSerial(profile, originalEndpoint)
+    readonly property bool rawEditor: !!profile.raw
+    readonly property string portDefault: Endpoints.defaultTcpPort(profile)
+    readonly property var tcpAddress: Endpoints.tcpFields(profile, hostField.text, tcpPortField.text)
     readonly property bool endpointReady: editorMode !== "edit" || serialEditor || !tcpAddress.error
     signal selectDevice(int index)
-    signal connectionRequested(int index, bool online)
+    signal connectionRequested(var indices, bool online)
     signal removeRequested(int index)
+    property var commitRecords:null
     signal updateDevices(var records)
     signal notify(string message)
     function focusSearch() { query.forceActiveFocus(); query.selectAll() }
@@ -45,6 +47,12 @@ Item {
     property string editorMode: ""
     property int editIndex: -1
     property string draftRouteId: ""
+    property string draftSource: ""
+    function checkDraft() {
+        if(editIndex<0 || draftSource===Status.configKey(devices[editIndex]))return true
+        problem="设备配置已变更，请重新打开编辑窗口"
+        return false
+    }
     property string problem: ""
     readonly property int onlineCount: devices.filter(d => d.online).length
     readonly property bool filtered: statusFilter!=="all" || !!query.text.trim()
@@ -68,11 +76,12 @@ Item {
         return indices
     }
     function changeConnection(indices,online) {
-        for (const index of indices) connectionRequested(index,online)
+        if(indices.length)connectionRequested(indices,online)
     }
     function edit(index) {
         editIndex=index; editorMode="edit"; problem=""
         const d=index>=0 ? devices[index] : {name:"",protocol:"modbus-tcp",endpoint:"",station:"1",order:"ABCD"}
+        draftSource=Status.configKey(d)
         if(d.id)draftRouteId=d.id
         else do {draftRouteId=Math.floor(Math.random()*0x100000000).toString(16).padStart(8,"0")} while(devices.some(existing=>existing.id.toLowerCase()===draftRouteId))
         nameField.text=d.name
@@ -85,10 +94,10 @@ Item {
         const serial=serialEditor ? /^([^\s·,]+)(?:\s*[·, ]\s*(\d+)\s+([5-8])([NEOMS])(1\.5|1|2))?$/i.exec(originalEndpoint) : null
         refreshPorts(serial && !serial[1].includes(":") ? serial[1] : "")
         baudPicker.editText=serial?.[2] || "9600"
-        dataPicker.currentIndex=dataPicker.model.indexOf(serial?.[3] || (d.protocol==="modbus-ascii"?"7":"8"))
+        dataPicker.currentIndex=dataPicker.model.indexOf(serial?.[3] || String(profile.bits||8))
         parityPicker.currentIndex=parityPicker.model.indexOf((serial?.[4] || "N").toUpperCase())
         stopPicker.currentIndex=stopPicker.model.indexOf(serial?.[5] || "1")
-        rackField.text=String(d.rack ?? 0); slotField.text=String(d.slot ?? (d.protocol==="siemens-s7-200smart"?0:1))
+        rackField.text=String(d.rack ?? 0); slotField.text=String(d.slot ?? profile.slot ?? 0)
         stationField.text=String(d.station ?? "1")
         orderField.currentIndex=orderField.model.indexOf(String(d.order || defaultByteOrder(d.protocol)).toUpperCase())
         timeoutField.text=String(d.timeoutMs ?? 2000)
@@ -101,28 +110,26 @@ Item {
         portPicker.editText=current
     }
     function defaultByteOrder(protocol) {
-        return runtime && typeof runtime.defaultByteOrder==="function" ? runtime.defaultByteOrder(protocol)
-            : protocol==="panasonic-mewtocol" ? "CDAB" : "ABCD"
+        return profiles[protocol]?.order || "ABCD"
     }
     function transfer(mode) {
         editorMode=mode; problem=""
-        jsonField.text=mode==="export" ? JSON.stringify(devices.map(d=>{
-            const copy=Object.assign({},d); delete copy.online; delete copy.state; delete copy.lastError; return copy
-        }),null,2) : ""
+        jsonField.text=mode==="export" ? JSON.stringify(devices.map(Status.configuration),null,2) : ""
         editor.open()
     }
     function exportWeb(){
-        try{jsonField.text=JSON.stringify(devices.map(Exchange.exportDevice),null,2);problem=""}
+        try{jsonField.text=JSON.stringify(devices.map(d=>Exchange.exportDevice(d,profiles)),null,2);problem=""}
         catch(e){problem=e.message}
     }
     function save(connectNow=false) {
+        if(editorMode==="edit" && !checkDraft())return
         let records=devices.slice()
         if (editorMode==="import") {
             try {
                 const incoming=JSON.parse(jsonField.text)
                 if (!Array.isArray(incoming) || !incoming.length) throw Error("请提供包含设备的 JSON 数组")
                 for (const row of incoming) {
-                    const d=row && (row.RouteId || row.routeId)?Exchange.device(Exchange.fields(row)):row
+                    const d=row && (row.RouteId || row.routeId)?Exchange.device(Exchange.fields(row),profiles):row
                     if (!d || typeof d.id!=="string" || !d.id.trim() || typeof d.name!=="string" || !d.name.trim() || typeof d.endpoint!=="string" || typeof d.protocol!=="string" || !d.protocol.trim()) throw Error("每条设备需有 ID、名称、协议和端点")
                     const idx=records.findIndex(row=>row.id===d.id)
                     const record={id:d.id,name:d.name,endpoint:d.endpoint,protocol:d.protocol,station:String(d.station ?? "—"),order:String(d.order ?? defaultByteOrder(d.protocol)).toUpperCase(),online:false,state:"未连接"}
@@ -138,7 +145,7 @@ Item {
                         record.transport=String(d.transport).toLowerCase()
                         if (!["serial","tcp"].includes(record.transport)) throw Error("传输方式应为 TCP 或串口")
                     }
-                    if(record.protocol.startsWith("siemens")) {record.rack=Number(d.rack ?? 0);record.slot=Number(d.slot ?? (record.protocol==="siemens-s7-200smart"?0:1))}
+                    if(profiles[record.protocol]?.slot>=0) {record.rack=Number(d.rack ?? 0);record.slot=Number(d.slot ?? profiles[record.protocol].slot)}
                     if(d.timeoutMs!==undefined){
                         const ms=Number(d.timeoutMs)
                         if(!Number.isInteger(ms) || ms<100 || ms>60000) throw Error("超时应为 100–60000 毫秒：" + d.name)
@@ -153,7 +160,7 @@ Item {
             if(serialEditor) {
                 const port=portPicker.editText.trim(), baud=baudPicker.editText.trim()
                 if(!port || !/^\d+$/.test(baud) || Number(baud)<1 || Number(baud)>2147483647){problem="请填写串口名称和有效波特率";return}
-                if(protocol==="modbus-rtu" && dataPicker.currentText!=="8"){problem="Modbus RTU 需要 8 个数据位";return}
+                if(profile.fixedBits && Number(dataPicker.currentText)!==profile.bits){problem=protocol+" 需要 "+profile.bits+" 个数据位";return}
                 endpoint=port+" · "+baud+" "+dataPicker.currentText+parityPicker.currentText+stopPicker.currentText
             } else if(tcpAddress.error) {problem=tcpAddress.error;return}
             if(!nameField.text.trim() || !endpoint || !protocol) { problem="请填写设备名称、协议和连接端点";return }
@@ -162,7 +169,7 @@ Item {
             item.autoConnect=connectNow||autoLink.checked
             if(transportPicker.visible && transportPicker.currentIndex>0) item.transport=transportPicker.currentIndex===1?"serial":"tcp"
             else delete item.transport
-            if(protocol.startsWith("siemens")){
+            if(profile.slot>=0){
                 if(!rackField.acceptableInput || !slotField.acceptableInput){problem="请填写有效的机架和槽位";return}
                 item.rack=Number(rackField.text);item.slot=Number(slotField.text)
             }
@@ -178,7 +185,10 @@ Item {
             }else delete item.minIoIntervalMs
             if(editIndex<0) records.push(item); else records[editIndex]=item
         }
-        updateDevices(records)
+        if(commitRecords){
+            const error=commitRecords(records)
+            if(error){problem=error;return}
+        }else updateDevices(records)
         editor.close();notify("设备配置已更新")
     }
     function slotColor(protocol) {
@@ -323,9 +333,9 @@ Item {
                                     }
                                     RowLayout {
                                         width:parent.width;height:19;spacing:6
-                                        readonly property bool raw:Endpoints.isRawProtocol(card.record.protocol)
+                                        readonly property bool raw:!!page.profiles[card.record.protocol]?.raw
                                         Small {text:parent.raw?"传输方式":"站号"}
-                                        Small {Layout.fillWidth:true;text:parent.raw?(card.record.protocol==="raw-tcp"?"TCP 客户端":"串口"):card.record.station ?? "—";color:page.theme.ink;font.family:page.theme.mono}
+                                        Small {Layout.fillWidth:true;text:parent.raw?(page.profiles[card.record.protocol]?.modes[0]==="tcp"?"TCP 客户端":"串口"):card.record.station ?? "—";color:page.theme.ink;font.family:page.theme.mono}
                                         Small {visible:!parent.raw;text:"字节序"}
                                         Small {visible:!parent.raw;text:card.record.order ?? "—";color:page.theme.ink;font.family:page.theme.mono}
                                     }
@@ -372,9 +382,9 @@ Item {
                         onActivated:{
                             transportPicker.currentIndex=0
                             orderField.currentIndex=orderField.model.indexOf(page.defaultByteOrder(currentText))
-                            if(currentText.startsWith("siemens-")){rackField.text="0";slotField.text=currentText==="siemens-s7-1200"?"1":"0"}
-                            if(currentText==="modbus-rtu" || currentText==="modbus-ascii")
-                                dataPicker.currentIndex=dataPicker.model.indexOf(currentText==="modbus-rtu"?"8":"7")
+                            if(page.profile.slot>=0){rackField.text="0";slotField.text=String(page.profile.slot)}
+                            if(page.editingMedia.includes("serial"))
+                                dataPicker.currentIndex=dataPicker.model.indexOf(String(page.profile.bits))
                         }}
                     Small {visible:transportPicker.visible;text:"传输方式"}
                     WorkbenchComboBox { theme:page.theme;id:transportPicker;objectName:"devTransport";Layout.fillWidth:true
@@ -398,7 +408,7 @@ Item {
                     Small {
                         id:tcpFeedback;objectName:"devTcpHint";Layout.columnSpan:2;Layout.fillWidth:true;wrapMode:Text.Wrap
                         readonly property bool incomplete:!!page.tcpAddress.error && (!!hostField.text || !!page.originalEndpoint || !!tcpPortField.text)
-                        text:incomplete ? page.tcpAddress.error : Endpoints.tcpHint(page.editingProtocol, hostField.text)
+                        text:incomplete ? page.tcpAddress.error : Endpoints.tcpHint(page.profile, hostField.text)
                         visible:!page.serialEditor && !!text;color:incomplete?page.theme.amber:page.theme.muted
                     }
                     Small {visible:page.serialEditor;text:"串口"}
@@ -422,7 +432,7 @@ Item {
                     Small {text:"超时 (ms)"} Field {id:timeoutField;objectName:"devTimeout";Layout.fillWidth:true;placeholderText:"2000";Accessible.name:"超时毫秒";validator:IntValidator{bottom:100;top:60000}}
                     Small {text:"最小 I/O 间隔 (ms)"} Field {id:intervalField;objectName:"devMinInterval";Layout.fillWidth:true;placeholderText:"默认：串口 15，TCP 0";Accessible.name:"最小 I/O 间隔毫秒";validator:IntValidator{bottom:0;top:2147483647}}
                     Small {visible:rackField.visible;text:"机架 / 槽位"}
-                    RowLayout {visible:protocolPicker.currentText.startsWith("siemens");Layout.fillWidth:true
+                    RowLayout {visible:page.profile.slot>=0;Layout.fillWidth:true
                         Field {id:rackField;Layout.fillWidth:true;Accessible.name:"机架";validator:IntValidator{bottom:0;top:7}}
                         Field {id:slotField;Layout.fillWidth:true;Accessible.name:"槽位";validator:IntValidator{bottom:0;top:31}}
                     }
@@ -440,7 +450,7 @@ Item {
             }
             RowLayout {
                 Layout.alignment:Qt.AlignRight
-                Action {visible:page.editorMode==="edit" && page.editIndex>=0;text:"删除设备";theme:page.theme;danger:true;onClicked:{editor.close();page.removeRequested(page.editIndex)}}
+                Action {visible:page.editorMode==="edit" && page.editIndex>=0;text:"删除设备";theme:page.theme;danger:true;onClicked:if(page.checkDraft()){editor.close();page.removeRequested(page.editIndex)}}
                 Action {text:page.editorMode==="export"?"关闭":"取消";onClicked:editor.close()}
                 Action {visible:page.editorMode==="edit"&&!autoLink.checked;enabled:page.endpointReady;text:"保存并立即连接";onClicked:page.save(true)}
                 Action {objectName:"devSave";visible:page.editorMode!=="export";enabled:page.endpointReady;text:page.editorMode==="import"?"导入配置":"保存配置";primary:true;onClicked:page.save()}

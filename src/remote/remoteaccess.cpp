@@ -620,12 +620,19 @@ Response RemoteAccess::handle(const QHttpServerRequest &r)
     if ((path == "/api/state" && r.method() == Method::Get) || (path == "/api/action" && post))
     {
         body["owner"] = QString::fromLatin1(QCryptographicHash::hash(key, QCryptographicHash::Sha256).toHex());
-        if (!post)
+        if (!post) {
             body["watchRaw"] = r.query().queryItemValue("raw");
+            const auto cursor = r.value("x-workbench-cursor");
+            if (r.query().isEmpty() && !r.value("if-none-match").isEmpty() && !cursor.isEmpty() && cursor.size() <= 256)
+                body["cursor"] = QString::fromLatin1(cursor);
+        }
         auto result = invoke(post ? "action" : "state", body);
         if (!post && r.query().queryItemValue("settings") == "1")
             result["access"] = overview();
         if (!post && !result.contains("error")) {
+            // Compare section versions before marshaling large point tables and logs.
+            if (result.value("unchanged").toBool())
+                return Response(Code::NotModified);
             const QByteArray payload = QJsonDocument(result).toJson(QJsonDocument::Compact);
             const QByteArray etag = '"' + QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex().left(16) + '"';
             if (r.value("if-none-match").trimmed() == etag)

@@ -90,15 +90,20 @@ private slots:
 
         model.updateReading("k1", {{"observedAt", 1000.0}, {"stale", false}, {"age", "0.0s"}});
         model.flushNow();
-        model.refreshAges(15000.0, {"devB"});
+        const auto refreshed = model.refreshAges(15000.0, {"devB"});
+        QVERIFY(!refreshed.isEmpty());
+        QVERIFY(model.refreshAges(15000.0, {"devB"}).isEmpty());
         model.flushNow();
-        QCOMPARE(model.readingOf("k1").value("age").toString(), "14s");
+        QCOMPARE(model.readingOf("k1").value("age").toString(), "14.0s");
+        QVERIFY(model.readingOf("k1").value("stale").toBool());
+        model.refreshAges(15000.0, {"devA"});
+        QCOMPARE(model.readingOf("k0").value("age").toString(), "等待读取");
+        QVERIFY(model.readingOf("k0").value("awaitingRead").toBool());
     }
 
     void fourThousandPointPerformanceGate()
     {
-        // Performance budget: 4,000 polled variables across 20 devices must ingest
-        // 4,000 reading updates + age refresh + proxy filtering well within a 33 ms frame budget.
+        // Time bulk ingestion and age refresh separately across 20 devices.
         VariableTableModel model;
         VariableFilterProxy proxy;
         proxy.setSourceModel(&model);
@@ -247,6 +252,11 @@ private slots:
         updater.downloadUpdate();
         QTRY_COMPARE_WITH_TIMEOUT(updater.state(), "ready", 3000);
         QVERIFY(!updater.downloadedPath().isEmpty() && QFile::exists(updater.downloadedPath()));
+        updater.installGuard=[] {return QStringLiteral("脉冲复位尚未确认");};
+        QSignalSpy started(&updater,&AppUpdater::installationStarted);
+        QCOMPARE(updater.installAndRestart(),QStringLiteral("脉冲复位尚未确认"));
+        QCOMPARE(started.size(),0);
+        QCOMPARE(updater.state(),"ready");
         QFile::remove(updater.downloadedPath());
 
         // 2. SHA-256 mismatch -> rejected and temp file deleted

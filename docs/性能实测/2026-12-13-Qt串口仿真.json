@@ -1,0 +1,1062 @@
+{
+  "metadata": {
+    "baseline": "a6e5f962a2914b7d5a449e8b5397cd7882bd29aa",
+    "head": "2d5b1f24f06fc93e4b5b9ceb7e1d9f7a49da95c7",
+    "localChanges": true,
+    "sourceSha256": "4edff32a5685294d639c3df16d0306f9346b50d2183509e0b7384d4c1792a50c",
+    "environment": "win32-x64",
+    "baud": 19200,
+    "framing": "8N1",
+    "minIoIntervalMs": 15,
+    "periodMs": 200,
+    "pulseMs": 80,
+    "qt": "6.11.1"
+  },
+  "trials": 84,
+  "checkedPollRepliesIncludingWarmup": 3673,
+  "cases": [
+    {
+      "options": {
+        "duration": 6000,
+        "mode": "poll",
+        "period": 200,
+        "points": 1,
+        "protocol": "modbus-rtu",
+        "stall": 0,
+        "stations": 1
+      },
+      "release102": {
+        "requests": 55,
+        "requestsPerSecond": 4.58,
+        "gapMs": {
+          "count": 53,
+          "p50": 200.96,
+          "p95": 250.53,
+          "max": 250.78
+        },
+        "rounds": [
+          {
+            "windowMs": 5999.84,
+            "byStation": [
+              28
+            ],
+            "delivered": 28,
+            "duringPause": 0,
+            "checkedReplies": 33,
+            "gapMs": {
+              "count": 27,
+              "p50": 200.6,
+              "p95": 249.73,
+              "max": 250.78
+            }
+          },
+          {
+            "windowMs": 6000.58,
+            "byStation": [
+              27
+            ],
+            "delivered": 27,
+            "duringPause": 0,
+            "checkedReplies": 32,
+            "gapMs": {
+              "count": 26,
+              "p50": 201.03,
+              "p95": 250.53,
+              "max": 250.57
+            }
+          }
+        ]
+      },
+      "current": {
+        "requests": 59,
+        "requestsPerSecond": 4.92,
+        "gapMs": {
+          "count": 57,
+          "p50": 200.27,
+          "p95": 201.58,
+          "max": 201.76
+        },
+        "rounds": [
+          {
+            "windowMs": 6000.65,
+            "byStation": [
+              30
+            ],
+            "delivered": 30,
+            "duringPause": 0,
+            "checkedReplies": 35,
+            "gapMs": {
+              "count": 29,
+              "p50": 200.28,
+              "p95": 201.58,
+              "max": 201.76
+            }
+          },
+          {
+            "windowMs": 6000.9,
+            "byStation": [
+              29
+            ],
+            "delivered": 30,
+            "duringPause": 0,
+            "checkedReplies": 35,
+            "gapMs": {
+              "count": 28,
+              "p50": 200.14,
+              "p95": 201.1,
+              "max": 201.58
+            }
+          }
+        ]
+      }
+    },
+    {
+      "options": {
+        "duration": 8000,
+        "mode": "poll",
+        "period": 200,
+        "points": 4,
+        "protocol": "modbus-rtu",
+        "stall": 0,
+        "stations": 2
+      },
+      "release102": {
+        "requests": 617,
+        "requestsPerSecond": 38.56,
+        "gapMs": {
+          "count": 601,
+          "p50": 207.47,
+          "p95": 234.33,
+          "max": 237.4
+        },
+        "rounds": [
+          {
+            "windowMs": 8001.59,
+            "byStation": [
+              155,
+              153
+            ],
+            "delivered": 307,
+            "duringPause": 0,
+            "checkedReplies": 344,
+            "gapMs": {
+              "count": 300,
+              "p50": 207.78,
+              "p95": 234.77,
+              "max": 237.4
+            }
+          },
+          {
+            "windowMs": 8000.39,
+            "byStation": [
+              155,
+              154
+            ],
+            "delivered": 309,
+            "duringPause": 0,
+            "checkedReplies": 345,
+            "gapMs": {
+              "count": 301,
+              "p50": 207.19,
+              "p95": 233.2,
+              "max": 235.81
+            }
+          }
+        ]
+      },
+      "current": {
+        "requests": 615,
+        "requestsPerSecond": 38.43,
+        "gapMs": {
+          "count": 599,
+          "p50": 207.93,
+          "p95": 236.12,
+          "max": 239.09
+        },
+        "rounds": [
+          {
+            "windowMs": 8001.57,
+            "byStation": [
+              156,
+              151
+            ],
+            "delivered": 307,
+            "duringPause": 0,
+            "checkedReplies": 346,
+            "gapMs": {
+              "count": 299,
+              "p50": 208.2,
+              "p95": 236.23,
+              "max": 239.09
+            }
+          },
+          {
+            "windowMs": 8000.67,
+            "byStation": [
+              154,
+              154
+            ],
+            "delivered": 307,
+            "duringPause": 0,
+            "checkedReplies": 346,
+            "gapMs": {
+              "count": 300,
+              "p50": 207.65,
+              "p95": 236.1,
+              "max": 238.44
+            }
+          }
+        ]
+      }
+    },
+    {
+      "options": {
+        "duration": 8000,
+        "mode": "poll",
+        "period": 200,
+        "points": 4,
+        "protocol": "modbus-rtu",
+        "stall": 240,
+        "stations": 2
+      },
+      "release102": {
+        "requests": 471,
+        "requestsPerSecond": 29.43,
+        "gapMs": {
+          "count": 455,
+          "p50": 208.74,
+          "p95": 470.03,
+          "max": 514.28
+        },
+        "rounds": [
+          {
+            "windowMs": 8001.73,
+            "byStation": [
+              120,
+              115
+            ],
+            "delivered": 234,
+            "duringPause": 0,
+            "checkedReplies": 266,
+            "gapMs": {
+              "count": 227,
+              "p50": 208.4,
+              "p95": 474.22,
+              "max": 514.28
+            }
+          },
+          {
+            "windowMs": 8001.5,
+            "byStation": [
+              119,
+              117
+            ],
+            "delivered": 235,
+            "duringPause": 0,
+            "checkedReplies": 272,
+            "gapMs": {
+              "count": 228,
+              "p50": 208.78,
+              "p95": 469.41,
+              "max": 496.41
+            }
+          }
+        ]
+      },
+      "current": {
+        "requests": 615,
+        "requestsPerSecond": 38.43,
+        "gapMs": {
+          "count": 599,
+          "p50": 207.57,
+          "p95": 236.22,
+          "max": 265.55
+        },
+        "rounds": [
+          {
+            "windowMs": 8000.75,
+            "byStation": [
+              153,
+              154
+            ],
+            "delivered": 307,
+            "duringPause": 73,
+            "checkedReplies": 346,
+            "gapMs": {
+              "count": 299,
+              "p50": 208.47,
+              "p95": 236.51,
+              "max": 264.68
+            }
+          },
+          {
+            "windowMs": 8000.78,
+            "byStation": [
+              153,
+              155
+            ],
+            "delivered": 308,
+            "duringPause": 76,
+            "checkedReplies": 347,
+            "gapMs": {
+              "count": 300,
+              "p50": 207.14,
+              "p95": 235.05,
+              "max": 265.55
+            }
+          }
+        ]
+      }
+    },
+    {
+      "options": {
+        "duration": 5000,
+        "mode": "poll",
+        "period": 200,
+        "points": 2,
+        "protocol": "modbus-ascii",
+        "stall": 0,
+        "stations": 2
+      },
+      "release102": {
+        "requests": 185,
+        "requestsPerSecond": 18.5,
+        "gapMs": {
+          "count": 177,
+          "p50": 200.53,
+          "p95": 270.63,
+          "max": 288.17
+        },
+        "rounds": [
+          {
+            "windowMs": 5000.27,
+            "byStation": [
+              45,
+              45
+            ],
+            "delivered": 91,
+            "duringPause": 0,
+            "checkedReplies": 108,
+            "gapMs": {
+              "count": 86,
+              "p50": 200.76,
+              "p95": 285.04,
+              "max": 288.17
+            }
+          },
+          {
+            "windowMs": 5000.93,
+            "byStation": [
+              48,
+              47
+            ],
+            "delivered": 96,
+            "duringPause": 0,
+            "checkedReplies": 113,
+            "gapMs": {
+              "count": 91,
+              "p50": 200.36,
+              "p95": 250.05,
+              "max": 285.12
+            }
+          }
+        ]
+      },
+      "current": {
+        "requests": 199,
+        "requestsPerSecond": 19.9,
+        "gapMs": {
+          "count": 191,
+          "p50": 200.27,
+          "p95": 234.77,
+          "max": 237.15
+        },
+        "rounds": [
+          {
+            "windowMs": 5000.7,
+            "byStation": [
+              50,
+              50
+            ],
+            "delivered": 100,
+            "duringPause": 0,
+            "checkedReplies": 120,
+            "gapMs": {
+              "count": 96,
+              "p50": 200.28,
+              "p95": 234.06,
+              "max": 236.07
+            }
+          },
+          {
+            "windowMs": 5000.73,
+            "byStation": [
+              49,
+              50
+            ],
+            "delivered": 100,
+            "duringPause": 0,
+            "checkedReplies": 120,
+            "gapMs": {
+              "count": 95,
+              "p50": 200.18,
+              "p95": 234.91,
+              "max": 237.15
+            }
+          }
+        ]
+      }
+    },
+    {
+      "options": {
+        "duration": 5000,
+        "mode": "poll",
+        "period": 200,
+        "points": 2,
+        "protocol": "panasonic-mewtocol",
+        "stall": 0,
+        "stations": 2
+      },
+      "release102": {
+        "requests": 186,
+        "requestsPerSecond": 18.6,
+        "gapMs": {
+          "count": 178,
+          "p50": 200.48,
+          "p95": 251.31,
+          "max": 283.82
+        },
+        "rounds": [
+          {
+            "windowMs": 5000.92,
+            "byStation": [
+              47,
+              47
+            ],
+            "delivered": 93,
+            "duringPause": 0,
+            "checkedReplies": 113,
+            "gapMs": {
+              "count": 90,
+              "p50": 200.21,
+              "p95": 251.31,
+              "max": 253.71
+            }
+          },
+          {
+            "windowMs": 5000.1,
+            "byStation": [
+              46,
+              46
+            ],
+            "delivered": 92,
+            "duringPause": 0,
+            "checkedReplies": 112,
+            "gapMs": {
+              "count": 88,
+              "p50": 200.86,
+              "p95": 251.24,
+              "max": 283.82
+            }
+          }
+        ]
+      },
+      "current": {
+        "requests": 199,
+        "requestsPerSecond": 19.9,
+        "gapMs": {
+          "count": 191,
+          "p50": 200.17,
+          "p95": 234.95,
+          "max": 238.04
+        },
+        "rounds": [
+          {
+            "windowMs": 5001.55,
+            "byStation": [
+              50,
+              50
+            ],
+            "delivered": 100,
+            "duringPause": 0,
+            "checkedReplies": 120,
+            "gapMs": {
+              "count": 96,
+              "p50": 200.14,
+              "p95": 202.62,
+              "max": 237.7
+            }
+          },
+          {
+            "windowMs": 5000.53,
+            "byStation": [
+              50,
+              49
+            ],
+            "delivered": 100,
+            "duringPause": 0,
+            "checkedReplies": 120,
+            "gapMs": {
+              "count": 95,
+              "p50": 200.21,
+              "p95": 236.29,
+              "max": 238.04
+            }
+          }
+        ]
+      }
+    },
+    {
+      "options": {
+        "duration": 0,
+        "mode": "shared",
+        "period": 200,
+        "points": 1,
+        "protocol": "modbus-rtu",
+        "stall": 0,
+        "stations": 2
+      },
+      "release102": [
+        {
+          "portOpens": 1,
+          "conflictRejected": true,
+          "overlap": false,
+          "lastRead": "51"
+        },
+        {
+          "portOpens": 1,
+          "conflictRejected": true,
+          "overlap": false,
+          "lastRead": "51"
+        }
+      ],
+      "current": [
+        {
+          "portOpens": 1,
+          "conflictRejected": true,
+          "overlap": false,
+          "lastRead": "51"
+        },
+        {
+          "portOpens": 1,
+          "conflictRejected": true,
+          "overlap": false,
+          "lastRead": "51"
+        }
+      ]
+    },
+    {
+      "options": {
+        "duration": 0,
+        "mode": "drop",
+        "period": 200,
+        "points": 1,
+        "protocol": "modbus-rtu",
+        "stall": 0,
+        "stations": 1
+      },
+      "release102": [
+        {
+          "reopened": true,
+          "displayed": "100",
+          "recoveryMs": 182.66
+        },
+        {
+          "reopened": true,
+          "displayed": "100",
+          "recoveryMs": 195.17
+        }
+      ],
+      "current": [
+        {
+          "reopened": true,
+          "displayed": "100",
+          "recoveryMs": 185.67
+        },
+        {
+          "reopened": true,
+          "displayed": "100",
+          "recoveryMs": 191.74
+        }
+      ]
+    },
+    {
+      "options": {
+        "duration": 0,
+        "mode": "raw",
+        "period": 200,
+        "points": 1,
+        "protocol": "raw-serial",
+        "stall": 0,
+        "stations": 1
+      },
+      "release102": [
+        {
+          "frames": [
+            "OLD",
+            "NEW",
+            "HALF"
+          ],
+          "displayed": "HALF"
+        },
+        {
+          "frames": [
+            "OLD",
+            "NEW",
+            "HALF"
+          ],
+          "displayed": "HALF"
+        }
+      ],
+      "current": [
+        {
+          "frames": [
+            "OLD",
+            "NEW",
+            "HALF"
+          ],
+          "displayed": "HALF"
+        },
+        {
+          "frames": [
+            "OLD",
+            "NEW",
+            "HALF"
+          ],
+          "displayed": "HALF"
+        }
+      ]
+    },
+    {
+      "options": {
+        "duration": 0,
+        "mode": "fifo",
+        "period": 200,
+        "points": 1,
+        "protocol": "modbus-rtu",
+        "stall": 0,
+        "stations": 1
+      },
+      "release102": [
+        {
+          "order": "read(100) -> write(437)",
+          "callbacks": "before -> after -> write",
+          "displayed": "100",
+          "fresh": false
+        },
+        {
+          "order": "read(100) -> write(437)",
+          "callbacks": "before -> after -> write",
+          "displayed": "100",
+          "fresh": false
+        }
+      ],
+      "current": [
+        {
+          "order": "read(100) -> write(437) -> read(437)",
+          "callbacks": "before -> write -> after",
+          "displayed": "437",
+          "fresh": true
+        },
+        {
+          "order": "read(100) -> write(437) -> read(437)",
+          "callbacks": "before -> write -> after",
+          "displayed": "437",
+          "fresh": true
+        }
+      ]
+    },
+    {
+      "options": {
+        "duration": 0,
+        "mode": "fifo",
+        "period": 200,
+        "points": 1,
+        "protocol": "modbus-ascii",
+        "stall": 0,
+        "stations": 1
+      },
+      "release102": [
+        {
+          "order": "read(100) -> write(437)",
+          "callbacks": "before -> after -> write",
+          "displayed": "100",
+          "fresh": false
+        },
+        {
+          "order": "read(100) -> write(437)",
+          "callbacks": "before -> after -> write",
+          "displayed": "100",
+          "fresh": false
+        }
+      ],
+      "current": [
+        {
+          "order": "read(100) -> write(437) -> read(437)",
+          "callbacks": "before -> write -> after",
+          "displayed": "437",
+          "fresh": true
+        },
+        {
+          "order": "read(100) -> write(437) -> read(437)",
+          "callbacks": "before -> write -> after",
+          "displayed": "437",
+          "fresh": true
+        }
+      ]
+    },
+    {
+      "options": {
+        "duration": 0,
+        "mode": "fifo",
+        "period": 200,
+        "points": 1,
+        "protocol": "panasonic-mewtocol",
+        "stall": 0,
+        "stations": 1
+      },
+      "release102": [
+        {
+          "order": "read(100) -> write(437)",
+          "callbacks": "before -> after -> write",
+          "displayed": "100",
+          "fresh": false
+        },
+        {
+          "order": "read(100) -> write(437)",
+          "callbacks": "before -> after -> write",
+          "displayed": "100",
+          "fresh": false
+        }
+      ],
+      "current": [
+        {
+          "order": "read(100) -> write(437) -> read(437)",
+          "callbacks": "before -> write -> after",
+          "displayed": "437",
+          "fresh": true
+        },
+        {
+          "order": "read(100) -> write(437) -> read(437)",
+          "callbacks": "before -> write -> after",
+          "displayed": "437",
+          "fresh": true
+        }
+      ]
+    },
+    {
+      "options": {
+        "duration": 0,
+        "mode": "noise",
+        "period": 200,
+        "points": 1,
+        "protocol": "modbus-rtu",
+        "stall": 0,
+        "stations": 1
+      },
+      "release102": [
+        {
+          "displayed": "100",
+          "ignoredWrongStationAndChecksum": true
+        },
+        {
+          "displayed": "100",
+          "ignoredWrongStationAndChecksum": true
+        }
+      ],
+      "current": [
+        {
+          "displayed": "100",
+          "ignoredWrongStationAndChecksum": true
+        },
+        {
+          "displayed": "100",
+          "ignoredWrongStationAndChecksum": true
+        }
+      ]
+    },
+    {
+      "options": {
+        "duration": 0,
+        "mode": "late",
+        "period": 200,
+        "points": 2,
+        "protocol": "modbus-rtu",
+        "stall": 0,
+        "stations": 1
+      },
+      "release102": [
+        {
+          "timeout": true,
+          "sync": true,
+          "displayed": "101"
+        },
+        {
+          "timeout": true,
+          "sync": true,
+          "displayed": "101"
+        }
+      ],
+      "current": [
+        {
+          "timeout": true,
+          "sync": true,
+          "displayed": "101"
+        },
+        {
+          "timeout": true,
+          "sync": true,
+          "displayed": "101"
+        }
+      ]
+    },
+    {
+      "options": {
+        "duration": 0,
+        "mode": "noise",
+        "period": 200,
+        "points": 1,
+        "protocol": "modbus-ascii",
+        "stall": 0,
+        "stations": 1
+      },
+      "release102": [
+        {
+          "displayed": "100",
+          "ignoredWrongStationAndChecksum": true
+        },
+        {
+          "displayed": "100",
+          "ignoredWrongStationAndChecksum": true
+        }
+      ],
+      "current": [
+        {
+          "displayed": "100",
+          "ignoredWrongStationAndChecksum": true
+        },
+        {
+          "displayed": "100",
+          "ignoredWrongStationAndChecksum": true
+        }
+      ]
+    },
+    {
+      "options": {
+        "duration": 0,
+        "mode": "late",
+        "period": 200,
+        "points": 2,
+        "protocol": "modbus-ascii",
+        "stall": 0,
+        "stations": 1
+      },
+      "release102": [
+        {
+          "timeout": true,
+          "sync": true,
+          "displayed": "101"
+        },
+        {
+          "timeout": true,
+          "sync": true,
+          "displayed": "101"
+        }
+      ],
+      "current": [
+        {
+          "timeout": true,
+          "sync": true,
+          "displayed": "101"
+        },
+        {
+          "timeout": true,
+          "sync": true,
+          "displayed": "101"
+        }
+      ]
+    },
+    {
+      "options": {
+        "duration": 0,
+        "mode": "pulse",
+        "period": 200,
+        "points": 1,
+        "protocol": "modbus-rtu",
+        "stall": 0,
+        "stations": 1
+      },
+      "release102": {
+        "toResetMs": {
+          "count": 6,
+          "p50": 80.76,
+          "p95": 82.05,
+          "max": 82.05
+        },
+        "rounds": [
+          {
+            "toResetMs": 80.96,
+            "writeSpacingMs": 92.33,
+            "resetDuringStall": false
+          },
+          {
+            "toResetMs": 81.33,
+            "writeSpacingMs": 92.53,
+            "resetDuringStall": false
+          },
+          {
+            "toResetMs": 80.76,
+            "writeSpacingMs": 91.91,
+            "resetDuringStall": false
+          },
+          {
+            "toResetMs": 82.05,
+            "writeSpacingMs": 93.28,
+            "resetDuringStall": false
+          },
+          {
+            "toResetMs": 80.75,
+            "writeSpacingMs": 91.08,
+            "resetDuringStall": false
+          },
+          {
+            "toResetMs": 80.67,
+            "writeSpacingMs": 90.8,
+            "resetDuringStall": false
+          }
+        ]
+      },
+      "current": {
+        "toResetMs": {
+          "count": 6,
+          "p50": 80.9,
+          "p95": 80.99,
+          "max": 80.99
+        },
+        "rounds": [
+          {
+            "toResetMs": 80.91,
+            "writeSpacingMs": 92.25,
+            "resetDuringStall": false
+          },
+          {
+            "toResetMs": 80.99,
+            "writeSpacingMs": 92.21,
+            "resetDuringStall": false
+          },
+          {
+            "toResetMs": 80.9,
+            "writeSpacingMs": 92.1,
+            "resetDuringStall": false
+          },
+          {
+            "toResetMs": 80.57,
+            "writeSpacingMs": 92.13,
+            "resetDuringStall": false
+          },
+          {
+            "toResetMs": 80.96,
+            "writeSpacingMs": 92.88,
+            "resetDuringStall": false
+          },
+          {
+            "toResetMs": 80.29,
+            "writeSpacingMs": 91.94,
+            "resetDuringStall": false
+          }
+        ]
+      }
+    },
+    {
+      "options": {
+        "duration": 0,
+        "mode": "pulse",
+        "period": 200,
+        "points": 1,
+        "protocol": "modbus-rtu",
+        "stall": 240,
+        "stations": 1
+      },
+      "release102": {
+        "toResetMs": {
+          "count": 6,
+          "p50": 256.46,
+          "p95": 257.48,
+          "max": 257.48
+        },
+        "rounds": [
+          {
+            "toResetMs": 256.38,
+            "writeSpacingMs": 267.45,
+            "resetDuringStall": false
+          },
+          {
+            "toResetMs": 256.46,
+            "writeSpacingMs": 267.8,
+            "resetDuringStall": false
+          },
+          {
+            "toResetMs": 256.56,
+            "writeSpacingMs": 267.63,
+            "resetDuringStall": false
+          },
+          {
+            "toResetMs": 257.11,
+            "writeSpacingMs": 268.01,
+            "resetDuringStall": false
+          },
+          {
+            "toResetMs": 257.48,
+            "writeSpacingMs": 268.48,
+            "resetDuringStall": false
+          },
+          {
+            "toResetMs": 256.35,
+            "writeSpacingMs": 267.87,
+            "resetDuringStall": false
+          }
+        ]
+      },
+      "current": {
+        "toResetMs": {
+          "count": 6,
+          "p50": 80.53,
+          "p95": 81.26,
+          "max": 81.26
+        },
+        "rounds": [
+          {
+            "toResetMs": 80.53,
+            "writeSpacingMs": 91.12,
+            "resetDuringStall": true
+          },
+          {
+            "toResetMs": 80.41,
+            "writeSpacingMs": 91.13,
+            "resetDuringStall": true
+          },
+          {
+            "toResetMs": 80.82,
+            "writeSpacingMs": 92.02,
+            "resetDuringStall": true
+          },
+          {
+            "toResetMs": 81.26,
+            "writeSpacingMs": 92.43,
+            "resetDuringStall": true
+          },
+          {
+            "toResetMs": 81.19,
+            "writeSpacingMs": 92,
+            "resetDuringStall": true
+          },
+          {
+            "toResetMs": 80.45,
+            "writeSpacingMs": 91.96,
+            "resetDuringStall": true
+          }
+        ]
+      }
+    }
+  ]
+}
