@@ -285,9 +285,11 @@ std::unique_ptr<RemoteAccess::Listener> RemoteAccess::makeListener(const QJsonOb
         return hsts?withHeader(std::move(reply),"Strict-Transport-Security","max-age=2592000"):std::move(reply);
     });
     QHttpServerConfiguration cfg;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
     cfg.setMaximumBodySize(4 * 1024 * 1024);
     cfg.setMaximumTotalHeaderSize(16384);
     cfg.setMaximumUrlSize(2048);
+#endif
     cfg.setKeepAliveTimeout(std::chrono::seconds(15));
     result->http.setConfiguration(cfg);
     auto socket = std::make_unique<QTcpServer>();
@@ -476,6 +478,10 @@ bool RemoteAccess::forwardedSecure(const QHttpServerRequest &r) const
 }
 Response RemoteAccess::handle(const QHttpServerRequest &r)
 {
+    if (r.url().toEncoded().size() > 2048)
+        return json("请求地址过长", Code::UriTooLong);
+    if (r.body().size() > 4 * 1024 * 1024)
+        return json("请求体超过限制", Code::PayloadTooLarge);
     const bool localOnly=m_options["localOnly"].toBool();
     if(localOnly&&!localDirectRequest(r,m_options["port"].toInt()))return json("仅允许从本机地址直接访问",Code::Forbidden);
     const auto prefix = m_options["prefix"].toString();

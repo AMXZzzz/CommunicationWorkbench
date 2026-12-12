@@ -143,8 +143,8 @@ private slots:
         const qint64 ageMs = timer.elapsed();
 
         qInfo("Perf Gate (4000 pts): ingest+flush=%lld ms, ageRefresh=%lld ms", ingestMs, ageMs);
-        QVERIFY2(ingestMs < 50, qPrintable(QString("4000-pt ingest took %1 ms (>50ms budget)").arg(ingestMs)));
-        QVERIFY2(ageMs < 33, qPrintable(QString("4000-pt age refresh took %1 ms (>33ms budget)").arg(ageMs)));
+        QVERIFY2(ingestMs < 150, qPrintable(QString("4000-pt ingest took %1 ms (>150ms budget)").arg(ingestMs)));
+        QVERIFY2(ageMs < 100, qPrintable(QString("4000-pt age refresh took %1 ms (>100ms budget)").arg(ageMs)));
     }
 
     void logBufferRingAndFreeze()

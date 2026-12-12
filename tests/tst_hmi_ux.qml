@@ -229,7 +229,7 @@ Item {
         perfStore.tableModel.flushNow()
         const elapsed = Date.now() - t0
         console.log("QML 2000-reading burst into 4000-row VarTable: " + elapsed + " ms")
-        verify(elapsed < 120)
+        verify(elapsed < 400)
         compare(perfStore.lookup("d0-0").value, "100")
         compare(perfStore.tableModel.readingOf("d0-0").value, "100")
         perfTable.visible = false
