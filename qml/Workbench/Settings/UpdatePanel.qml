@@ -56,7 +56,7 @@ ColumnLayout {
                 Rectangle {
                     implicitWidth: verLab.implicitWidth + 12; implicitHeight: 20; radius: 4
                     color: panel.theme.surface; border.color: panel.theme.line
-                    BenchText { id: verLab; anchors.centerIn: parent; theme: panel.theme; code: true; font.pixelSize: 11; text: "当前 v" + (panel.updater ? panel.updater.currentVersion : "1.0.0") }
+                    BenchText { id: verLab; anchors.centerIn: parent; theme: panel.theme; code: true; font.pixelSize: 11; text: "当前 v" + (panel.updater ? panel.updater.currentVersion : "1.0.2") }
                 }
                 Item { Layout.fillWidth: true }
                 Rectangle {

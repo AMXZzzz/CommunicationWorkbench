@@ -29,7 +29,7 @@ Item {
         {name:"通讯引擎",sub:"工程文件与连接状态",tone:saveProblem?"err":onlineCount>0?"ok":""},
         {name:"界面外观",sub:theme.colors.name,tone:"info"},
         {name:"点表配置",sub:"变量定义 · JSON 交换",tone:""},
-        {name:"关于与更新",sub:appUpdater?.updateAvailable ? ("发现新版 v"+appUpdater.latestVersion) : ("v"+(appUpdater?.currentVersion||"1.0.0")),tone:appUpdater?.updateAvailable?"info":appUpdater?.state==="upToDate"?"ok":""},
+        {name:"关于与更新",sub:appUpdater?.updateAvailable ? ("发现新版 v"+appUpdater.latestVersion) : ("v"+(appUpdater?.currentVersion||"1.0.2")),tone:appUpdater?.updateAvailable?"info":appUpdater?.state==="upToDate"?"ok":""},
         {name:"浏览器访问",sub:remoteAccess?.status||"未启用",tone:remoteAccess?.status==="监听中"?"ok":(remoteAccess?.status&&remoteAccess?.status!=="未启用"?"err":"")},
         {name:"访问口令",sub:remoteAccess?.settings.localOnly?"仅本机免登录":remoteAccess?.settings.hasPassword?"已设置":"未设置",tone:remoteAccess?.settings.localOnly?"info":remoteAccess?.settings.hasPassword?"ok":""},
         {name:"反向代理",sub:remoteAccess?.settings.proxyEnabled?"已启用":"已关闭",tone:remoteAccess?.settings.proxyEnabled?"ok":""},
