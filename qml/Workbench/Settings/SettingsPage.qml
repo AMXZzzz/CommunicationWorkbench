@@ -1,0 +1,130 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import Workbench.Primitives
+import QtQuick.Layouts
+
+Item {
+    id:root
+    objectName:"settingsPage"
+    property var remoteAccess:null
+    property var appUpdater:null
+    required property var theme
+    property var pluginProblems: []
+    property string projectPath: ""
+    property string logDirectory: ""
+    property string backupDirectory: ""
+    property string saveProblem: ""
+    property bool readableProject: true
+    property string closeAction: "ask"
+    property int onlineCount: 0
+    signal transferProject(bool importing)
+    signal importWeb()
+    signal quarantineProject()
+    signal chooseCloseAction(string action)
+    signal chooseTheme(string key)
+    signal navigate(string page)
+    signal notify(string message, string level)
+    property int selected:0
+    readonly property var sections:[
+        {name:"通讯引擎",sub:"工程文件与连接状态",tone:saveProblem?"err":onlineCount>0?"ok":""},
+        {name:"界面外观",sub:theme.colors.name,tone:"info"},
+        {name:"点表配置",sub:"变量定义 · JSON 交换",tone:""},
+        {name:"关于与更新",sub:appUpdater?.updateAvailable ? ("发现新版 v"+appUpdater.latestVersion) : ("v"+(appUpdater?.currentVersion||"1.0.0")),tone:appUpdater?.updateAvailable?"info":appUpdater?.state==="upToDate"?"ok":""},
+        {name:"浏览器访问",sub:remoteAccess?.status||"未启用",tone:remoteAccess?.status==="监听中"?"ok":(remoteAccess?.status&&remoteAccess?.status!=="未启用"?"err":"")},
+        {name:"访问口令",sub:remoteAccess?.settings.localOnly?"仅本机免登录":remoteAccess?.settings.hasPassword?"已设置":"未设置",tone:remoteAccess?.settings.localOnly?"info":remoteAccess?.settings.hasPassword?"ok":""},
+        {name:"反向代理",sub:remoteAccess?.settings.proxyEnabled?"已启用":"已关闭",tone:remoteAccess?.settings.proxyEnabled?"ok":""},
+        {name:"内网穿透",sub:remoteAccess?.tunnelStatus||"未启用",tone:(remoteAccess?.tunnelStatus||"").includes("已连接")?"ok":(remoteAccess?.tunnelStatus&&remoteAccess?.tunnelStatus!=="未启用"&&remoteAccess?.tunnelStatus!=="正在启动"?"warn":"")}
+    ]
+    readonly property var information: selected===0 ? [["通讯引擎","Qt / C++"],["设备连接",onlineCount+" 台在线"],["工程文件",projectPath],["通讯日志",logDirectory+"（按天保存 30 天）"],["自动备份",backupDirectory+"（每天首次保存，保留 10 份）"]]
+                 : selected===2 ? [["配置内容","设备变量、读写权限、轮询周期与自由协议分隔符"],["数据格式","JSON"]]
+                 : [["应用名称","通讯调试工具"],["界面技术","Qt Quick"],["工程格式","JSON · 版本 1"],
+                    ["协议插件",pluginProblems.length?pluginProblems.join("\n"):"程序目录 / plugins"]]
+    ColumnLayout {
+        anchors.fill:parent;spacing:0
+        BenchToolbar {theme:root.theme;title:"系统设置";Layout.fillWidth:true
+            BenchText {theme:root.theme;secondary:true;Layout.fillWidth:true;text:"工程、通讯与外观"}
+            BenchText {theme:root.theme;secondary:true;code:true;text:"Qt / C++"}
+        }
+        GridLayout {
+            Layout.fillWidth:true; Layout.fillHeight:true; Layout.margins:14;columns:root.width<850?1:2;rowSpacing:6;columnSpacing:14
+            BenchList {theme:root.theme;heading:"设置项";entries:root.sections;selectedIndex:root.selected;onPicked:index=>root.selected=index;compact:root.width<850;Layout.fillWidth:compact;Layout.preferredWidth:root.width>1000?240:185;Layout.fillHeight:!compact}
+            BenchPanel {
+                theme:root.theme;Layout.fillWidth:true;Layout.fillHeight:true
+                color: root.selected === 1 && root.theme.hasWallpaper ? Qt.alpha(root.theme.surface, 0.38) : root.theme.workspacePanel
+                ColumnLayout {
+                    anchors.fill:parent;anchors.margins:1;spacing:0
+                    Rectangle {
+                        Layout.fillWidth:true;implicitHeight:42;color:root.theme.elevated
+                        BenchText {anchors.left:parent.left;anchors.leftMargin:14;anchors.verticalCenter:parent.verticalCenter;theme:root.theme;text:root.sections[root.selected].name;font.bold:true}
+                    }
+                    ThemeGallery {
+                        visible:root.selected===1;Layout.fillWidth:true;Layout.fillHeight:true;Layout.margins:14
+                        theme:root.theme
+                        onChooseTheme:key=>root.chooseTheme(key)
+                    }
+                    RemoteSettings { visible:root.selected>=4; section:Math.max(0,root.selected-4); Layout.fillWidth:true; Layout.fillHeight:true; theme:root.theme; access:root.remoteAccess }
+                    FormViewport {
+                        objectName:"settingsInformation"
+                        visible:root.selected<4 && root.selected!==1
+                        Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:0;spacing:0
+                        Repeater {
+                            model:root.selected===1||root.selected>=4?[]:root.information
+                            delegate:Rectangle {
+                                id:setting
+                                required property var modelData
+                                Layout.fillWidth:true;implicitHeight:49;color:root.theme.surface
+                                Rectangle {anchors.bottom:parent.bottom;width:parent.width;height:1;color:root.theme.line}
+                                RowLayout {anchors.fill:parent;anchors.leftMargin:16;anchors.rightMargin:16
+                                    BenchText {theme:root.theme;secondary:true;Layout.preferredWidth:110;text:setting.modelData[0]}
+                                    BenchText {theme:root.theme;Layout.fillWidth:true;text:setting.modelData[1]}
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible:root.selected===0
+                            Layout.fillWidth:true;implicitHeight:52;color:root.theme.surface
+                            Rectangle {anchors.bottom:parent.bottom;width:parent.width;height:1;color:root.theme.line}
+                            RowLayout {anchors.fill:parent;anchors.leftMargin:16;anchors.rightMargin:16;spacing:10
+                                BenchText {theme:root.theme;secondary:true;Layout.preferredWidth:110;text:"关闭按钮行为"}
+                                WorkbenchComboBox {
+                                    objectName:"settingsCloseAction"
+                                    theme:root.theme
+                                    Layout.preferredWidth:210
+                                    Accessible.name:"关闭按钮行为"
+                                    model:["每次关闭时询问","最小化到系统托盘","直接退出程序"]
+                                    currentIndex:Math.max(0,["ask","tray","exit"].indexOf(root.closeAction))
+                                    onActivated:i=>root.chooseCloseAction(["ask","tray","exit"][i] || "ask")
+                                }
+                                BenchText {Layout.fillWidth:true;theme:root.theme;secondary:true;font.pixelSize:11;text:"托盘驻留期间设备连接与手机浏览器访问保持运行"}
+                            }
+                        }
+                        UpdatePanel {
+                            visible:root.selected===3
+                            Layout.fillWidth:true
+                            Layout.margins:14
+                            theme:root.theme
+                            updater:root.appUpdater
+                            onNotify:(msg,lvl)=>root.notify(msg,lvl)
+                        }
+                    }
+                    BenchText {visible:root.selected===0 && root.saveProblem.length>0;Layout.fillWidth:true;Layout.margins:10;theme:root.theme;color:root.theme.red;text:root.saveProblem;wrapMode:Text.Wrap}
+                    ShellButton {
+                        objectName:"quarantineCorruptButton"
+                        visible:root.selected===0 && !root.readableProject && root.saveProblem.length>0
+                        Layout.leftMargin:10; Layout.bottomMargin:4
+                        theme:root.theme; danger:true; text:"隔离损坏工程并新建空工程"
+                        onClicked:root.quarantineProject()
+                    }
+                    Flow {visible:root.selected===0||root.selected===2;Layout.fillWidth:true;Layout.margins:10;Layout.preferredHeight:implicitHeight;spacing:6
+                        ShellButton {theme:root.theme;text:root.selected===0?"打开设备管理 →":"打开变量点表 →";onClicked:root.navigate(root.selected===0?"devices":"variables")}
+                        ShellButton {theme:root.theme;visible:root.selected===0;text:"导入工程";onClicked:root.transferProject(true)}
+                        ShellButton {theme:root.theme;visible:root.selected===0;text:"迁移 Web 工程";onClicked:root.importWeb()}
+                        ShellButton {theme:root.theme;visible:root.selected===0;text:"导出工程";onClicked:root.transferProject(false)}
+                        ShellButton {theme:root.theme;visible:root.selected===0 && root.logDirectory!=="";text:"打开日志目录";onClicked:Qt.openUrlExternally("file:///"+root.logDirectory)}
+                        ShellButton {theme:root.theme;visible:root.selected===0 && root.backupDirectory!=="";text:"打开备份目录";onClicked:Qt.openUrlExternally("file:///"+root.backupDirectory)}
+                    }
+                }
+            }
+        }
+    }
+}

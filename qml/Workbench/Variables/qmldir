@@ -1,0 +1,7 @@
+module Workbench.Variables
+RawPreview 2.0 RawPreview.qml
+VarBulkPanel 2.0 VarBulkPanel.qml
+VarEditor 2.0 VarEditor.qml
+VarInspector 2.0 VarInspector.qml
+VarTable 2.0 VarTable.qml
+VariablesView 2.0 VariablesView.qml

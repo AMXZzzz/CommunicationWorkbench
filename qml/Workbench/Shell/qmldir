@@ -1,0 +1,8 @@
+module Workbench.Shell
+Main 2.0 Main.qml
+Pages 2.0 Pages.qml
+RemoteBridge 2.0 RemoteBridge.qml
+UserManualDialog 2.0 UserManualDialog.qml
+WindowCaptionButtons 2.0 WindowCaptionButtons.qml
+WorkbenchNavigation 2.0 WorkbenchNavigation.qml
+WorkbenchTitleBar 2.0 WorkbenchTitleBar.qml

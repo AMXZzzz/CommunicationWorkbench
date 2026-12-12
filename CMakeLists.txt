@@ -1,0 +1,222 @@
+cmake_minimum_required(VERSION 3.22)
+project(CommunicationWorkbench VERSION 1.0.0 LANGUAGES CXX)
+set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/out/$<CONFIG>")
+
+find_package(Qt6 6.10 REQUIRED COMPONENTS Quick QuickControls2 Network SerialPort HttpServer Widgets Concurrent)
+qt_standard_project_setup()
+
+# ============================================================================
+# Layer 1-5: Shared Core Library (protocols, runtime, storage, C++ models)
+# Compiled once and reused by the application and every test suite.
+# ============================================================================
+add_library(workbench_core STATIC
+    src/core/appupdater.h
+    src/core/appupdater.cpp
+    src/core/valuecodec.h
+    src/core/valuecodec.cpp
+    src/core/projectstore.h
+    src/core/projectstore.cpp
+    src/core/wallpapercatalog.h
+    src/core/wallpapercatalog.cpp
+    src/protocols/protocolplugin.h
+    src/protocols/protocolcatalog.h
+    src/protocols/protocolcatalog.cpp
+    src/protocols/modbuscodec.h
+    src/protocols/modbuscodec.cpp
+    src/protocols/plcprotocol.h
+    src/protocols/mewtocol.cpp
+    src/protocols/s7protocol.cpp
+    src/runtime/workbenchruntime.h
+    src/runtime/workbenchruntime.cpp
+    src/models/variabletablemodel.h
+    src/models/variabletablemodel.cpp
+    src/models/logbuffermodel.h
+    src/models/logbuffermodel.cpp
+    src/platform/singleinstance.h
+    src/platform/singleinstance.cpp
+)
+target_include_directories(workbench_core PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/protocols"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/models"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/platform"
+)
+target_link_libraries(workbench_core PUBLIC
+    Qt6::Core Qt6::Gui Qt6::Network Qt6::SerialPort Qt6::Concurrent
+)
+target_compile_definitions(workbench_core PRIVATE WORKBENCH_APP_VERSION="${PROJECT_VERSION}")
+if(MSVC)
+    target_compile_options(workbench_core PRIVATE /utf-8)
+endif()
+
+# ============================================================================
+# Application Executable
+# ============================================================================
+qt_add_executable(CommunicationWorkbench WIN32
+    src/main.cpp
+    src/remote/remoteaccess.h
+    src/remote/remoteaccess.cpp
+    src/platform/workbenchtray.h
+    src/platform/workbenchtray.cpp
+)
+target_include_directories(CommunicationWorkbench PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/remote"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/platform"
+)
+target_link_libraries(CommunicationWorkbench PRIVATE
+    workbench_core
+    Qt6::Quick Qt6::QuickControls2 Qt6::HttpServer Qt6::Widgets
+)
+# Shared Qt 6 builds deploy QML runtime plugins via windeployqt; skipping the
+# static-plugin qmlimportscanner also avoids Qt's Windows ANSI .rsp path bug
+# when the repository lives under a non-ASCII directory.
+set_target_properties(CommunicationWorkbench PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+if(MSVC)
+    target_compile_options(CommunicationWorkbench PRIVATE /utf-8)
+endif()
+
+set(remote_assets
+    remote/index.html remote/app.css remote/app.js remote/engineering.js remote/settings.js
+    remote/palettes.js remote/appearance.js remote/endpoints.js
+    remote/workbench.svg remote/favicon.svg
+    remote/wallpapers/blue-collage.png remote/wallpapers/sakura-station.png remote/wallpapers/comet-sky.jpg
+    remote/wallpapers/street-graffiti.jpg remote/wallpapers/azure-gaze.jpg remote/wallpapers/asuka-shadow.jpg
+    remote/wallpapers/ink-newspaper.jpg remote/wallpapers/crimson-katana.jpg remote/wallpapers/violet-slash.jpg
+    remote/wallpapers/sky-mirror-train.jpg remote/wallpapers/seaside-bookstore.jpg remote/wallpapers/summer-coastal.jpg
+    remote/wallpapers/starry-town.jpg
+)
+qt_add_resources(CommunicationWorkbench browser PREFIX "/ui/remote" BASE "${CMAKE_CURRENT_SOURCE_DIR}/remote" FILES ${remote_assets})
+
+file(GLOB_RECURSE qml_files CONFIGURE_DEPENDS LIST_DIRECTORIES false
+    "${CMAKE_CURRENT_SOURCE_DIR}/qml/*.qml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qml/*.js"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qml/qmldir"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qml/*/qmldir"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qml/*/*/qmldir"
+)
+file(GLOB_RECURSE ui_assets CONFIGURE_DEPENDS LIST_DIRECTORIES false "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.png" "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.ico")
+qt_add_resources(CommunicationWorkbench ui
+    PREFIX "/ui"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}"
+    FILES ${qml_files} ${ui_assets}
+)
+
+# ============================================================================
+# Tests (C++ core, models + 4000-pt perf gate, runtime, project, remote, QML UX)
+# ============================================================================
+option(WORKBENCH_BUILD_TESTS "Build C++ and QML tests for CommunicationWorkbench" OFF)
+if(WORKBENCH_BUILD_TESTS)
+    enable_testing()
+    find_package(Qt6 REQUIRED COMPONENTS Test QuickTest)
+    get_target_property(test_qmake Qt6::qmake IMPORTED_LOCATION)
+    get_filename_component(test_qt_bin "${test_qmake}" DIRECTORY)
+    set(test_reports "${CMAKE_CURRENT_BINARY_DIR}/Testing")
+    file(MAKE_DIRECTORY "${test_reports}")
+
+    # 1. C++ Model + 4000-pt Performance Gate Tests
+    qt_add_executable(workbench_model_tests tests/model_tests.cpp)
+    target_link_libraries(workbench_model_tests PRIVATE workbench_core Qt6::Test)
+    set_target_properties(workbench_model_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>")
+    if(MSVC)
+        target_compile_options(workbench_model_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME workbench_models COMMAND workbench_model_tests -o "${test_reports}/workbench_models.junit.xml,junitxml")
+    set_tests_properties(workbench_models PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${test_qt_bin}")
+
+    # 2. C++ Runtime & Protocol Tests (+ dynamic test codec plugin)
+    add_library(workbench_test_codec MODULE tests/testcodec.cpp)
+    target_include_directories(workbench_test_codec PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/protocols")
+    target_link_libraries(workbench_test_codec PRIVATE Qt6::Core)
+    set_target_properties(workbench_test_codec PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>/plugins"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>/plugins")
+
+    qt_add_executable(workbench_runtime_tests tests/runtime_tests.cpp)
+    add_dependencies(workbench_runtime_tests workbench_test_codec)
+    target_link_libraries(workbench_runtime_tests PRIVATE workbench_core Qt6::Test)
+    set_target_properties(workbench_runtime_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>")
+    if(MSVC)
+        target_compile_options(workbench_runtime_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME workbench_runtime COMMAND workbench_runtime_tests -o "${test_reports}/workbench_runtime.junit.xml,junitxml")
+    set_tests_properties(workbench_runtime PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${test_qt_bin}")
+
+    # 3. C++ ProjectStore Tests
+    qt_add_executable(workbench_project_tests tests/project_tests.cpp)
+    target_link_libraries(workbench_project_tests PRIVATE workbench_core Qt6::Test)
+    set_target_properties(workbench_project_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>")
+    if(MSVC)
+        target_compile_options(workbench_project_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME workbench_project COMMAND workbench_project_tests -o "${test_reports}/workbench_project.junit.xml,junitxml")
+    set_tests_properties(workbench_project PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${test_qt_bin}")
+
+    # 4. Unified QML QuickTest Runner (links C++ models + runtime + store)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/qml_test_runner.cpp")
+        qt_add_executable(workbench_qml_tests tests/qml_test_runner.cpp)
+        target_compile_definitions(workbench_qml_tests PRIVATE WORKBENCH_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+        target_link_libraries(workbench_qml_tests PRIVATE workbench_core Qt6::QuickTest Qt6::Quick Qt6::QuickControls2)
+        set_target_properties(workbench_qml_tests PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>"
+            QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+        if(MSVC)
+            target_compile_options(workbench_qml_tests PRIVATE /utf-8)
+        endif()
+        file(GLOB qml_test_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_*.qml")
+        foreach(tfile IN LISTS qml_test_files)
+            get_filename_component(tname "${tfile}" NAME_WE)
+            add_test(NAME "workbench_${tname}" COMMAND workbench_qml_tests -input "${tfile}" -platform offscreen
+                -o "${test_reports}/workbench_${tname}.junit.xml,junitxml")
+            set_tests_properties("workbench_${tname}" PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic"
+                ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${test_qt_bin}")
+        endforeach()
+    endif()
+endif()
+
+# ============================================================================
+# Windows Frame, Icon & Release Deployment
+# ============================================================================
+if(WIN32)
+    target_sources(CommunicationWorkbench PRIVATE src/platform/windowframe.cpp src/platform/windowframe.h assets/workbench.rc)
+    target_link_libraries(CommunicationWorkbench PRIVATE dwmapi comctl32)
+    set_property(SOURCE assets/workbench.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/workbench.ico")
+
+    get_target_property(qmake_path Qt6::qmake IMPORTED_LOCATION)
+    get_filename_component(qt_bin "${qmake_path}" DIRECTORY)
+    get_filename_component(qt_kit "${qt_bin}" DIRECTORY)
+    set_target_properties(CommunicationWorkbench PROPERTIES
+        VS_DEBUGGER_ENVIRONMENT "PATH=${qt_bin};%PATH%\nQT_PLUGIN_PATH=${qt_kit}/plugins\nQML_IMPORT_PATH=${qt_kit}/qml"
+        VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:CommunicationWorkbench>")
+
+    if(MSVC)
+        set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+        include(InstallRequiredSystemLibraries)
+    endif()
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/qt.conf" "[Paths]\nPrefix=.\nPlugins=.\nQmlImports=qml\n")
+    add_custom_target(deploy
+        COMMAND "${qt_bin}/windeployqt.exe" "$<IF:$<CONFIG:Debug>,--debug,--release>"
+            --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml"
+            --no-translations --no-compiler-runtime --include-plugins qoffscreen
+            "$<TARGET_FILE:CommunicationWorkbench>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_BINARY_DIR}/qt.conf" "$<TARGET_FILE_DIR:CommunicationWorkbench>"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:CommunicationWorkbench>/sdk" "$<TARGET_FILE_DIR:CommunicationWorkbench>/plugins"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/src/protocols/protocolplugin.h" "$<TARGET_FILE_DIR:CommunicationWorkbench>/sdk"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/docs/使用说明.md" "$<TARGET_FILE_DIR:CommunicationWorkbench>"
+        DEPENDS CommunicationWorkbench
+        VERBATIM
+    )
+    if(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+        add_custom_command(TARGET deploy POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} "$<TARGET_FILE_DIR:CommunicationWorkbench>"
+            VERBATIM
+        )
+    endif()
+endif()

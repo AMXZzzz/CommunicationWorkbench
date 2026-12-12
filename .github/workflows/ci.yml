@@ -1,0 +1,41 @@
+name: CI (Build & Test)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  windows-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.10.2'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2022_64'
+          modules: 'qtserialport qthttpserver'
+          cache: true
+
+      - name: Configure CMake
+        shell: pwsh
+        run: |
+          cmake -B build -A x64 `
+            -DCMAKE_PREFIX_PATH="$env:Qt6_DIR" `
+            -DWORKBENCH_BUILD_TESTS=ON
+
+      - name: Build App & Tests
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --target CommunicationWorkbench workbench_model_tests workbench_runtime_tests workbench_project_tests workbench_qml_tests -- /m /v:minimal
+
+      - name: Run CTest Suite
+        shell: pwsh
+        run: |
+          ctest --test-dir build -C Release --output-on-failure

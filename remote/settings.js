@@ -1,0 +1,211 @@
+"use strict";
+function settingsPage() {
+  panel.append(title("系统设置"));
+  const access = state.access;
+  if (!access) {
+    panel.append(node("p", "正在读取现场设置…"));
+    return;
+  }
+  const routeTable = table(
+    ["通讯引擎", "当前状态"],
+    [
+      ["工程", "现场工程"],
+      [
+        "设备",
+        state.devices.filter((d) => d.online).length +
+          " / " +
+          state.devices.length +
+          " 在线",
+      ],
+      ["引擎", "Qt " + access.qtVersion],
+      ["可用协议", state.protocols.join("、")],
+    ],
+  );
+  const routes = button("查看设备", () =>
+    document.querySelector('#tabs [data-page="devices"]').click(),
+  );
+  panel.append(routeTable, routes);
+  const cards = node("div", null, "grid");
+  for (const [key, label, status, detail] of [
+    [
+      "listen",
+      "浏览器服务",
+      access.status,
+      [access.bind + ":" + access.port, ...access.addresses].join(" · "),
+    ],
+    [
+      "password",
+      "访问口令",
+      access.localOnly?"仅本机免登录":access.hasPassword ? "已设置" : "未设置",
+      access.localOnly?"访问设置由现场 Qt 桌面管理。":"修改口令后，已登录的浏览器需要重新登录。",
+    ],
+    [
+      "proxy",
+      "反向代理",
+      access.proxyEnabled ? "已启用" : "已关闭",
+      access.https ? "强制 HTTPS" : "子路径 " + (access.prefix || "/"),
+    ],
+    [
+      "tunnel",
+      "内网穿透",
+      access.tunnelStatus,
+      access.frpcInstalled ? "frpc 客户端已安装" : "程序目录缺少 frpc.exe",
+    ],
+  ]) {
+    const card = node("article");
+    card.append(
+      node("h2", label),
+      node("p", status),
+      node("p", detail, "muted"),
+      ...(access.localOnly?[]:[button("配置" + label, () => settingsDialog(key, access))]),
+    );
+    cards.append(card);
+  }
+  panel.append(cards);
+}
+function settingsDialog(section, current) {
+  const fields = [],
+    inputs = {},
+    checks = {},
+    options = Object.assign({}, current);
+  const titles = {
+    listen: "浏览器服务",
+    password: "访问口令",
+    proxy: "反向代理",
+    tunnel: "内网穿透",
+  };
+  function input(key, name, value, type = "text") {
+    const [label, control] = field(name, value);
+    control.type = type;
+    control.name = key;
+    if (type === "password") control.autocomplete = "new-password";
+    fields.push(label);
+    inputs[key] = control;
+    return control;
+  }
+  function checkbox(key, label, checked) {
+    const cap = node("label", label),
+      control = node("input");
+    control.type = "checkbox";
+    control.name = key;
+    control.checked = checked;
+    cap.prepend(control);
+    fields.push(cap);
+    checks[key] = control;
+    return control;
+  }
+  if (section === "listen") {
+    checkbox("enabled", "启用浏览器服务", options.enabled);
+    input("bind", "监听 IP", options.bind);
+    input("port", "监听端口", options.port, "number");
+    fields.push(
+      node(
+        "p",
+        "修改地址或端口后请从新入口登录。关闭服务后可在现场 Qt 工作台重新开启。",
+        "muted",
+      ),
+    );
+  } else if (section === "password") {
+    input("password", "新访问口令", "", "password").minLength = 4;
+    input("confirm", "再次输入口令", "", "password");
+  } else if (section === "proxy") {
+    const active = checkbox(
+      "proxyEnabled",
+      "启用反向代理",
+      options.proxyEnabled,
+    );
+    input("prefix", "子路径前缀", options.prefix);
+    input("proxy", "可信代理 IP（逗号分隔）", options.proxy);
+    const tls = checkbox("https", "强制 HTTPS", options.https);
+    input("publicOrigin", "外部 HTTPS 入口", options.publicOrigin);
+    const update = () => {
+      tls.disabled = !active.checked;
+      if (!active.checked) tls.checked = false;
+      inputs.publicOrigin.disabled = !tls.checked;
+    };
+    active.onchange = update;
+    tls.onchange = update;
+    update();
+    fields.push(
+      node(
+        "p",
+        "强制 HTTPS 后仅接受来自可信代理的 HTTPS 请求，浏览器将记录 30 天 HSTS。",
+        "muted",
+      ),
+    );
+  } else {
+    checkbox("tunnel", "启用 frpc 客户端", options.tunnel);
+    input("server", "frps 主机", options.server);
+    input("serverPort", "frps 端口", options.serverPort, "number");
+    input("remotePort", "映射端口", options.remotePort, "number");
+    input("token", "frps Token", "", "password").placeholder = options.hasToken
+      ? "已设置，留空保留"
+      : "按 frps 配置填写";
+    if (options.hasToken) checkbox("clearToken", "清除已保存的 Token", false);
+    fields.push(
+      node(
+        "p",
+        options.frpcInstalled
+          ? "客户端状态 · " + options.tunnelStatus
+          : "开启前请将 frpc.exe 放在工作台程序目录。",
+        "muted",
+      ),
+    );
+  }
+  dialog(
+    "配置" + titles[section],
+    fields,
+    async () => {
+      const values = {};
+      for (const [k, v] of Object.entries(inputs))
+        values[k] = v.type === "number" ? Number(v.value) : v.value;
+      for (const [k, v] of Object.entries(checks)) values[k] = v.checked;
+      if (section === "password") {
+        if (!values.password || values.password !== values.confirm)
+          throw Error("请确保两次输入的口令相同");
+        delete values.confirm;
+      }
+      if (section === "tunnel") {
+        if (!values.clearToken && !values.token) delete values.token;
+        if (values.clearToken) values.token = "";
+        delete values.clearToken;
+      }
+      const res = await api("settings", {
+        section,
+        values,
+        revision: current.revision,
+      });
+      if (!res.relogin) {
+        state.access = res.settings;
+        say("设置已保存");
+        return;
+      }
+      serial++;
+      auth(false);
+      if (!res.settings.enabled) {
+        say("浏览器服务已停止，可在现场 Qt 工作台重新开启。");
+        return;
+      }
+      const a = res.settings,
+        old = new URL(location.href);
+      const direct =
+        old.protocol === "http:" && Number(old.port || 80) === current.port;
+      const target =
+        a.https && a.publicOrigin
+          ? new URL(a.publicOrigin)
+          : new URL(old.origin);
+      if (direct && !a.https) {
+        target.port = String(a.port);
+        if (a.bind !== current.bind && !["0.0.0.0", "::"].includes(a.bind))
+          target.hostname = a.bind.includes(":") ? "[" + a.bind + "]" : a.bind;
+      }
+      target.pathname = (a.prefix || "") + "/";
+      target.hash = "settings";
+      say("设置已保存，请重新登录。 ");
+      const link = node("a", "打开工作台");
+      link.href = target.href;
+      el("notice").append(link);
+    },
+    "保存设置",
+  );
+}

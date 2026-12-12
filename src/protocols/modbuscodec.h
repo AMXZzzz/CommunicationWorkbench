@@ -1,0 +1,25 @@
+#pragma once
+
+#include "valuecodec.h"
+#include <QByteArray>
+#include <QString>
+#include <QVariantMap>
+
+namespace Modbus {
+QVariantMap describeAddress(const QString &address);
+constexpr quint8 ReportServerId = 0x11;
+constexpr quint8 GetCommEventCounter = 0x0b;
+bool isRecoveryResponse(quint8 function, const QByteArray &pdu);
+struct Request : Values::Format {
+    QByteArray pdu;
+    QString writtenValue;
+    bool write = false;
+    bool bit = false;
+};
+QString prepare(const QVariantMap &row, const QString &order, bool write, const QString &input, Request &request);
+QString decode(const Request &request, const QByteArray &pdu, QString &value);
+QByteArray adu(const QString &protocol, quint16 transaction, quint8 station, const QByteArray &pdu);
+quint16 crc16(QByteArrayView data);
+QByteArray takeSerialResponse(const QString &protocol, quint8 station, quint8 function, QByteArray &buffer);
+using Values::parseHex;
+}

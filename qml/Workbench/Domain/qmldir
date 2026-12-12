@@ -1,0 +1,5 @@
+module Workbench.Domain
+LineSchema 2.0 LineSchema.qml
+MesWorkflow 2.0 MesWorkflow.qml
+VarLiveSession 2.0 VarLiveSession.qml
+VarWorkingSet 2.0 VarWorkingSet.qml

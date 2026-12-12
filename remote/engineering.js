@@ -1,0 +1,645 @@
+"use strict";
+
+function uid(prefix) {
+  const bits = crypto.getRandomValues(new Uint32Array(2));
+  return prefix + "-" + Array.from(bits, (n) => n.toString(36)).join("-");
+}
+function deviceOptions() {
+  const labels = state.config.devices.map(
+    (d) =>
+      d.name +
+      " · " +
+      d.protocol +
+      " · " +
+      d.endpoint +
+      (!isRawProtocol(d.protocol) && d.station && d.station !== "—" ? " · 站 " + d.station : ""),
+  );
+  return state.config.devices.map((d, i) => [
+    d.id,
+    labels.indexOf(labels[i]) !== labels.lastIndexOf(labels[i])
+      ? labels[i] + " · " + d.id
+      : labels[i],
+  ]);
+}
+function availableLineDevices(line,record) {
+  const used=new Set([...(line.stations||[]),...(line.solos||[])].filter(r=>r!==record && (!record || r.id!==record.id)).map(r=>r.deviceId));
+  return deviceOptions().filter(([id])=>!used.has(id) || record?.deviceId===id);
+}
+function lineEditContext(original){return {live:true,catalog:state.lineCatalog,base:original||null};}
+function soloMonitorForm(line,original){
+  const revision=state.revision,context=lineEditContext(line),draft=structuredClone(original || {id:uid("solo"),deviceId:"",metrics:[]});
+  const form=node("div"), choices=availableLineDevices(line,original);
+  const [dl,device]=field("设备管理",draft.deviceId,[["","选择设备"],...choices]);
+  const [nl,alias]=field("显示名称",draft.name||"");
+  const save=remove=>{
+    if(!remove && !device.value)throw Error("请选择设备");
+    const record=structuredClone(line);
+    record.solos=(record.solos||[]).filter(s=>s.id!==draft.id);
+    if(!remove){
+      draft.deviceId=device.value;draft.name=alias.value.trim();
+      if(draft.metrics.some(m=>!pointOptions(draft.deviceId).some(([key])=>key===m.variableKey)))throw Error("请移除失效变量");
+      const i=original?line.solos.findIndex(s=>s.id===draft.id):record.solos.length;
+      record.solos.splice(i,0,draft);
+    }
+    return act("editLine",{...context,record},revision);
+  };
+  function draw(){
+    form.replaceChildren();
+    for(const v of state.config.variables.filter(v=>v.deviceId===device.value && v.access!=="WO" && v.kind!=="自由协议")){
+      const label=node("label",v.name+" · "+v.address),box=node("input");box.type="checkbox";
+      box.checked=draft.metrics.some(m=>m.variableKey===v.key);
+      box.onchange=()=>{if(box.checked)draft.metrics.push({variableKey:v.key});else draft.metrics=draft.metrics.filter(m=>m.variableKey!==v.key);draw()};
+      label.prepend(box);form.append(label);
+    }
+    draft.metrics.forEach((m,index)=>{
+      const row=node("article"),v=state.config.variables.find(v=>v.deviceId===device.value&&v.key===m.variableKey);
+      row.append(node("strong",v?.name||"点位已失效"));
+      bindField(row,m,"label","指标名称");bindField(row,m,"unit","单位");
+      const up=button("上移",()=>{[draft.metrics[index-1],draft.metrics[index]]=[m,draft.metrics[index-1]];draw()});
+      up.disabled=!index;
+      row.append(actions(up,button("移除指标",()=>{draft.metrics.splice(index,1);draw()})));form.append(row);
+    });
+  }
+  device.onchange=()=>{draft.metrics=[];draw()};draw();
+  const fields=[dl,nl,form];
+  if(!choices.length)fields.push(node("p","本线没有可加入的设备，请先到设备管理添加。"));
+  if(original)fields.push(button("移除离散设备",()=>{D.close();dialog("解除本线设备卡绑定",[node("p",line.name+" · "+(draft.name||draft.deviceId))],()=>save(true),"确认移除")}));
+  dialog(original?"编辑离散设备":"添加离散设备",fields,()=>save(false));
+}
+function pointOptions(device, write = false) {
+  return [
+    ["", "未绑定"],
+    ...state.config.variables
+      .filter(
+        (v) =>
+          (!device || device === v.deviceId) &&
+          v.kind !== "自由协议" &&
+          (write ? v.access !== "RO" : v.access !== "WO"),
+      )
+      .map((v) => [
+        v.key,
+        v.name + " · " + v.address + " · " + v.kind + " · " + v.key,
+      ]),
+  ];
+}
+function configureRows(section, records, revision) {
+  return act("configure", { section, records }, revision);
+}
+function bindField(parent, record, key, label, choices, onChange) {
+  const [caption, input] = field(label, record[key], choices);
+  input.oninput = () => {
+    record[key] = input.value;
+    if (onChange) onChange(input.value);
+  };
+  parent.append(caption);
+  return input;
+}
+function stateMapping(parent, mapping) {
+  ["RUN 对应值", "STOP 对应值", "ALARM 对应值"].forEach((label, i) =>
+    bindField(parent, mapping, i, label),
+  );
+}
+function ruleFields(parent, rule, device) {
+  const group=node("div");
+  function drawCondition(){
+    group.replaceChildren();
+    const kind=state.config.variables.find(v=>v.deviceId===device && v.key===rule.variableKey)?.kind;
+    const ops=kind==="Bool"?[["on","接通 ON"],["off","断开 OFF"]]:["String","Hex"].includes(kind)?["==","!="]:
+      [...(["Float","Double"].includes(kind)?[]:[["bitSet","第 N 位 = 1"],["bitClear","第 N 位 = 0"]]),"==","!=","<","<=",">",">="];
+    if(!ops.some(o=>(Array.isArray(o)?o[0]:o)===rule.op))rule.op=Array.isArray(ops[0])?ops[0][0]:ops[0];
+    bindField(group,rule,"op","条件",ops,drawCondition);
+    if(!["on","off"].includes(rule.op))bindField(group,rule,"threshold",rule.op.startsWith("bit")?"位号 (0–63)":"阈值");
+  }
+  bindField(
+    parent,
+    rule,
+    "variableKey",
+    "触发点位",
+    device ? pointOptions(device) : [["", "未绑定"]],drawCondition,
+  );
+  bindField(parent, rule, "code", "报警代码");
+  bindField(parent, rule, "severity", "等级", [
+    ["alarm", "报警"],
+    ["warning", "预警"],
+  ]);
+  drawCondition();parent.append(group);
+  bindField(parent, rule, "advice", "处置建议");
+}
+function lineForm(original,initialSection="stations") {
+  const revision = state.revision;
+  const context=lineEditContext(original);
+  const line = structuredClone(
+    original || {
+      id: uid("line"),
+      name: "",
+      masterDeviceId: "",
+      mapping: ["1", "0", "2"],
+      stations: [],
+      kpis: [],
+      solos: [],
+      params: [],
+      rules: [],
+    },
+  );
+  const [nl, name] = field("产线名称", line.name);
+  const [dl, owner] = field("线主控设备", line.masterDeviceId, [
+    ["", "未选择"],
+    ...deviceOptions(),
+  ]);
+  const master = node("div");
+  const drawMaster = () => {
+    master.replaceChildren();
+    bindField(
+      master,
+      line,
+      "stateKey",
+      "整线状态点位",
+      line.masterDeviceId
+        ? pointOptions(line.masterDeviceId)
+        : [["", "未绑定"]],
+    );
+    stateMapping(master, line.mapping);
+  };
+  const tabs = node("div", null, "actions"),
+    body = node("div");
+  let selected = initialSection;
+  const sections = {
+    stations: "工站",
+    kpis: "KPI",
+    params: "参数",
+    rules: "产线报警",
+  };
+  const build = () => {
+    body.replaceChildren();
+    for (const tab of tabs.children)
+      tab.setAttribute("aria-current", String(tab.dataset.group === selected));
+    const list = line[selected] || (line[selected] = []);
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i],
+        row = node("article");
+      function edit(obj, key, label, opts, change) {
+        return bindField(row, obj, key, label, opts, change);
+      }
+      if(selected!=="stations")edit(item, "name", "名称");
+      if (selected === "stations") {
+        const [aliasLabel,alias]=field("工站显示名",item.followDeviceName?"":item.name);
+        alias.placeholder=state.config.devices.find(d=>d.id===item.deviceId)?.name||"跟随设备管理";
+        alias.oninput=()=>{item.followDeviceName=!alias.value.trim();item.name=alias.value.trim()||alias.placeholder};
+        row.append(aliasLabel);
+        const grip=node("button","⠿ 拖动排序");grip.type="button";grip.draggable=true;
+        grip.ondragstart=e=>{e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",item.id)};
+        row.ondragover=e=>e.preventDefault();
+        row.ondrop=e=>{e.preventDefault();const from=list.findIndex(s=>s.id===e.dataTransfer.getData("text/plain"));if(from>=0 && from!==i){list.splice(i,0,list.splice(from,1)[0]);build()}};
+        row.append(grip);
+        edit(
+          item,
+          "deviceId",
+          "设备",
+          availableLineDevices(line,item),
+          () => {
+            if(item.followDeviceName)item.name=state.config.devices.find(d=>d.id===item.deviceId)?.name || item.name;
+            item.bindings = {};
+            item.paramBindings = {};
+            item.valueKey = "";
+            item.relatedKeys = [];
+            for (const rule of item.rules || []) rule.variableKey = "";
+            build();
+          },
+        );
+        item.bindings ||= {};
+        item.commands ||= {};
+        item.paramBindings ||= {};
+        edit(
+          item,
+          "valueKey",
+          "监控卡显示点位",
+          item.deviceId ? pointOptions(item.deviceId) : [["", "未绑定"]],
+        );
+        const [ml, mode] = field(
+          "状态映射",
+          item.useLineMapping === false ? "station" : "line",
+          [
+            ["line", "采用整线设置"],
+            ["station", "单独设置"],
+          ],
+        );
+        mode.onchange = () => {
+          item.useLineMapping = mode.value === "line";
+          build();
+        };
+        row.append(ml);
+        if (item.useLineMapping === false)
+          stateMapping(
+            row,
+            (item.mapping ||= (line.mapping || ["1", "0", "2"]).slice()),
+          );
+        const rulesGroup = node("fieldset", null, "alarm-rules");
+        rulesGroup.append(node("legend", "工站报警规则"), node("p", "触发变量满足设定条件时生成报警。"));
+        item.rules ||= [];
+        for (const rule of item.rules) {
+          const sub = node("article");
+          bindField(sub, rule, "name", "工站报警名称");
+          ruleFields(sub, rule, item.deviceId);
+          sub.append(
+            button("移除工站报警", () => {
+              item.rules = item.rules.filter((r) => r !== rule);
+              build();
+            }),
+          );
+          rulesGroup.append(sub);
+        }
+        rulesGroup.append(
+          button("＋ 新建规则", () => {
+            item.rules.push({
+              id: uid("rule"),
+              name: "新报警",
+              op: "==",
+              threshold: "1",
+              severity: "alarm",
+            });
+            build();
+          }),
+        );
+        row.append(rulesGroup);
+        const roles = {
+          state: "状态",
+          start: "启动",
+          stop: "停止",
+          reset: "复位",
+        };
+        for (const [role, label] of Object.entries(roles)) {
+          edit(
+            item.bindings,
+            role,
+            label + "点位",
+            item.deviceId
+              ? pointOptions(item.deviceId, role !== "state")
+              : [["", "未绑定"]],
+          );
+          if (role !== "state") {
+            const cmd = item.commands[role] || {
+              value: "1",
+              mode: "pulse",
+              pulseMs: 300,
+            };
+            item.commands[role] = cmd;
+            edit(cmd, "value", label + "写入值");
+            edit(cmd, "mode", "写入方式", [
+              ["hold", "保持"],
+              ["pulse", "脉冲"],
+            ]);
+            const [l, p] = field("脉冲时长 ms", cmd.pulseMs);
+            p.type = "number";
+            p.min = 1;
+            p.max = 60000;
+            p.oninput = () => (cmd.pulseMs = Number(p.value));
+            row.append(l);
+          }
+        }
+        for (const p of line.params || [])
+          edit(
+            item.paramBindings,
+            p.id,
+            p.name + " 绑定",
+            item.deviceId
+              ? pointOptions(item.deviceId, true)
+              : [["", "未绑定"]],
+          );
+      } else if (selected === "kpis") {
+        edit(
+          item,
+          "source",
+          "来源",
+          [
+            ["variable", "变量"],
+            ["constant", "常量"],
+          ],
+          () => build(),
+        );
+        if (item.source === "constant") edit(item, "constant", "常量");
+        else
+          edit(
+            item,
+            "variableKey",
+            "可读变量",
+            pointOptions(""),
+            (key) =>
+              (item.deviceId =
+                state.config.variables.find((v) => v.key === key)?.deviceId ||
+                ""),
+          );
+        edit(item, "unit", "单位");
+      } else if (selected === "params") {
+        edit(item, "unit", "单位");
+        const [label, precision] = field("回显小数位", item.precision || 0);
+        precision.type = "number";
+        precision.min = 0;
+        precision.max = 4;
+        precision.oninput = () => (item.precision = Number(precision.value));
+        row.append(label);
+        edit(
+          item,
+          "variableKey",
+          "线主控写入点",
+          line.masterDeviceId
+            ? pointOptions(line.masterDeviceId, true)
+            : [["", "未绑定"]],
+        );
+      } else {
+        ruleFields(row, item, line.masterDeviceId);
+      }
+      const up = button("上移", () => {
+        [list[i], list[i - 1]] = [list[i - 1], list[i]];
+        build();
+      });
+      up.disabled = i === 0;
+      const down = button("下移", () => {
+        [list[i], list[i + 1]] = [list[i + 1], list[i]];
+        build();
+      });
+      down.disabled = i + 1 === list.length;
+      row.append(
+        actions(
+          up,
+          down,
+          button("移除", () => {
+            list.splice(i, 1);
+            if(selected==="params")for(const station of line.stations||[])if(station.paramBindings)delete station.paramBindings[item.id];
+            build();
+          }),
+        ),
+      );
+      body.append(row);
+    }
+    if(selected==="stations"){
+      const choices=availableLineDevices(line,null);
+      if(!choices.length){body.append(node("p","没有可加入本线的设备。","muted"));return}
+      const [dl,d]=field("加入工站的设备","",[["","选择设备"],...choices]);
+      const positions=[["end","末尾"],...list.flatMap(s=>[["before:"+s.id,s.name+"之前"],["after:"+s.id,s.name+"之后"]])];
+      const [pl,p]=field("插入位置","end",positions);
+      body.append(dl,pl,button("加入产线",()=>{
+        const device=state.config.devices.find(v=>v.id===d.value);if(!device)return;
+        const at=list.findIndex(s=>["before:"+s.id,"after:"+s.id].includes(p.value));
+        list.splice(at<0?list.length:at+(p.value.startsWith("after:")?1:0),0,{id:uid("station"),name:device.name,followDeviceName:true,
+          deviceId:device.id,bindings:{},commands:{},paramBindings:{},useLineMapping:true,relatedKeys:[],rules:[]});
+        build();
+      }));
+      return;
+    }
+    body.append(
+      button("添加" + sections[selected], () => {
+        const item = { id: uid(selected), name: "" };
+        if (selected === "kpis")
+          Object.assign(item, {
+            source: "variable",
+            variableKey: "",
+            deviceId: "",
+            unit: "",
+            constant: "",
+          });
+        if (selected === "params")
+          Object.assign(item, { variableKey: "", unit: "", precision: 0 });
+        if (selected === "rules")
+          Object.assign(item, {
+            variableKey: "",
+            code: "",
+            severity: "alarm",
+            op: "==",
+            threshold: "1",
+            advice: "",
+          });
+        list.push(item);
+        build();
+      }),
+    );
+  };
+  for (const [key, label] of Object.entries(sections)) {
+    const b = button(label, () => {
+      selected = key;
+      build();
+    });
+    b.dataset.group = key;
+    tabs.append(b);
+  }
+  owner.onchange = () => {
+    line.masterDeviceId = owner.value;
+    line.stateKey = "";
+    for (const rule of line.rules || []) rule.variableKey = "";
+    for (const p of line.params || []) p.variableKey = "";
+    drawMaster();
+    build();
+  };
+  drawMaster();
+  build();
+  dialog(
+    original ? "编辑产线" : "新建产线",
+    [nl, dl, master, tabs, body],
+    () => {
+      line.name = name.value.trim();
+      line.masterDeviceId = owner.value;
+      if (!line.name) throw Error("请输入产线名称");
+      return act("editLine",{...context,record:line},revision);
+    },
+  );
+}
+function templateForm(original) {
+  const revision = state.revision;
+  const tpl = structuredClone(
+    original || { id: uid("tpl"), name: "", points: [], includes: [] },
+  );
+  const [nl, name] = field("模板名称", tpl.name);
+  const slots = node("div");
+  const parents = node("div");
+  parents.append(node("h3", "引用模板"));
+  const includes = new Set(tpl.includes || (tpl.baseId ? [tpl.baseId] : []));
+  for (const t of state.config.templates.filter((t) => t.id !== tpl.id)) {
+    const l = node("label", t.name),
+      c = node("input");
+    c.type = "checkbox";
+    c.checked = includes.has(t.id);
+    c.onchange = () => (c.checked ? includes.add(t.id) : includes.delete(t.id));
+    l.prepend(c);
+    parents.append(l);
+  }
+  const build = () => {
+    slots.replaceChildren();
+    for (const [i, p] of tpl.points.entries()) {
+      const a = node("article");
+      for (const [n, title, opts] of [
+        [0, "名称"],
+        [
+          1,
+          "类型",
+          [
+            "Bool",
+            "Int16",
+            "UInt16",
+            "Int32",
+            "UInt32",
+            "Int64",
+            "UInt64",
+            "Float",
+            "Double",
+            "String",
+            "Hex",
+            ...(p[1]==="StringFp"?["StringFp"]:[]),
+          ],
+        ],
+        [2, "字节"],
+        [3, "权限", ["可读写", "只读", "只写"]],
+        [4, "说明"],
+        [5, "地址"],
+        [7, "小数位"],
+      ]) {
+        const [l, v] = field(title, p[n] ?? (n === 7 ? 0 : ""), opts);
+        v.oninput = () =>
+          (p[n] = n === 2 || n === 7 ? Number(v.value) : v.value);
+        a.append(l);
+      }
+      a.append(
+        button("移除点位", () => {
+          tpl.points.splice(i, 1);
+          build();
+        }),
+      );
+      slots.append(a);
+    }
+    slots.append(
+      button("添加点位", () => {
+        tpl.points.push(["", "UInt16", 2, "可读写", "", "", uid("slot"), 0]);
+        build();
+      }),
+    );
+  };
+  build();
+  dialog(original ? "编辑模板" : "新建模板", [nl, parents, slots], () => {
+    tpl.name = name.value.trim();
+    tpl.includes = Array.from(includes);
+    tpl.baseId = tpl.includes[0] || "";
+    if (!tpl.name || tpl.points.some((p) => !p[0]?.trim()))
+      throw Error("请输入模板及点位名称");
+    return configureRows(
+      "templates",
+      original
+        ? state.config.templates.map((t) => (t.id === tpl.id ? tpl : t))
+        : state.config.templates.concat(tpl),
+      revision,
+    );
+  });
+}
+function applyTemplate(tpl) {
+  const revision = state.revision,
+    [l, pick] = field("目标设备", state.config.devices[0]?.id, deviceOptions());
+  let version = 0,
+    preview = null;
+  const area = node("div");
+  const load = async () => {
+    const seq = ++version;
+    preview = null;
+    area.replaceChildren(node("p", "正在读取点位…"));
+    try {
+      const data = await api("action", {
+        kind: "templatePreview",
+        section: "templates",
+        revision,
+        id: tpl.id,
+        device: pick.value,
+      });
+      if (seq !== version) return;
+      preview = data.slots;
+      area.replaceChildren();
+      if (data.obsolete)
+        area.append(
+          node("p", "同步后将移除 " + data.obsolete + " 条旧模板变量", "bad"),
+        );
+      for (const s of preview) {
+        const r = node("article"),
+          c = node("input"),
+          l = node("label", s.name + " · " + s.status + (s.ownerName?" · 来源 "+s.ownerName:""));
+        c.type = "checkbox";
+        c.checked = s.include;
+        c.disabled = s.conflict;
+        c.onchange = () => (s.include = c.checked);
+        l.prepend(c);
+        const [a, v] = field("地址", s.address);
+        v.oninput = () => (s.address = v.value);
+        r.append(l, a);
+        area.append(r);
+      }
+    } catch (e) {
+      if (seq === version) area.replaceChildren(node("p", e.message, "error"));
+    }
+  };
+  dialog(
+    "应用模板 · " + tpl.name,
+    [l, area],
+    () => {
+      if (!preview) throw Error("请先选择设备并等待预览");
+      return act(
+        "templateApply",
+        {
+          id: tpl.id,
+          device: pick.value,
+          slots: preview
+            .filter((s) => s.include)
+            .map((s) => ({ id: s.id, address: s.address })),
+        },
+        revision,
+      );
+    },
+    "应用",
+  );
+  pick.onchange = load;
+  load();
+}
+function templateApplyButton(template){
+  const issue=state.templateIssues?.[template.id];
+  const apply=button("应用到设备",()=>applyTemplate(template));
+  if(issue){apply.disabled=true;apply.title=issue;return actions(apply,node("small",issue,"bad"));}
+  return apply;
+}
+function linePage() {
+  const lines = page === "lines";
+  panel.append(
+    title(
+      tabs[page],
+      ...(lines?[button("返回 MES 监控",()=>navigatePage("mes",true))]:[]),
+      button(lines ? "新建产线" : "新建模板", () =>
+        lines ? lineForm(null) : templateForm(null),
+      ),
+      controls(),
+    ),
+  );
+  const list = state.config[page];
+  panel.append(
+    table(
+      ["名称", lines ? "工站" : "点位 / 继承", ...(lines?[]:["使用设备"]),"操作"],
+      list.map((v) => [
+        v.name,
+        lines
+          ? (v.stations || []).map(s=>s.followDeviceName?state.config.devices.find(d=>d.id===s.deviceId)?.name||s.name:s.name).join(" → ")
+          : (v.points || []).map((p) => p[0]).concat((v.includes||[]).map(id=>"继承 "+(list.find(t=>t.id===id)?.name||id))).join("、"),
+        ...(lines?[]:[new Set(state.config.variables.filter(p=>p.templateId===v.id||p.templateName===v.name).map(p=>p.deviceId)).size]),
+        actions(
+          button("编辑", () => (lines ? lineForm(v) : templateForm(v))),
+          ...(lines ? [button("复制产线",async()=>{
+            const c=structuredClone(v);c.id=uid("line");c.name+=" 副本";
+            for(const st of c.stations||[]){st.id=uid("station");for(const rule of st.rules||[])rule.id=uid("rule")}
+            for(const rule of c.rules||[])rule.id=uid("rule");
+            await act("editLine",{...lineEditContext(null),record:c});
+          })] : [templateApplyButton(v)]),
+          button("删除", () => {
+            const rev = state.revision,context=lines?lineEditContext(v):null;
+            dialog(
+              "删除" + (lines ? "产线" : "模板"),
+              [node("p", lines?v.name:v.name+" · 将移除其他模板对此模板的引用。已生成的设备变量会保留。")],
+              () =>
+                lines?act("editLine",{...context,record:null},rev):act("removeTemplate",{id:v.id,confirmed:true},rev),
+              "确认删除",
+            );
+          }),
+        ),
+      ]),
+    ),
+  );
+}

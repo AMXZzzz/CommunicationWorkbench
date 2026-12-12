@@ -1,0 +1,19 @@
+# Build & release outputs (upload installers via GitHub Releases, not git)
+build/
+out/
+*.user
+*.suo
+*.sln.docstates
+.vs/
+.idea/
+.vscode/
+
+# Runtime / temporary files
+*.log
+*.part
+*.lock
+backups/
+logs/
+quarantine/
+.DS_Store
+Thumbs.db

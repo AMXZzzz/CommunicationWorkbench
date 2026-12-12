@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>通讯调试工具</title>
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <script src="palettes.js"></script>
+    <script src="endpoints.js"></script>
+    <script src="appearance.js"></script>
+    <link rel="stylesheet" href="app.css" />
+    <script src="engineering.js" defer></script>
+    <script src="settings.js" defer></script>
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <strong class="app-brand"><img src="workbench.svg" width="16" height="16" alt="" />通讯调试工具</strong><span id="mode"></span>
+      <label class="appearance-picker">外观<select id="themePicker" aria-label="界面主题"></select></label>
+      <button id="logout" hidden>退出登录</button>
+    </header>
+    <div id="reconnectBanner" class="reconnect-banner" role="alert" hidden>
+      <span class="reconnect-dot" aria-hidden="true"></span>
+      <span id="reconnectText">连接已中断，正在尝试重新连接工作台…</span>
+      <button type="button" id="reconnectNow">立即重试</button>
+    </div>
+    <main>
+      <form id="login" hidden>
+        <h1>登录工作台</h1>
+        <label
+          >访问口令<input
+            id="password"
+            type="password"
+            autocomplete="current-password"
+            required /></label
+        ><button class="primary">登录</button>
+      </form>
+      <div id="app" hidden>
+        <nav id="tabs" aria-label="工作台页面"></nav>
+        <label id="searchLabel" hidden
+          >筛选<input
+            id="search"
+            type="search"
+            placeholder="输入设备、变量或日志关键词"
+        /></label>
+        <section id="panel"></section>
+      </div>
+      <p id="notice" role="status"></p>
+    </main>
+    <nav id="mobileTabs" class="mobile-tabbar" aria-label="移动端快捷导航" hidden></nav>
+    <dialog id="dialog">
+      <form id="dialogForm">
+        <h2></h2>
+        <div class="fields"></div>
+        <p class="error" role="alert"></p>
+        <footer>
+          <button type="button" id="cancel">取消</button
+          ><button class="primary" id="accept">确定</button>
+        </footer>
+      </form>
+    </dialog>
+  </body>
+</html>

@@ -1,0 +1,152 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import Workbench.Primitives
+import Workbench.Domain
+import Workbench.Models
+import QtQuick.Controls
+import QtQuick.Layouts
+import "../Domain/MesObservations.js" as Observations
+
+ColumnLayout {
+    id:panel
+    required property var monitor
+    required property var line
+    readonly property var controller:monitor.workflow
+    readonly property var stations:line.stations||[]
+    readonly property var states:stations.map(s=>Observations.stationState(monitor.catalog,line,s,monitor.sampleAt))
+    readonly property var lineAlarms:monitor.alarmsFor(line)
+    readonly property var alarmsByStation:Observations.stationAlarms(lineAlarms,line.id)
+    readonly property int alarmStations:stations.reduce((n,s,i)=>n+(states[i]==="alarm" || alarmsByStation.has(s.id)?1:0),0)
+    readonly property bool alerting:lineAlarms.length>0 || states.includes("alarm") || processState==="alarm"
+    readonly property string processState:Observations.lineState(monitor.catalog,line,monitor.sampleAt,states)
+    readonly property string badge:Observations.commandBadge(monitor.catalog,line,controller.holds,monitor.sampleAt,lineAlarms.length>0,states)
+    readonly property int pad:width<550?10:16
+    objectName:"fieldPanel_"+line.id
+    spacing:0
+    component Label:BenchText {theme:panel.monitor.theme}
+    component Card:Rectangle {radius:panel.monitor.theme.panelRadius;color:panel.monitor.theme.surface;border.color:panel.monitor.theme.line;border.width:panel.monitor.theme.frameWidth}
+    component Divider:Rectangle {Layout.fillWidth:true;implicitHeight:1;color:panel.monitor.theme.line}
+    component SectionTitle:RowLayout {
+        required property string title
+        Layout.fillWidth:true;Layout.leftMargin:panel.pad;Layout.rightMargin:panel.pad;Layout.topMargin:8;spacing:10
+        Label{text:parent.title;font.bold:true}
+        Divider{}
+    }
+    component Count:Label {code:true;font.pixelSize:12;font.bold:true}
+    Rectangle {
+        id:lineHead;Layout.fillWidth:true;implicitHeight:48
+        topLeftRadius:monitor.theme.panelRadius;topRightRadius:topLeftRadius
+        color:Qt.tint(monitor.theme.surface,Qt.alpha(monitor.theme.elevated,.48))
+        readonly property color statusInk:panel.alerting?monitor.theme.red:panel.badge==="部分停机"?monitor.theme.amber:monitor.stateColor(panel.processState)
+        readonly property var master:monitor.catalog.byDevice[panel.line.masterDeviceId]
+        RowLayout {
+            anchors.fill:parent;anchors.leftMargin:panel.pad;anchors.rightMargin:panel.pad;spacing:7
+            Rectangle {implicitWidth:27;implicitHeight:27;radius:6;color:monitor.theme.accentSoft;border.color:Qt.alpha(monitor.theme.accentInk,.45)
+                Glyph{anchors.centerIn:parent;name:"topology";size:16;color:monitor.theme.accentInk}}
+            Label {id:lineName;text:panel.line.name;font.bold:true;font.pixelSize:16;Layout.maximumWidth:panel.width*.32
+                HoverHandler{id:nameHover;blocking:false}
+                ToolTip.visible:nameHover.hovered && truncated;ToolTip.delay:380;ToolTip.text:text}
+            Count{text:String(panel.stations.length)}
+            Label{text:"站";secondary:true}
+            Label{text:"·";secondary:true}
+            Count {readonly property int online:panel.states.filter(s=>s!=="offline").length;text:String(online);color:online?monitor.theme.okInk:monitor.theme.muted}
+            Label{text:"在线";secondary:true}
+            Rectangle{visible:!!lineHead.master && panel.width>=480;implicitWidth:1;implicitHeight:13;color:monitor.theme.line}
+            Label {id:master;Layout.fillWidth:true;Layout.minimumWidth:0;secondary:true
+                text:lineHead.master && panel.width>=480?["线主控",lineHead.master.name,lineHead.master.endpoint].filter(Boolean).join(" · "):""
+                HoverHandler{id:masterHover;blocking:false}
+                ToolTip.visible:masterHover.hovered && truncated;ToolTip.text:text;ToolTip.delay:380}
+            Rectangle {implicitWidth:statusRow.implicitWidth+18;implicitHeight:25;radius:13
+                color:Qt.alpha(lineHead.statusInk,.10);border.color:Qt.alpha(lineHead.statusInk,.52)
+                Row{id:statusRow;anchors.centerIn:parent;spacing:5
+                    Rectangle{anchors.verticalCenter:parent.verticalCenter;width:7;height:7;radius:4;color:lineHead.statusInk}
+                    Label{objectName:"fieldCommandState";text:panel.badge;font.bold:true;font.pixelSize:12;color:lineHead.statusInk}}}
+        }
+    }
+    Divider {}
+    MesLineControls {monitor:panel.monitor;line:panel.line;Layout.fillWidth:true;Layout.leftMargin:panel.pad;Layout.rightMargin:panel.pad
+        Layout.topMargin:9;Layout.bottomMargin:9}
+    RowLayout {
+        Layout.fillWidth:true;Layout.leftMargin:panel.pad;Layout.rightMargin:panel.pad;Layout.topMargin:5;spacing:8
+        Label {text:"整线参数下发";font.bold:true}
+        Label {visible:paramRows.count===0;text:"尚未配置参数";secondary:true}
+        Divider {}
+        ShellButton {objectName:"fieldConfigureParams_"+panel.line.id;theme:monitor.theme;text:"配置参数"
+            onClicked:monitor.configureLineParameters(panel.line.id)}
+    }
+    Repeater {
+        id:paramRows;model:panel.line?.params || []
+        delegate:Card {
+            id:param;required property var modelData
+            Layout.fillWidth:true;Layout.leftMargin:panel.pad;Layout.rightMargin:panel.pad;Layout.topMargin:5;Layout.bottomMargin:5
+            implicitHeight:paramGrid.implicitHeight+16
+            GridLayout {
+                id:paramGrid;x:9;y:8;width:parent.width-18;columns:width>=520?4:2;columnSpacing:8;rowSpacing:5
+                Label {Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideRight
+                    text:param.modelData.name+(param.modelData.unit?" ("+param.modelData.unit+")":"")}
+                VarInput {id:input;objectName:"fieldParamInput_"+panel.line.id+"_"+param.modelData.id
+                    Layout.fillWidth:true;Layout.minimumWidth:50;Layout.maximumWidth:135
+                    theme:monitor.theme;Accessible.name:param.modelData.name+"设定值";placeholderText:"新值"
+                    readonly property string draftKey:JSON.stringify([panel.line.id,param.modelData.id])
+                    text:monitor.parameterDrafts[draftKey] || ""
+                    onTextEdited:monitor.parameterDrafts=Object.assign({},monitor.parameterDrafts,{[draftKey]:text})}
+                ShellButton {objectName:"fieldSendParam_"+panel.line.id+"_"+param.modelData.id;theme:monitor.theme;text:"整线一键下发"
+                    primary:true;enabled:!controller.pendingGroups && input.text.trim()!==""
+                    onClicked:monitor.perform(panel.line,null,"",param.modelData,input.text)}
+                Label {objectName:"fieldParamReadback_"+panel.line.id+"_"+param.modelData.id;Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideRight;code:true
+                    readonly property var readback: {
+                        void monitor.readingRevision
+                        return Observations.parameterReadback(monitor.catalog,panel.line,param.modelData,monitor.sampleAt)
+                    }
+                    text:"回读 "+readback.summary;color:readback.mixed?monitor.theme.amber:monitor.theme.ink
+                    ToolTip.visible:paramsHover.hovered && readback.details.length>0;ToolTip.text:readback.details;HoverHandler{id:paramsHover}}
+            }
+        }
+    }
+    Divider {}
+    Rectangle {
+        Layout.fillWidth:true;implicitHeight:flowArea.implicitHeight+20
+        color:Qt.alpha(monitor.theme.recessed,monitor.theme.hasWallpaper?.68:.75)
+        TopologyDots {anchors.fill:parent;ink:Qt.alpha(monitor.theme.borderStrong,.42)}
+        ColumnLayout {
+            id:flowArea;x:panel.pad;y:10;width:Math.max(1,parent.width-2*panel.pad);spacing:7
+            RowLayout {
+                Layout.fillWidth:true;spacing:6
+                Label{text:"工艺流";font.bold:true}
+                Rectangle{implicitWidth:stationCount.implicitWidth+12;implicitHeight:19;radius:9;color:monitor.theme.recessed;border.color:monitor.theme.line
+                    Label{id:stationCount;anchors.centerIn:parent;text:panel.stations.length+" 站";secondary:true;font.pixelSize:11}}
+                Item{Layout.fillWidth:true}
+                Repeater {
+                    model:["run","stop","alarm"]
+                    delegate:RowLayout {
+                        id:counter;required property string modelData
+                        readonly property int count:modelData==="alarm"?panel.alarmStations:panel.states.filter(s=>s===modelData).length
+                        visible:modelData!=="alarm" || count>0;spacing:4
+                        Rectangle {implicitWidth:6;implicitHeight:6;radius:3;color:monitor.stateColor(counter.modelData)}
+                        Label {objectName:"fieldCount_"+counter.modelData;text:({run:"运行",stop:"停机",alarm:"报警"})[counter.modelData]+" "+counter.count
+                            font.pixelSize:11;color:counter.modelData==="alarm"?monitor.theme.red:monitor.theme.muted}
+                    }
+                }
+            }
+            MesStationFlow {
+                monitor:panel.monitor;line:panel.line;states:panel.states;alarmsByStation:panel.alarmsByStation
+                Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:implicitHeight;visible:stations.length>0
+            }
+        }
+    }
+    Divider {}
+    MesSoloSection {monitor:panel.monitor;line:panel.line;Layout.fillWidth:true;Layout.leftMargin:panel.pad;Layout.rightMargin:panel.pad
+        Layout.topMargin:10;Layout.bottomMargin:10}
+    SectionTitle {visible:panel.lineAlarms.length>0;title:"活动报警 · "+panel.lineAlarms.length}
+    Repeater {
+        model:panel.lineAlarms
+        delegate: Card {
+            id:alert;required property var modelData;Layout.fillWidth:true;Layout.leftMargin:panel.pad;Layout.rightMargin:panel.pad;Layout.topMargin:5;Layout.bottomMargin:5;implicitHeight:48
+            RowLayout {anchors.fill:parent;anchors.margins:10
+                Label {Layout.maximumWidth:alert.width*0.36;color:alert.modelData.severity==="alarm"?monitor.theme.red:alert.modelData.severity==="warning"?monitor.theme.amber:monitor.theme.accentInk;text:[alert.modelData.code,alert.modelData.name].filter(Boolean).join(" · ")}
+                Label {Layout.fillWidth:true;text:[alert.modelData.stationName,alert.modelData.waiting?"等待读值":alert.modelData.advice].filter(Boolean).join(" · ");secondary:true}
+                ShellButton {theme:monitor.theme;text:"详情";onClicked:monitor.showAlarm(alert.modelData)}
+                ShellButton {theme:monitor.theme;text:alert.modelData.ackedAt?"已确认":"确认";enabled:!alert.modelData.ackedAt;onClicked:controller.acknowledge(alert.modelData.key)}}
+        }
+    }
+}

@@ -1,0 +1,124 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import Workbench.Primitives
+import Workbench.Domain
+import Workbench.Templates
+import Workbench.Models
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Rectangle {
+    id: panel
+    required property var theme
+    property var entry: null
+    property bool online: false
+    property bool canDismiss: false
+    property string deviceName: ""
+    property int byteLength: 0
+    property var drafts: ({})
+    readonly property string entryIdentity: editingIdentity(entry)
+    property string message: ""
+    signal dismiss()
+    signal editRequested()
+    signal readRequested()
+    signal writeRequested(string value)
+    signal removeRequested()
+    signal rawRequested()
+    property bool isRaw: !!entry && entry.kind === "自由协议"
+    readonly property bool writable: !!entry && !isRaw && entry.access !== "RO"
+    color: theme.surface; border.color: theme.line; radius: 9
+    function showError(reason) { message = reason }
+    function editingIdentity(row) {
+        return row ? JSON.stringify([row.key,row.deviceId || row.device,row.address,row.kind,row.byteLength || 2]) : ""
+    }
+    function clearDrafts() {drafts={};message="";writeBox.text=""}
+    function resetField() {
+        message="";writeBox.text=drafts[entryIdentity]||"";details.contentY=0
+    }
+    onEntryIdentityChanged: if (writeBox) resetField()
+    Component.onCompleted: resetField()
+    component Caption: Text { textFormat:Text.PlainText; font.family: panel.theme.font; font.pixelSize: 12; color: panel.theme.muted }
+    component DetailRow: RowLayout {
+        property string label
+        property string value
+        property color ink: panel.theme.ink
+        Layout.fillWidth: true; spacing: 6
+        Caption { text: parent.label; Layout.fillWidth: true }
+        Text { text: parent.value; textFormat:Text.PlainText; color:parent.ink; font.family:panel.theme.mono; font.pixelSize:12; font.weight:Font.DemiBold; elide:Text.ElideRight; Layout.maximumWidth:panel.width*.67 }
+    }
+    ColumnLayout {
+        anchors.fill:parent; anchors.margins:1;spacing:0
+        Rectangle {
+            Layout.fillWidth:true;Layout.preferredHeight:47;color:panel.theme.elevated
+            RowLayout {
+                anchors.fill:parent;anchors.leftMargin:15;anchors.rightMargin:13
+                Text {text:"变量详情";color:panel.theme.ink;font.family:panel.theme.font;font.pixelSize:15;font.weight:Font.DemiBold;Layout.fillWidth:true}
+                VarAction { theme:panel.theme; plain:true; text:"✎ 编辑"; enabled:!!panel.entry; pad:3; textInk:panel.theme.accentInk; onClicked:panel.editRequested() }
+                VarAction { visible:panel.canDismiss;plain:true;text:"关闭";theme:panel.theme;onClicked:panel.dismiss() }
+            }
+            Rectangle {width:parent.width;height:1;anchors.bottom:parent.bottom;color:panel.theme.line}
+        }
+        Caption { visible:!panel.entry;Layout.fillWidth:true;Layout.fillHeight:true;text:"选择变量查看详情";horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter }
+        Flickable {
+            id:details;visible:!!panel.entry;Layout.fillWidth:true;Layout.fillHeight:true;clip:true
+            contentWidth:width;contentHeight:form.implicitHeight+34;boundsBehavior:Flickable.StopAtBounds
+            ScrollBar.vertical:ScrollBar{policy:ScrollBar.AsNeeded}
+            ColumnLayout {
+                id:form;x:16;y:14;width:details.width-32;spacing:9
+                ColumnLayout {
+                    Layout.fillWidth:true;spacing:3
+                    Text {text:panel.entry?panel.entry.name:"";textFormat:Text.PlainText;color:panel.theme.ink;font.family:panel.theme.font;font.pixelSize:18;font.weight:Font.DemiBold;elide:Text.ElideRight;Layout.fillWidth:true}
+                    Caption {text:panel.deviceName+(panel.entry&&panel.entry.templateName?" · 模板「"+panel.entry.templateName+"」":"");font.pixelSize:11;Layout.fillWidth:true;elide:Text.ElideRight}
+                }
+                Rectangle {
+                    Layout.topMargin:5;Layout.fillWidth:true;Layout.preferredHeight:82;radius:7
+                    property color tone: !panel.entry ? panel.theme.accentInk : panel.entry.error ? panel.theme.red : panel.entry.stale ? panel.theme.amber : panel.theme.accentInk
+                    border.color: Qt.alpha(tone,.42);color:panel.entry&&panel.entry.error?panel.theme.redSoft:panel.entry&&panel.entry.stale?Qt.alpha(tone,.12):panel.theme.accentSoft
+                    ColumnLayout {
+                        anchors.fill:parent;anchors.leftMargin:13;anchors.rightMargin:13;anchors.topMargin:9;anchors.bottomMargin:8;spacing:2
+                        RowLayout {
+                            Layout.fillWidth:true
+                            Caption {Layout.fillWidth:true;text:panel.isRaw?"最近接收报文":"当前值"}
+                            Caption {text:!panel.entry?"":panel.entry.error?"读取异常":panel.entry.stale?"陈旧 "+panel.entry.age:panel.entry.age==="—"?"":"刷新 "+panel.entry.age; font.pixelSize:11}
+                        }
+                        RowLayout {
+                            Layout.fillWidth:true;spacing:4
+                            Text {
+                                text:panel.entry&&panel.entry.value!==""?panel.entry.value:"—"; textFormat:Text.PlainText; elide:Text.ElideRight
+                                Layout.maximumWidth:Math.max(35,form.width-unitLabel.implicitWidth-38)
+                                font.family:panel.theme.mono;font.pixelSize:panel.isRaw||panel.entry&&panel.entry.error?15:28;font.weight:Font.Bold
+                                color:!panel.entry?panel.theme.ink:panel.entry.error?panel.theme.red:panel.entry.stale?panel.theme.amber:panel.theme.accentInk
+                            }
+                            Caption{id:unitLabel;text:panel.entry&&!panel.entry.error?panel.entry.unit:"";font.pixelSize:11}
+                            Item{Layout.fillWidth:true}
+                        }
+                    }
+                }
+                ColumnLayout {
+                    Layout.topMargin:7;Layout.fillWidth:true;spacing:6
+                    DetailRow {label:"地址";value:panel.entry?panel.entry.address||"—":"—";ink:panel.theme.accentInk}
+                    DetailRow {label:"数据类型";value:panel.entry?panel.entry.kind+(panel.byteLength?" · "+panel.byteLength+"B":"")+(panel.entry.decimals?" · 小数."+panel.entry.decimals:""):"—"}
+                    DetailRow {label:"读写权限";value:panel.entry?({RO:"只读 (RO)",RW:"可读写 (RW)",WO:"只写脉冲 (WO)",RAW:"自由协议独占"})[panel.entry.access]||"可读写 (RW)":"—"
+                        ink:!panel.entry?panel.theme.ink:panel.entry.access==="RO"?panel.theme.accentInk:panel.entry.access==="WO"?panel.theme.amber:panel.entry.access==="RAW"?(panel.theme.dark?"#b79cf8":"#6d48b3"):panel.theme.okInk}
+                    DetailRow {label:panel.isRaw?"接收起止符":"轮询周期";value:!panel.entry?"—":panel.isRaw?(panel.entry.rxStart||"无")+" / "+(panel.entry.rxEnd||"无"):panel.entry.access==="WO"?"只写不轮询":panel.entry.period+" ms（"+(panel.entry.poll?"开启":"已关")+"）"
+                        ink:!panel.entry||panel.isRaw||panel.entry.access==="WO"?panel.theme.ink:panel.entry.poll?panel.theme.okInk:panel.theme.muted}
+                    DetailRow {label:"最近读取";value:panel.entry?panel.entry.updated||"—":"—"}
+                }
+                Rectangle { Layout.topMargin:7;Layout.bottomMargin:3;Layout.fillWidth:true;implicitHeight:1;color:panel.theme.line }
+                Caption {visible:panel.writable;text:"写入值"}
+                RowLayout {
+                    visible:panel.writable;Layout.fillWidth:true;spacing:6
+                    VarInput {id:writeBox;objectName:"variableWriteInput";theme:panel.theme;Layout.fillWidth:true;Layout.minimumWidth:42;placeholderText:panel.entry&&panel.entry.kind==="Bool"?"ON / OFF":"输入新值"
+                        onTextEdited:{panel.message="";if(panel.writable)panel.drafts[panel.entryIdentity]=text}
+                        onAccepted:if(writeButton.enabled)panel.writeRequested(text)
+                    }
+                    VarAction {id:writeButton;objectName:"variableWriteButton";text:"写入";primary:true;theme:panel.theme;enabled:panel.writable && panel.online;onClicked:panel.writeRequested(writeBox.text)}
+                }
+                Caption {visible:!!panel.entry&&panel.entry.access==="RO";text:"只读变量";font.pixelSize:12}
+                Caption {visible:panel.message!=="";text:panel.message;color:panel.theme.red;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                VarAction {text:panel.isRaw?"打开自由协议收发终端":"↻ 读取当前值";Layout.topMargin:5;Layout.fillWidth:true;theme:panel.theme;enabled:panel.isRaw||panel.online&&!!panel.entry&&panel.entry.access!=="WO";onClicked:if(panel.isRaw)panel.rawRequested();else panel.readRequested()}
+                VarAction {text:panel.entry&&(panel.entry.templateName||panel.entry.templateId)?"删除变量（模板锁定）":"删除变量";theme:panel.theme;danger:true;plain:true;pad:2;enabled:!!panel.entry&&!panel.entry.templateName&&!panel.entry.templateId;onClicked:panel.removeRequested()}
+            }
+        }
+    }
+}

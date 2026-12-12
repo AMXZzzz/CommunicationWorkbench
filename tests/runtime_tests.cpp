@@ -1,0 +1,857 @@
+#include "modbuscodec.h"
+#include "plcprotocol.h"
+#include "workbenchruntime.h"
+#include <QSignalSpy>
+#include <QProcess>
+#include <QScopeGuard>
+#include <QElapsedTimer>
+#include <QSerialPort>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QtTest>
+#include <cstring>
+
+// Keep the runtime's serial arbitration, timers and codecs, replacing only the OS port.
+class MemorySerialPort final : public QSerialPort {
+public:
+    using QSerialPort::QSerialPort;
+    bool open(OpenMode mode) override { return QIODevice::open(mode); }
+    void close() override { QIODevice::close(); }
+    qint64 bytesAvailable() const override { return inbound.size()+QIODevice::bytesAvailable(); }
+    void deliver(const QByteArray &bytes) { inbound+=bytes; emit readyRead(); }
+    QList<QByteArray> sent;
+protected:
+    qint64 readData(char *data,qint64 maxSize) override {
+        const auto n=qMin<qint64>(maxSize,inbound.size());
+        std::memcpy(data,inbound.constData(),size_t(n));
+        inbound.remove(0,n);
+        return n;
+    }
+    qint64 writeData(const char *data,qint64 size) override {
+        sent.append(QByteArray(data,size));
+        return size;
+    }
+private:
+    QByteArray inbound;
+};
+
+class RuntimeTests : public QObject
+{
+    Q_OBJECT
+private slots:
+    void externalCodecRoundTrip()
+    {
+        WorkbenchRuntime runtime;
+        QVERIFY(runtime.supportedProtocols().contains("test-echo-codec"));
+        QCOMPARE(runtime.protocolTransports("test-echo-codec"),QStringList{"tcp"});
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QSignalSpy state(&runtime,&WorkbenchRuntime::deviceStateChanged);
+        QSignalSpy results(&runtime,&WorkbenchRuntime::variableResult);
+        runtime.connectDevice("ext",{{"protocol","test-echo-codec"},{"endpoint",QString("127.0.0.1:%1").arg(server.serverPort())}});
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto peer=server.nextPendingConnection();
+        QTRY_COMPARE(state.last()[1].toString(),"online");
+        QVariantMap row{{"address","A"},{"access","RW"}};
+        runtime.readVariable("ext","tag",row);
+        QTRY_VERIFY(peer->canReadLine());
+        QCOMPARE(peer->readLine(),QByteArray("1 R A \n"));
+        peer->write("99 unrelated\n1 par");
+        QTest::qWait(25);
+        QCOMPARE(results.size(),0);
+        peer->write("tial\n");
+        QTRY_COMPARE(results.size(),1);
+        QCOMPARE(results.last()[3].toString(),"partial");
+        runtime.writeVariable("ext","tag",row,"55");
+        QTRY_VERIFY(peer->canReadLine());
+        QCOMPARE(peer->readLine(),QByteArray("2 W A 55\n"));
+        peer->write("2 55\n");
+        QTRY_COMPARE(results.size(),2);
+        QCOMPARE(results.last()[4].toString(),QString());
+    }
+    void vendorFrames()
+    {
+        Plc::Request mew;
+        QVERIFY(Plc::prepareMew({{"kind","Bool"},{"address","X12"}},1,"CDAB",true,"ON",mew).size());
+        QCOMPARE(Plc::prepareMew({{"kind","Bool"},{"address","R10A"}},23,"CDAB",true,"ON",mew),QString());
+        QVERIFY(mew.wire.startsWith("%23#WCSR010A1"));
+        QString value;
+        QVERIFY(!Plc::decodeMew(mew,"%23$WC00",value).isEmpty());
+        Plc::Request s7;
+        QCOMPARE(Plc::prepareS7({{"kind","Bool"},{"address","DB3.DBX2.6"}},"ABCD",true,"ON",240,s7),QString());
+        const auto frame=Plc::s7Wire(s7,32);
+        QCOMPARE(frame.mid(17).toHex(),"0501120a100100010003840000160003000101");
+        QCOMPARE(Plc::s7Connect(2,3).right(2).toHex(),"0343");
+        QCOMPARE(Plc::s7Connect(0,0,true).right(2).toHex(),"0200");
+        for (const auto &pair : QList<QPair<QString,QString>>{
+                 {"VB0","DB1.DBB0"},{"VW124","DB1.DBW124"},{"VD36","DB1.DBD36"},{"V7.3","DB1.DBX7.3"}}) {
+            Plc::Request v,db;
+            const QString kind=pair.first.contains('.')?"Bool":"UInt16";
+            QCOMPARE(Plc::prepareS7({{"kind",kind},{"address",pair.first}},"ABCD",false,{},240,v),QString());
+            QCOMPARE(Plc::prepareS7({{"kind",kind},{"address",pair.second}},"ABCD",false,{},240,db),QString());
+            QCOMPARE(v.wire,db.wire);
+        }
+        Plc::Request counter,timer;
+        QCOMPARE(Plc::prepareS7({{"kind","UInt16"},{"address","C42"}},"ABCD",false,{},240,counter),QString());
+        QCOMPARE(counter.wire.mid(17).toHex(),"0401120a101c000100001c00002a");
+        QCOMPARE(Plc::prepareS7({{"kind","UInt16"},{"address","T12"}},"ABCD",true,"25",240,timer),QString());
+        QCOMPARE(timer.wire.mid(17).toHex(),"0501120a101d000100001d00000c000900020019");
+        QCOMPARE(Plc::decodeS7(counter,QByteArray::fromHex("0300001b02f0803203000000010002000600000401ff0900020039"),1,value),QString());
+        QCOMPARE(value,"57");
+        QVERIFY(!Plc::s7Confirm(QByteArray::fromHex("0300000702f080")).isEmpty());
+        QVERIFY(!Plc::prepareS7({{"kind","Bool"},{"address","I0.1"}},"ABCD",true,"ON",240,s7).isEmpty());
+        Plc::Request wide;
+        QCOMPARE(Plc::prepareS7({{"kind","UInt64"},{"address","DB1.DBB20"}},"ABCD",false,{},240,wide),QString());
+        QCOMPARE(Plc::s7Wire(wide,1).mid(17).toHex(),"0401120a100200080001840000a0");
+        auto response=QByteArray::fromHex("0300002102f0803203000000010002000c00000401ff0400401122334455667788");
+        QCOMPARE(Plc::decodeS7(wide,response,1,value),QString());
+        QCOMPARE(value,"1234605616436508552");
+        QVERIFY(!Plc::decodeS7(wide,response.chopped(1),1,value).isEmpty());
+    }
+    void missingSerialPort()
+    {
+        WorkbenchRuntime runtime;
+        QSignalSpy states(&runtime,&WorkbenchRuntime::deviceStateChanged);
+        runtime.connectDevice("missing",{{"protocol","modbus-rtu"},{"endpoint","COM987654 · 19200 8N1"}});
+        QTRY_VERIFY(states.size()>=2);
+        // A USB adapter may come back, so a missing port is retried rather than given up.
+        QCOMPARE(states.last()[1].toString(),"reconnecting");
+        QVERIFY(states.last()[2].toString().contains("自动重连"));
+        runtime.connectDevice("once",{{"protocol","modbus-rtu"},{"endpoint","COM987655 · 19200 8N1"},{"autoReconnect",false}});
+        QTRY_COMPARE(states.last()[0].toString(),"once");
+        QTRY_COMPARE(states.last()[1].toString(),"error");
+        QVERIFY(!states.last()[2].toString().isEmpty());
+        runtime.disconnectAll();
+        QTRY_COMPARE(states.last()[1].toString(),"offline");
+    }
+    void reconnect()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        WorkbenchRuntime runtime;
+        QSignalSpy states(&runtime,&WorkbenchRuntime::deviceStateChanged);
+        const QVariantMap device{{"protocol","modbus-tcp"},{"reconnectMs",150},
+                                 {"endpoint","127.0.0.1:"+QString::number(server.serverPort())}};
+        runtime.connectDevice("plc",device);
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer=server.nextPendingConnection();
+        QTRY_COMPARE(states.last()[1].toString(),"online");
+        peer->disconnectFromHost();
+        QTRY_COMPARE(states.last()[1].toString(),"reconnecting");
+        // The link comes back by itself once the peer accepts again.
+        QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingConnections(),3000);
+        peer=server.nextPendingConnection();
+        QTRY_COMPARE(states.last()[1].toString(),"online");
+        // Refused connections back off and keep retrying.
+        server.close();
+        peer->disconnectFromHost();
+        QTRY_COMPARE(states.last()[1].toString(),"reconnecting");
+        QTRY_VERIFY_WITH_TIMEOUT(states.size()>=8,3000);
+        // An operator disconnect ends the retries.
+        runtime.disconnectDevice("plc");
+        QTRY_COMPARE(states.last()[1].toString(),"offline");
+        const auto settled=states.size();
+        QTest::qWait(700);
+        QCOMPARE(states.size(),settled);
+        // Settings errors are not retried.
+        runtime.connectDevice("bad",{{"protocol","modbus-tcp"},{"station",0},{"endpoint","127.0.0.1:1"},{"reconnectMs",100}});
+        QTRY_COMPARE(states.last()[0].toString(),"bad");
+        QTRY_COMPARE(states.last()[1].toString(),"error");
+        const auto failed=states.size();
+        QTest::qWait(400);
+        QCOMPARE(states.size(),failed);
+    }
+    void delayedSerialReply_data()
+    {
+        QTest::addColumn<QString>("protocol");
+        QTest::addColumn<QByteArray>("probeReply");
+        for (const QString protocol:{"modbus-rtu","modbus-ascii"}) {
+            QTest::newRow(qPrintable(protocol+"-report")) << protocol << QByteArray::fromHex("110201ff");
+            QTest::newRow(qPrintable(protocol+"-unsupported")) << protocol << QByteArray::fromHex("9101");
+            QTest::newRow(qPrintable(protocol+"-silent")) << protocol << QByteArray();
+        }
+    }
+    void delayedSerialReply()
+    {
+        QFETCH(QString,protocol);
+        QFETCH(QByteArray,probeReply);
+        MemorySerialPort *wire=nullptr;
+        WorkbenchRuntime runtime(nullptr,[&](const QString &name,QObject *parent){
+            return wire=new MemorySerialPort(name,parent);
+        });
+        QSignalSpy results(&runtime,&WorkbenchRuntime::variableResult);
+        QSignalSpy states(&runtime,&WorkbenchRuntime::deviceStateChanged);
+        QVariantMap device{{"protocol",protocol},{"station",1},{"endpoint","COM234 · 19200 8N1"},{"timeoutMs",350},{"autoReconnect",false}};
+        runtime.connectDevice("first",device);
+        device["station"]=2;
+        runtime.connectDevice("other",device);
+        QTRY_VERIFY(wire && wire->isOpen());
+        const QVariantMap row{{"kind","UInt16"},{"address","40001"}};
+        auto next=row;
+        next["address"]="40002";
+        auto adu=[&](int station,QByteArray pdu){return Modbus::adu(protocol,0,station,pdu);};
+        runtime.readVariable("first","expired",row);
+        QTRY_COMPARE(wire->sent.size(),1);
+        QTRY_COMPARE(results.size(),1);
+        QCOMPARE(results[0][1].toString(),"expired");
+        QVERIFY(!results[0][4].toString().isEmpty());
+        runtime.readVariable("other","unaffected",row);
+        QTRY_COMPARE(wire->sent.size(),2);
+        QCOMPARE(wire->sent.last(),adu(2,QByteArray::fromHex("0300000001")));
+        wire->deliver(adu(2,QByteArray::fromHex("03020033")));
+        QTRY_COMPARE(results.size(),2);
+        QCOMPARE(results[1][3].toString(),"51");
+        if (probeReply.isEmpty()) runtime.writeVariable("first","next",next,"7");
+        else runtime.readVariable("first","next",next);
+        QTRY_COMPARE(wire->sent.size(),3);
+        QCOMPARE(wire->sent.last(),adu(1,QByteArray(1,char(Modbus::ReportServerId))));
+        const auto late=adu(1,QByteArray::fromHex("03021111"));
+        wire->deliver(late.first(late.size()/2));
+        wire->deliver(late.mid(late.size()/2)+adu(2,QByteArray::fromHex("9101")));
+        QCOMPARE(results.size(),2);
+        QCOMPARE(wire->sent.size(),3);
+        if (probeReply.isEmpty()) {
+            QTRY_COMPARE(results.size(),3);
+            QCOMPARE(results.last()[1].toString(),"next");
+            QVERIFY(results.last()[4].toString().contains("未发送"));
+            QCOMPARE(wire->sent.size(),3);
+            // A second attempt can be released by the first probe's late reply.
+            runtime.readVariable("first","expires-again",row);
+            QTRY_COMPARE(wire->sent.size(),4);
+            QCOMPARE(wire->sent.last(),adu(1,QByteArray::fromHex("11")));
+            wire->deliver(adu(1,QByteArray::fromHex("9101")));
+            QTRY_COMPARE(wire->sent.size(),5);
+            QCOMPARE(wire->sent.last(),adu(1,QByteArray::fromHex("0300000001")));
+            QTRY_COMPARE(results.size(),4);
+            QVERIFY(!results.last()[4].toString().isEmpty());
+            QTRY_COMPARE(states.last()[1].toString(),"error");
+            device["station"]=1;
+            runtime.connectDevice("first",device);
+            QTRY_COMPARE(states.last()[1].toString(),"online");
+            runtime.readVariable("first","final",next);
+            QTRY_COMPARE(wire->sent.size(),6);
+            QCOMPARE(wire->sent.last(),adu(1,QByteArray::fromHex("0b")));
+            // Neither the remaining probe reply nor the second expired read is a new boundary.
+            wire->deliver(adu(1,QByteArray::fromHex("9101"))+late);
+            QCOMPARE(wire->sent.size(),6);
+            QCOMPARE(results.size(),4);
+            wire->deliver(adu(1,QByteArray::fromHex("0b00000002")));
+            QTRY_COMPARE(wire->sent.size(),7);
+            QCOMPARE(wire->sent.last(),adu(1,QByteArray::fromHex("0300010001")));
+            wire->deliver(adu(1,QByteArray::fromHex("03024444")));
+            QTRY_COMPARE(results.size(),5);
+            QCOMPARE(results.last()[1].toString(),"final");
+            QCOMPARE(results.last()[3].toString(),"17476");
+        } else {
+            wire->deliver(adu(1,probeReply));
+            QTRY_COMPARE(wire->sent.size(),4);
+            QCOMPARE(wire->sent.last(),adu(1,QByteArray::fromHex("0300010001")));
+            QCOMPARE(results.size(),2);
+            wire->deliver(adu(1,QByteArray::fromHex("03022222")));
+            QTRY_COMPARE(results.size(),3);
+            QCOMPARE(results.last()[1].toString(),"next");
+            QCOMPARE(results.last()[3].toString(),"8738");
+            QCOMPARE(results.last()[4].toString(),QString());
+        }
+        runtime.disconnectAll();
+    }
+    void sharedRawExclusion_data()
+    {
+        QTest::addColumn<QString>("ownerProtocol");
+        QTest::newRow("same-protocol") << QString("modbus-rtu");
+        QTest::newRow("mixed-protocols") << QString("raw-serial");
+    }
+    void sharedRawExclusion()
+    {
+        QFETCH(QString,ownerProtocol);
+        MemorySerialPort *wire=nullptr;
+        WorkbenchRuntime runtime(nullptr,[&](const QString &name,QObject *p){return wire=new MemorySerialPort(name,p);});
+        QSignalSpy sessions(&runtime,&WorkbenchRuntime::rawStateChanged);
+        QSignalSpy frames(&runtime,&WorkbenchRuntime::rawFrame);
+        QSignalSpy results(&runtime,&WorkbenchRuntime::variableResult);
+        QVariantMap device{{"protocol",ownerProtocol},{"endpoint","COM234 · 19200 8N1"},{"station",1}};
+        runtime.connectDevice("owner",device);
+        device["protocol"]="modbus-rtu";
+        device["station"]=2;
+        runtime.connectDevice("peer",device);
+        const QVariantMap point{{"kind","UInt16"},{"address","40001"}};
+        const auto answer=Modbus::adu("modbus-rtu",0,2,QByteArray::fromHex("03021234"));
+        runtime.readVariable("peer","in-flight",point);
+        QTRY_VERIFY(wire && wire->sent.size()==1);
+        runtime.startRaw("owner","capture",{{"rxEnd","0D"}});
+        QTRY_VERIFY(runtime.rawOwnsTransport("peer"));
+        QVERIFY(runtime.sharesTransport("owner","peer"));
+        QVERIFY(!runtime.sharesTransport("peer","unknown"));
+        QVERIFY(sessions.isEmpty());
+        wire->deliver(answer);
+        QTRY_COMPARE(sessions.size(),1);
+        QVERIFY(sessions.first()[2].toBool());
+        QCOMPARE(results.first()[3].toString(),"4660");
+        runtime.readVariable("peer","paused",point);
+        QTRY_COMPARE(results.size(),2);
+        QVERIFY(results.last()[4].toString().contains("已暂停"));
+        runtime.startRaw("peer","competing",{});
+        QTRY_COMPARE(sessions.size(),2);
+        QVERIFY(!sessions.last()[2].toBool());
+        wire->deliver("one\rtwo\r");
+        QTRY_COMPARE(frames.size(),2);
+        QCOMPARE(frames.last()[0].toString(),"owner");
+        QCOMPARE(frames.last()[2].toString(),"two");
+        runtime.stopRaw("owner","capture");
+        QTRY_VERIFY(!runtime.rawOwnsTransport("peer"));
+        runtime.readVariable("peer","resumed",point);
+        QTRY_COMPARE(wire->sent.size(),2);
+        wire->deliver(answer);
+        QTRY_COMPARE(results.size(),3);
+        QCOMPARE(results.last()[1].toString(),"resumed");
+        QCOMPARE(results.last()[4].toString(),QString());
+        runtime.readVariable("peer","next",point);
+        QTRY_COMPARE(wire->sent.size(),3);
+        runtime.startRaw("owner","cancel",{});
+        QTRY_VERIFY(runtime.rawOwnsTransport("peer"));
+        runtime.stopRaw("owner","cancel");
+        QTRY_VERIFY(!runtime.rawOwnsTransport("peer"));
+        wire->deliver(answer);
+        QTRY_COMPARE(results.size(),4);
+        QCOMPARE(results.last()[3].toString(),"4660");
+        runtime.startRaw("owner","tx",{});
+        QTRY_COMPARE(sessions.last()[1].toString(),"tx");
+        runtime.sendRaw("owner","tx","02 03 00 00 00 01 84 39",true);
+        QTRY_COMPARE(wire->sent.size(),4);
+        wire->bytesWritten(8);
+        runtime.stopRaw("owner","tx");
+        QTRY_VERIFY(!runtime.rawOwnsTransport("peer"));
+        runtime.readVariable("peer","after-tx",point);
+        QTRY_COMPARE(wire->sent.size(),5);
+        QCOMPARE(wire->sent.last(),Modbus::adu("modbus-rtu",0,2,QByteArray::fromHex("11")));
+        wire->deliver(answer+Modbus::adu("modbus-rtu",0,2,QByteArray::fromHex("9101")));
+        QTRY_COMPARE(wire->sent.size(),6);
+        QCOMPARE(results.size(),4);
+        wire->deliver(Modbus::adu("modbus-rtu",0,2,QByteArray::fromHex("03020056")));
+        QTRY_COMPARE(results.size(),5);
+        QCOMPARE(results.last()[3].toString(),"86");
+    }
+    void duplicateRoutes()
+    {
+        WorkbenchRuntime runtime(nullptr,[](const QString &name,QObject *p){return new MemorySerialPort(name,p);});
+        QSignalSpy states(&runtime,&WorkbenchRuntime::deviceStateChanged);
+        QVariantMap serial{{"protocol","modbus-rtu"},{"endpoint","COM123 · 19200 8N1"},{"station",3}};
+        runtime.connectDevice("first",serial);
+        QTRY_VERIFY(states.size()>=2);
+        QCOMPARE(states.last()[1].toString(),"online");
+        serial["endpoint"]="com123 · 19200 8N1";
+        runtime.connectDevice("second",serial);
+        QTRY_VERIFY(states.size()>=4);
+        QCOMPARE(states.last()[1].toString(),"error");
+        QVERIFY(states.last()[2].toString().contains("first"));
+        runtime.disconnectDevice("first");
+        runtime.connectDevice("second",serial);
+        QTRY_VERIFY(states.size()>=7);
+        QCOMPARE(states.last()[1].toString(),"online");
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        QVariantMap tcp{{"protocol","modbus-tcp"},{"endpoint",QString("127.0.0.1:%1").arg(server.serverPort())},{"station",1}};
+        runtime.connectDevice("tcp-first",tcp);
+        QTRY_VERIFY(server.hasPendingConnections());
+        runtime.connectDevice("tcp-second",tcp);
+        QTRY_COMPARE(states.last()[1].toString(),"error");
+        QVERIFY(states.last()[2].toString().contains("tcp-first"));
+    }
+    void serialRouteSpacing()
+    {
+        MemorySerialPort *port=nullptr;
+        WorkbenchRuntime runtime(nullptr,[&](const QString &name,QObject *p){return port=new MemorySerialPort(name,p);});
+        QVariantMap device{{"protocol","modbus-rtu"},{"endpoint","COM233 · 115200 8N1"},{"station",1},{"minIoIntervalMs",5}};
+        runtime.connectDevice("fast",device);
+        device["station"]=2;
+        device["minIoIntervalMs"]=180;
+        runtime.connectDevice("slow",device);
+        QSignalSpy reads(&runtime,&WorkbenchRuntime::variableResult);
+        const QVariantMap reg{{"kind","UInt16"},{"address","40001"}};
+        runtime.readVariable("fast","one",reg);
+        runtime.readVariable("slow","two",reg);
+        QTRY_VERIFY(port && port->sent.size()==1);
+        const auto pdu=QByteArray::fromHex("03020001");
+        QElapsedTimer elapsed;
+        elapsed.start();
+        port->deliver(Modbus::adu("modbus-rtu",0,1,pdu));
+        QTRY_COMPARE(port->sent.size(),2);
+        QVERIFY(elapsed.elapsed()>=180); // the next station needs the longer interval
+        runtime.readVariable("fast","three",reg);
+        elapsed.restart();
+        port->deliver(Modbus::adu("modbus-rtu",0,2,pdu));
+        QTRY_COMPARE(port->sent.size(),3);
+        QVERIFY(elapsed.elapsed()>=180); // the previous station still needs its interval
+        port->deliver(Modbus::adu("modbus-rtu",0,1,pdu));
+        QTRY_COMPARE(reads.size(),3);
+        QCOMPARE(reads.last()[3].toString(),"1");
+    }
+    void transparentGateway_data()
+    {
+        QTest::addColumn<QString>("protocol");
+        QTest::newRow("rtu") << QStringLiteral("modbus-rtu");
+        QTest::newRow("ascii") << QStringLiteral("modbus-ascii");
+    }
+    void transparentGateway()
+    {
+        QFETCH(QString,protocol);
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        WorkbenchRuntime runtime;
+        QSignalSpy results(&runtime,&WorkbenchRuntime::variableResult);
+        QSignalSpy states(&runtime,&WorkbenchRuntime::deviceStateChanged);
+        runtime.connectDevice("net",{{"protocol",protocol},{"transport","tcp"},{"timeoutMs",350},{"station",8},
+            {"endpoint","127.0.0.1:"+QString::number(server.serverPort())}});
+        QTRY_VERIFY(server.hasPendingConnections());
+        QTRY_COMPARE(states.last()[1].toString(),"online");
+        auto *peer=server.nextPendingConnection();
+        auto frame=[&](const char *hex){return Modbus::adu(protocol,0,8,QByteArray::fromHex(hex));};
+        auto expect=[&](const char *hex){
+            const auto expected=frame(hex);
+            QTRY_COMPARE(peer->bytesAvailable(),expected.size());
+            QCOMPARE(peer->readAll(),expected);
+        };
+        const QVariantMap reg{{"kind","UInt16"},{"address","40001"}};
+        runtime.readVariable("net","expired",reg);
+        expect("0300000001");
+        QTRY_COMPARE(results.size(),1);
+        QVERIFY(!results.last()[4].toString().isEmpty());
+        runtime.readVariable("net","next",reg);
+        expect("11");
+        peer->write(frame("03020001")+frame("9101"));
+        expect("0300000001");
+        const auto reply=frame("03020abc");
+        peer->write(reply.first(3));peer->flush();
+        QTest::qWait(15);
+        QCOMPARE(results.size(),1);
+        peer->write(reply.mid(3));
+        QTRY_COMPARE(results.size(),2);
+        QCOMPARE(results.last()[3].toString(),"2748");
+        runtime.writeVariable("net","write",reg,"42");
+        expect("060000002a");
+        peer->write(frame("060000002a"));
+        QTRY_COMPARE(results.size(),3);
+        QCOMPARE(results.last()[4].toString(),QString());
+        QCOMPARE(results.last()[3].toString(),"42");
+    }
+    void sharedSerialBus()
+    {
+        // Needs a virtual null-modem pair, e.g. com0com: WORKBENCH_SERIAL_PAIR=COM10,COM11
+        const auto pair=qEnvironmentVariable("WORKBENCH_SERIAL_PAIR").split(',',Qt::SkipEmptyParts);
+        if (pair.size()!=2) QSKIP("Set WORKBENCH_SERIAL_PAIR to a connected virtual serial port pair.");
+        QSerialPort slave(pair[1]);
+        slave.setBaudRate(19200);
+        QVERIFY2(slave.open(QIODevice::ReadWrite),qPrintable(slave.errorString()));
+        WorkbenchRuntime runtime;
+        QSignalSpy states(&runtime,&WorkbenchRuntime::deviceStateChanged);
+        QSignalSpy results(&runtime,&WorkbenchRuntime::variableResult);
+        const QString endpoint=pair[0]+" · 19200 8N1";
+        runtime.connectDevice("s1",{{"protocol","modbus-rtu"},{"station",1},{"endpoint",endpoint}});
+        runtime.connectDevice("s2",{{"protocol","modbus-rtu"},{"station",2},{"endpoint",endpoint.toLower()}});
+        runtime.connectDevice("odd",{{"protocol","modbus-rtu"},{"station",3},{"endpoint",pair[0]+" · 9600 8N1"}});
+        QTRY_VERIFY(states.size()>=6);
+        QHash<QString,QString> last;
+        for (const auto &s : states) last[s[0].toString()]=s[1].toString();
+        QCOMPARE(last["s1"],"online");QCOMPARE(last["s2"],"online");QCOMPARE(last["odd"],"error");
+        const QVariantMap row{{"kind","UInt16"},{"address","40001"}};
+        runtime.readVariable("s1","a",row);
+        runtime.readVariable("s2","b",row);
+        // Only one telegram may be on the wire at a time.
+        QTRY_COMPARE(slave.bytesAvailable(),8);
+        QTest::qWait(60);QCOMPARE(slave.bytesAvailable(),8);
+        auto first=slave.readAll();
+        QCOMPARE(quint8(first[0]),1);
+        slave.write(Modbus::adu("modbus-rtu",0,1,QByteArray::fromHex("03020011")));
+        QTRY_COMPARE(slave.bytesAvailable(),8);
+        auto second=slave.readAll();
+        QCOMPARE(quint8(second[0]),2);
+        slave.write(Modbus::adu("modbus-rtu",0,2,QByteArray::fromHex("03020022")));
+        QTRY_COMPARE(results.size(),2);
+        QCOMPARE(results[0][3].toString(),"17");QCOMPARE(results[1][3].toString(),"34");
+        // One slave going away leaves the other on the bus.
+        runtime.disconnectDevice("s1");
+        runtime.readVariable("s2","c",row);
+        QTRY_COMPARE(slave.bytesAvailable(),8);
+        slave.readAll();
+        slave.write(Modbus::adu("modbus-rtu",0,2,QByteArray::fromHex("03020033")));
+        QTRY_COMPARE(results.size(),3);QCOMPARE(results[2][3].toString(),"51");
+        runtime.disconnectAll();
+    }
+    void serialFraming()
+    {
+        const auto pdu=QByteArray::fromHex("03021234");
+        for (const QString protocol:{"modbus-rtu","modbus-ascii"}) {
+            const auto response=Modbus::adu(protocol,0,7,pdu);
+            auto damaged=response;
+            damaged[damaged.size()/2]^=1;
+            QByteArray buffer=Modbus::adu(protocol,0,8,pdu)+damaged+response.left(response.size()/2);
+            QVERIFY(Modbus::takeSerialResponse(protocol,7,3,buffer).isEmpty());
+            buffer+=response.mid(response.size()/2);
+            QCOMPARE(Modbus::takeSerialResponse(protocol,7,3,buffer),pdu);
+            QVERIFY(buffer.isEmpty());
+        }
+    }
+    void originalSimulators()
+    {
+        const int mewPort=qEnvironmentVariableIntValue("WORKBENCH_MEW_TEST_PORT");
+        const int s7Port=qEnvironmentVariableIntValue("WORKBENCH_S7_TEST_PORT");
+        if (!mewPort || !s7Port) QSKIP("Set both loopback simulator ports to run cross-implementation checks.");
+        WorkbenchRuntime runtime;
+        QSignalSpy states(&runtime,&WorkbenchRuntime::deviceStateChanged);
+        QSignalSpy results(&runtime,&WorkbenchRuntime::variableResult);
+        auto check=[&](QString id,QString protocol,int port,QString order,
+                       QList<QStringList> variables) {
+            runtime.connectDevice(id,{{"protocol",protocol},{"endpoint","127.0.0.1:"+QString::number(port)},
+                                     {"order",order},{"station",1}});
+            QTRY_VERIFY_WITH_TIMEOUT(states.size()>=2,5000);
+            QCOMPARE(states.last()[1].toString(),"online");
+            int sequence=0;
+            for (const auto &v:variables) {
+                QVariantMap row{{"kind",v[0]},{"address",v[1]},{"byteLength",protocol=="siemens-s7-1200" ? 4 : 8}};
+                auto key=QString::number(++sequence);
+                runtime.writeVariable(id,key,row,v[2]);
+                QTRY_COMPARE_WITH_TIMEOUT(results.size(),1,4000);
+                auto ack=results.takeFirst();
+                QCOMPARE(ack[4].toString(),QString());
+                runtime.readVariable(id,key,row);
+                QTRY_COMPARE_WITH_TIMEOUT(results.size(),1,4000);
+                auto read=results.takeFirst();
+                QCOMPARE(read[4].toString(),QString());
+                QCOMPARE(read[3].toString(),v[2]);
+            }
+            runtime.disconnectDevice(id);
+            QTRY_COMPARE(states.last()[1].toString(),"offline");
+            states.clear();
+        };
+        check("mew","panasonic-mewtocol",mewPort,"CDAB",{{"Int32","DT30","-87654321"},{"Bool","R10A","ON"},
+              {"UInt16","WR15","4477"},{"String","DT60","abc"},{"StringFp","DT80","中AB"}});
+        check("s7","siemens-s7-1200",s7Port,"ABCD",{{"Float","DB1.DBD12","3.5"},{"Bool","DB1.DBX16.3","ON"},
+              {"Int16","MW6","-1234"},{"Bool","Q2.4","ON"},{"String","DB2.DBB60","abc"}});
+        check("smart","siemens-s7-200smart",s7Port,"ABCD",{{"UInt16","VW60","62500"},{"Bool","V69.5","ON"},
+              {"Int32","VD72","-87654321"}});
+    }
+    void legacyFpStrings()
+    {
+        const QVariantMap row{{"kind","StringFp"},{"byteLength",5},{"address","40001"}};
+        const auto canonical=QByteArray::fromHex("00050005424144430045");
+        for (const auto &order : QStringList{"ABCD","BADC","CDAB","DCBA"}) {
+            Modbus::Request read,write;
+            QCOMPARE(Modbus::prepare(row,order,true,"ABCDE",write),QString());
+            QCOMPARE(write.pdu.mid(6),canonical);
+            QCOMPARE(Modbus::prepare(row,order,false,{},read),QString());
+            QCOMPARE(read.pdu.toHex(),"0300000005");
+            QString value;
+            QCOMPARE(Modbus::decode(read,QByteArray::fromHex("030a")+canonical,value),QString());
+            QCOMPARE(value,"ABCDE");
+        }
+        Values::Format format;
+        Values::configure(format,row);
+        QByteArray bytes;
+        QCOMPARE(Values::encode(format,"中A",bytes),QString());
+        QCOMPARE(bytes.toHex(),"00050004b8e441ad0000");
+        QCOMPARE(Values::format(format,bytes),"中A");
+        QVERIFY(!Values::encode(format,"中文",bytes).isEmpty());
+        QCOMPARE(Values::encode(format,"",bytes),QString());
+        QCOMPARE(bytes.toHex(),"00050000000000000000");
+        QCOMPARE(Values::format(format,QByteArray::fromHex("000100034142")),"00 01 00 03 41 42");
+        Values::configure(format,{{"kind","StringFp"}});
+        QCOMPARE(format.bytes,36);
+        auto plcRow=row;
+        plcRow["address"]="DT80";
+        Plc::Request write,read;
+        QCOMPARE(Plc::prepareMew(plcRow,1,"CDAB",true,"ABCDE",write),QString());
+        QVERIFY(write.wire.startsWith("%01#WDD000800008405000500414243444500"));
+        QCOMPARE(Plc::prepareMew(plcRow,1,"CDAB",false,{},read),QString());
+        QString text;
+        QCOMPARE(Plc::decodeMew(read,"%01$RD05000500414243444500**",text),QString());
+        QCOMPARE(text,"ABCDE");
+        plcRow["address"]="DB1.DBB0";
+        Plc::Request s7;
+        QCOMPARE(Plc::prepareS7(plcRow,"DCBA",true,"ABCDE",240,s7),QString());
+        QCOMPARE(s7.wire.right(10),canonical);
+    }
+    void addressHints()
+    {
+        QCOMPARE(Modbus::describeAddress("005010").value("text").toString(),"线圈，区内偏移 5009。");
+        QVERIFY(Modbus::describeAddress("30001").value("warning").toBool());
+        QVERIFY(Modbus::describeAddress("2:40001").value("warning").toBool());
+        QCOMPARE(Modbus::describeAddress("holding: 17").value("text").toString(),"保持寄存器，区内偏移 17。");
+    }
+    void byteOrderAndWireFrames()
+    {
+        const QVariantMap reg{{"kind","UInt32"},{"address","40001"}};
+        const QMap<QString,QByteArray> orders{{"ABCD","11223344"},{"BADC","22114433"},
+                                              {"CDAB","33441122"},{"DCBA","44332211"}};
+        for (auto it = orders.begin(); it != orders.end(); ++it) {
+            Modbus::Request write;
+            QCOMPARE(Modbus::prepare(reg,it.key(),true,"287454020",write),QString());
+            QCOMPARE(write.pdu.toHex(),"100000000204" + it.value());
+            Modbus::Request read;
+            QCOMPARE(Modbus::prepare(reg,it.key(),false,{},read),QString());
+            QString value;
+            QCOMPARE(Modbus::decode(read,QByteArray::fromHex("0304"+it.value()),value),QString());
+            QCOMPARE(value,"287454020");
+        }
+        const QList<QPair<QString,QString>> values{{"Int16","-32768"},{"UInt16","65535"},
+            {"Int32","-2147483648"},{"UInt32","4294967295"},{"Int64","-9223372036854775808"},
+            {"UInt64","18446744073709551615"},{"Float","-3.5"},{"Double","42.125"},
+            {"String","中文"},{"Hex","DE AD BE EF"}};
+        for (const auto &[kind,input] : values) {
+            QVariantMap row{{"kind",kind},{"address","holding:9"},{"byteLength",kind == "String" ? 7 : 4}};
+            for (const auto &order:orders.keys()) {
+                Modbus::Request write,read;
+                QCOMPARE(Modbus::prepare(row,order,true,input,write),QString());
+                QCOMPARE(write.writtenValue,input);
+                QCOMPARE(Modbus::prepare(row,order,false,{},read),QString());
+                QByteArray data=write.pdu.mid(write.pdu[0]==6 ? 3 : 6);
+                QByteArray response(1,char(3));response.append(char(data.size()));response+=data;
+                QString result;
+                QCOMPARE(Modbus::decode(read,response,result),QString());
+                QCOMPARE(result,input);
+            }
+        }
+        auto bytes=QByteArray::fromHex("0300000001");
+        QCOMPARE(Modbus::adu("modbus-rtu",0,1,bytes).toHex(),"010300000001840a");
+        QCOMPARE(Modbus::adu("modbus-ascii",0,1,bytes),":010300000001FB\r\n");
+        QCOMPARE(Modbus::adu("modbus-tcp",1,1,bytes).toHex(),"000100000006010300000001");
+        Modbus::Request coil;
+        QCOMPARE(Modbus::prepare({{"kind","Bool"},{"address","00001"}},"ABCD",true,"ON",coil),QString());
+        QCOMPARE(coil.pdu.toHex(),"050000ff00");
+        Modbus::Request bad;
+        QVERIFY(!Modbus::prepare({{"kind","Int16"},{"address","30001"}},"ABCD",true,"1",bad).isEmpty());
+        QVERIFY(!Modbus::prepare({{"kind","Int16"},{"address","40001"}},"ABCD",true,"65536",bad).isEmpty());
+    }
+    void decimalScaling()
+    {
+        // Integer registers store engineering value x 10^decimals; floats only fix the shown digits.
+        struct Case { QString kind; int decimals; QString input, wire, shown; };
+        const QList<Case> cases{
+            {"Int16",1,"42.5","01a9","42.5"},{"Int16",1,"-0.5","fffb","-0.5"},{"UInt16",2,"3","012c","3.00"},
+            {"Int16",1,"42.56","01aa","42.6"},{"Int32",3,"-1.0005","fffffc17","-1.001"},
+            {"UInt64",2,"184467440737095516.15","ffffffffffffffff","184467440737095516.15"},
+            {"Float",2,"34.97","420be148","34.97"},{"Int16",0,"7","0007","7"}};
+        for (const auto &c : cases) {
+            const QVariantMap row{{"kind",c.kind},{"address","40001"},{"decimals",c.decimals}};
+            Modbus::Request write,read;
+            QCOMPARE(Modbus::prepare(row,"ABCD",true,c.input,write),QString());
+            QCOMPARE(write.pdu.mid(write.pdu[0]==6 ? 3 : 6).toHex(),c.wire.toLatin1());
+            QCOMPARE(write.writtenValue,c.shown);
+            QCOMPARE(Modbus::prepare(row,"ABCD",false,{},read),QString());
+            const auto data=QByteArray::fromHex(c.wire.toLatin1());
+            QByteArray response(1,char(3));response.append(char(data.size()));response+=data;
+            QString value;
+            QCOMPARE(Modbus::decode(read,response,value),QString());
+            QCOMPARE(value,c.shown);
+        }
+        Modbus::Request bad;
+        QVERIFY(!Modbus::prepare({{"kind","Int16"},{"address","40001"},{"decimals",1}},"ABCD",true,"3276.8",bad).isEmpty());
+        QVERIFY(!Modbus::prepare({{"kind","UInt16"},{"address","40001"},{"decimals",1}},"ABCD",true,"-0.1",bad).isEmpty());
+        QVERIFY(!Modbus::prepare({{"kind","Int16"},{"address","40001"},{"decimals",1}},"ABCD",true,"abc",bad).isEmpty());
+        Plc::Request mew;
+        QCOMPARE(Plc::prepareMew({{"kind","Int16"},{"address","DT10"},{"decimals",1}},1,"CDAB",true,"50.4",mew),QString());
+        QCOMPARE(mew.writtenValue,"50.4");
+        Plc::Request s7;
+        QCOMPARE(Plc::prepareS7({{"kind","Int16"},{"address","DB1.DBW0"},{"decimals",1}},"ABCD",true,"50.4",240,s7),QString());
+        QCOMPARE(s7.writtenValue,"50.4");
+    }
+    void modbusSimulatorReconnect()
+    {
+        // Cross-implementation check against the .NET Modbus TCP slave (tools/从站仿真器), which the test
+        // starts, kills and restarts: WORKBENCH_MODBUS_SIM=<path to "Modbus TCP Slave.exe">
+        const QString exe=qEnvironmentVariable("WORKBENCH_MODBUS_SIM");
+        if (exe.isEmpty()) QSKIP("Set WORKBENCH_MODBUS_SIM to run against the .NET Modbus TCP slave.");
+        QTcpServer probe;
+        QVERIFY(probe.listen(QHostAddress::LocalHost,0));
+        const auto port=probe.serverPort();
+        probe.close();
+        QProcess slave;
+        const auto stopSlave=qScopeGuard([&]{ slave.kill(); slave.waitForFinished(3000); });
+        auto start=[&]{
+            slave.start(exe,{"--port",QString::number(port)});
+            QVERIFY(slave.waitForStarted(5000));
+        };
+        start();
+        WorkbenchRuntime runtime;
+        QSignalSpy states(&runtime,&WorkbenchRuntime::deviceStateChanged);
+        QSignalSpy results(&runtime,&WorkbenchRuntime::variableResult);
+        const QVariantMap device{{"protocol","modbus-tcp"},{"station",1},{"reconnectMs",300},
+                                 {"endpoint","127.0.0.1:"+QString::number(port)}};
+        QTest::qWait(1500);
+        runtime.connectDevice("sim",device);
+        QTRY_VERIFY_WITH_TIMEOUT(!states.isEmpty() && states.last()[1].toString()=="online",5000);
+        // The slave presets holding register n to n+1 and echoes FC06 writes without storing them.
+        auto check=[&](const QString &address,const QString &shown,const QString &input){
+            const QVariantMap row{{"kind","Int16"},{"address",address},{"decimals",1}};
+            results.clear();
+            runtime.readVariable("sim","r",row);
+            QTRY_COMPARE_WITH_TIMEOUT(results.size(),1,4000);
+            QCOMPARE(results[0][4].toString(),QString());
+            QCOMPARE(results[0][3].toString(),shown);
+            // The runtime compares the echo with the request, so this proves 50.4 went out as 504.
+            runtime.writeVariable("sim","w",row,input);
+            QTRY_COMPARE_WITH_TIMEOUT(results.size(),2,4000);
+            QCOMPARE(results[1][4].toString(),QString());
+            QCOMPARE(results[1][3].toString(),input);
+        };
+        check("40011","1.1","50.4");
+        if (QTest::currentTestFailed()) return;
+        slave.kill();
+        slave.waitForFinished(3000);
+        QTRY_COMPARE_WITH_TIMEOUT(states.last()[1].toString(),"reconnecting",5000);
+        start();
+        QTRY_COMPARE_WITH_TIMEOUT(states.last()[1].toString(),"online",15000);
+        check("40100","10.0","-12.3");
+        if (QTest::currentTestFailed()) return;
+        runtime.disconnectAll();
+        QTRY_COMPARE(states.last()[1].toString(),"offline");
+        slave.kill();
+        slave.waitForFinished(3000);
+    }
+    void loopback()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        WorkbenchRuntime runtime;
+        QSignalSpy states(&runtime,&WorkbenchRuntime::deviceStateChanged);
+        QSignalSpy results(&runtime,&WorkbenchRuntime::variableResult);
+        QSignalSpy sessions(&runtime,&WorkbenchRuntime::rawStateChanged);
+        QSignalSpy frames(&runtime,&WorkbenchRuntime::rawFrame);
+        QSignalSpy sent(&runtime,&WorkbenchRuntime::rawSent);
+        const QVariantMap device{{"protocol","modbus-tcp"},{"station",1},{"order","CDAB"},{"timeoutMs",350},
+                                {"endpoint","127.0.0.1:"+QString::number(server.serverPort())}};
+        runtime.connectDevice("a",device);
+        QTRY_VERIFY(server.hasPendingConnections());
+        QTcpSocket *peer=server.nextPendingConnection();
+        QTRY_COMPARE(states.last()[1].toString(),"online");
+        const QVariantMap row{{"kind","UInt32"},{"address","40001"}};
+        runtime.readVariable("a","read",row);
+        runtime.writeVariable("a","write",row,"287454020");
+        QTRY_COMPARE(peer->bytesAvailable(),12);
+        auto request=peer->readAll();
+        QCOMPARE(request.mid(6).toHex(),"010300000002");
+        QByteArray reply=request.left(4)+QByteArray::fromHex("000701030433441122");
+        peer->write(reply.left(5));peer->flush();
+        QTest::qWait(15);QVERIFY(results.isEmpty());
+        peer->write(reply.mid(5));peer->flush();
+        QTRY_COMPARE(results.size(),1);
+        QCOMPARE(results[0][3].toString(),"287454020");QVERIFY(results[0][4].toString().isEmpty());
+        QTRY_COMPARE(peer->bytesAvailable(),17);
+        auto writeReq=peer->readAll();
+        QCOMPARE(writeReq.mid(6).toHex(),"0110000000020433441122");
+        auto echo=writeReq.left(4)+QByteArray::fromHex("0006011000000002");
+        peer->write(echo);peer->flush();
+        QTRY_COMPARE(results.size(),2);
+        QCOMPARE(results[1][2].toString(),"write");QVERIFY(results[1][4].toString().isEmpty());
+
+        runtime.readVariable("a","late",row);
+        QTRY_COMPARE(peer->bytesAvailable(),12);
+        auto late=peer->readAll();
+        QTRY_COMPARE(results.size(),3);
+        QVERIFY(!results[2][4].toString().isEmpty());
+        runtime.readVariable("a","fresh",row);
+        QTRY_COMPARE(peer->bytesAvailable(),12);
+        auto fresh=peer->readAll();
+        peer->write(late.left(2)+reply.mid(2)+fresh.left(2)+reply.mid(2));peer->flush();
+        QTRY_COMPARE(results.size(),4);
+        QCOMPARE(results[3][1].toString(),"fresh");QCOMPARE(results[3][3].toString(),"287454020");
+
+        const QVariantMap delimiters{{"rxStart","02 03"},{"rxEnd","0D 0A"},{"txStart","text:<"},{"txEnd","3E"}};
+        runtime.startRaw("a","raw",delimiters);
+        QTRY_COMPARE(sessions.size(),1);QVERIFY(sessions[0][2].toBool());
+        runtime.readVariable("a","busy",row);
+        QTRY_COMPARE(results.size(),5);QVERIFY(!results[4][4].toString().isEmpty());
+        peer->write(QByteArray::fromHex("aa02"));peer->flush();
+        QTest::qWait(10);QVERIFY(frames.isEmpty());
+        peer->write(QByteArray::fromHex("03610d0a0203620d0a020363"));peer->flush();
+        QTRY_COMPARE(frames.size(),2);QCOMPARE(frames.last()[2].toString(),"b");
+        runtime.sendRaw("a","raw","41 42",true);
+        QTRY_COMPARE(sent.size(),1);QCOMPARE(sent[0][2].toInt(),4);QVERIFY(sent[0][3].toString().isEmpty());
+        QTRY_COMPARE(peer->bytesAvailable(),4);QCOMPARE(peer->readAll(),"<AB>");
+        peer->disconnectFromHost();
+        QTRY_COMPARE(sessions.size(),2);QVERIFY(!sessions.last()[2].toBool());
+        QTRY_COMPARE(states.last()[1].toString(),"reconnecting");
+        runtime.connectDevice("a",device);
+        QTRY_VERIFY(server.hasPendingConnections());peer=server.nextPendingConnection();
+        QTRY_COMPARE(states.last()[1].toString(),"online");
+        runtime.startRaw("a","raw2",delimiters);
+        QTRY_COMPARE(sessions.size(),3);
+        peer->write(QByteArray::fromHex("0d0a02036e65770d0a"));peer->flush();
+        QTRY_COMPARE(frames.size(),3);QCOMPARE(frames.last()[2].toString(),"new");
+        runtime.stopRaw("a","raw2");
+        QTRY_COMPARE(sessions.size(),4);QVERIFY(!sessions.last()[2].toBool());
+        runtime.disconnectAll();
+        QTRY_COMPARE(states.last()[1].toString(),"offline");
+    }
+    void rawTcpBoundaries()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        WorkbenchRuntime runtime;
+        QSignalSpy states(&runtime,&WorkbenchRuntime::deviceStateChanged);
+        QSignalSpy sessions(&runtime,&WorkbenchRuntime::rawStateChanged);
+        QSignalSpy frames(&runtime,&WorkbenchRuntime::rawFrame);
+        QSignalSpy sent(&runtime,&WorkbenchRuntime::rawSent);
+        runtime.connectDevice("scanner",{{"protocol","raw-tcp"},{"endpoint","127.0.0.1:"+QString::number(server.serverPort())}});
+        QTRY_VERIFY(server.hasPendingConnections()); auto *peer=server.nextPendingConnection();
+        QTRY_COMPARE(states.last()[1].toString(),"online");
+        runtime.startRaw("scanner","markers",{{"rxStart","text:##"}});
+        QTRY_COMPARE(sessions.size(),1);
+        peer->write("discard##first##second");peer->flush();
+        QTRY_COMPARE(frames.size(),1);QCOMPARE(frames.last()[2].toString(),"first");
+        peer->write("##");peer->flush();
+        QTRY_COMPARE(frames.size(),2);QCOMPARE(frames.last()[2].toString(),"second");
+        runtime.stopRaw("scanner","markers");
+        runtime.startRaw("scanner","end",{{"rxEnd","00"}});
+        QTRY_COMPARE(sessions.size(),3);
+        peer->write(QByteArray("A\0B\0",4));peer->flush();
+        QTRY_COMPARE(frames.size(),4);QCOMPARE(frames.last()[2].toString(),"B");
+        runtime.sendRaw("scanner","end","zz",true);
+        QTRY_COMPARE(sent.size(),1);QVERIFY(!sent.last()[3].toString().isEmpty());
+        runtime.stopRaw("scanner","end");
+        runtime.startRaw("scanner","batch",{});
+        QTRY_COMPARE(sessions.size(),5);
+        peer->write("unframed");peer->flush();
+        QTRY_COMPARE(frames.size(),5);QCOMPARE(frames.last()[2].toString(),"unframed");
+        QVERIFY(!runtime.updateRawOptions("scanner","batch",{{"rxEnd","ZZ"}}).value("error").toString().isEmpty());
+        const QVariantMap delimiters{{"rxStart","02"},{"rxEnd","03"},{"txEnd","0D"}};
+        runtime.updateRawOptions("scanner","batch",delimiters);
+        QSignalSpy counts(&runtime,&WorkbenchRuntime::rawBytesReceived);
+        peer->write(QByteArray::fromHex("024142"));peer->flush();
+        QTRY_COMPARE(counts.size(),1);QCOMPARE(counts.last()[2].toLongLong(),3);
+        QCOMPARE(frames.size(),5);
+        peer->write(QByteArray::fromHex("03"));peer->flush();
+        QTRY_COMPARE(frames.size(),6);QCOMPARE(frames.last()[2].toString(),"AB");
+        QCOMPARE(frames.last()[3].toString(),"02 41 42 03");
+        const auto preview=runtime.updateRawOptions("scanner","batch",{{"rxStart","text:A"},{"rxEnd","03"}});
+        QCOMPARE(preview.value("text").toString(),"B");
+        QCOMPARE(frames.size(),6);
+        runtime.clearRawDisplay("scanner","batch");
+        QVERIFY(runtime.updateRawOptions("scanner","batch",delimiters).isEmpty());
+    }
+    void handshakeTimeout_data()
+    {
+        QTest::addColumn<QString>("protocol");
+        QTest::addColumn<QByteArray>("tsap");
+        QTest::newRow("existing-1200") << QStringLiteral("siemens-s7-1200") << QByteArray::fromHex("0301");
+        QTest::newRow("200-SMART") << QStringLiteral("siemens-s7-200smart") << QByteArray::fromHex("0200");
+    }
+    void handshakeTimeout()
+    {
+        QFETCH(QString,protocol);
+        QFETCH(QByteArray,tsap);
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        WorkbenchRuntime runtime;
+        QSignalSpy states(&runtime,&WorkbenchRuntime::deviceStateChanged);
+        runtime.connectDevice("s7",{{"protocol",protocol},{"timeoutMs",150},
+            {"endpoint","127.0.0.1:"+QString::number(server.serverPort())}});
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto *peer=server.nextPendingConnection();
+        QTRY_VERIFY(peer->bytesAvailable()>0);
+        QCOMPARE(peer->readAll(),QByteArray::fromHex("0300001611e00000000100c0010ac1020100c202")+tsap);
+        QTRY_COMPARE(states.last()[1].toString(),"reconnecting");
+        QCOMPARE(states.size(),2);
+    }
+};
+QTEST_GUILESS_MAIN(RuntimeTests)
+#include "runtime_tests.moc"

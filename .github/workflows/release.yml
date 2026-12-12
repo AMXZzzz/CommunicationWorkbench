@@ -1,0 +1,113 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '发布版本号（不带 v，例如 1.0.1）'
+        required: true
+        default: '1.0.1'
+      notes:
+        description: '本次更新说明（将显示在 Release 与软件在线更新弹窗中）'
+        required: false
+        default: '例行版本更新与体验优化。'
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve Version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $v = "${{ inputs.version }}".Trim().TrimStart('v','V')
+            $notes = "${{ inputs.notes }}"
+          } else {
+            $v = "${{ github.ref_name }}".TrimStart('v','V')
+            $notes = "正式发布 v$v。"
+          }
+          if ($v -notmatch '^\d+\.\d+\.\d+$') {
+            throw "版本号格式应为 X.Y.Z（例如 1.0.1），当前为：$v"
+          }
+          $tag = "v$v"
+          $vnum = "$v.0"
+          $cm = Get-Content CMakeLists.txt -Raw -Encoding UTF8
+          $cm = [regex]::Replace($cm, 'project\(CommunicationWorkbench VERSION [0-9.]+', "project(CommunicationWorkbench VERSION $v")
+          [IO.File]::WriteAllText((Resolve-Path CMakeLists.txt).Path, $cm, (New-Object Text.UTF8Encoding($false)))
+
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "version_num=$vnum" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          $eof = "NOTES_EOF_$([Guid]::NewGuid().ToString('N'))"
+          "notes<<$eof" >> $env:GITHUB_OUTPUT
+          $notes >> $env:GITHUB_OUTPUT
+          $eof >> $env:GITHUB_OUTPUT
+
+      - name: Install Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.10.2'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2022_64'
+          modules: 'qtserialport qthttpserver'
+          cache: true
+
+      - name: Configure CMake
+        shell: pwsh
+        run: |
+          cmake -B build -A x64 `
+            -DCMAKE_PREFIX_PATH="$env:Qt6_DIR" `
+            -DWORKBENCH_BUILD_TESTS=ON
+
+      - name: Build, Deploy & Run All Tests
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --target deploy workbench_model_tests workbench_runtime_tests workbench_project_tests workbench_qml_tests -- /m /v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package Portable Zip & Windows Setup Installer
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $vnum = "${{ steps.ver.outputs.version_num }}"
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $baseUrl = "https://github.com/${{ github.repository }}/releases/download/$tag"
+
+          Add-Type -A System.IO.Compression.FileSystem
+          $zipPath = Join-Path (Resolve-Path out).Path "通讯调试工具-Windows-x64-$v.zip"
+          Remove-Item $zipPath -ErrorAction SilentlyContinue
+          [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path out\Release).Path, $zipPath, [IO.Compression.CompressionLevel]::Optimal, $false, [Text.Encoding]::UTF8)
+
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\build-installer.ps1 `
+            -Version $v -VersionNum $vnum -Notes @"
+${{ steps.ver.outputs.notes }}
+"@ -BaseUrl $baseUrl
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: 通讯调试工具 · ${{ steps.ver.outputs.tag }}
+          body: |
+            ${{ steps.ver.outputs.notes }}
+
+            ### 下载说明
+            - **Windows 安装版**（推荐，支持在线静默升级）：`通讯调试工具-Setup-${{ steps.ver.outputs.version }}.exe`
+            - **绿色便携版**（解压即用）：`通讯调试工具-Windows-x64-${{ steps.ver.outputs.version }}.zip`
+            - **在线更新地址**：在软件「系统设置 → 关于与更新」填写 `github:${{ github.repository }}` 即可自动检测与一键更新。
+          files: |
+            out/通讯调试工具-Setup-${{ steps.ver.outputs.version }}.exe
+            out/通讯调试工具-Windows-x64-${{ steps.ver.outputs.version }}.zip
+            out/latest.json

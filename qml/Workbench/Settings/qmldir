@@ -1,0 +1,7 @@
+module Workbench.Settings
+RemoteSettings 2.0 RemoteSettings.qml
+SettingsPage 2.0 SettingsPage.qml
+ThemeCard 2.0 ThemeCard.qml
+ThemeGallery 2.0 ThemeGallery.qml
+UpdatePanel 2.0 UpdatePanel.qml
+WallpaperControls 2.0 WallpaperControls.qml

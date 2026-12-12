@@ -1,0 +1,299 @@
+import QtQuick
+import Workbench.Models
+import "BindingCatalog.js" as Bindings
+import "MesObservations.js" as Observations
+import "MonitorValues.js" as Values
+
+Item {
+    id: flow
+    property bool activeWorkspace: false
+    property var devices: []
+    property var lines: []
+    property var rows: []
+    property int readingRevision: 0
+    property var rowPositions: null
+    property var historyStore: null
+    property var historySeed: []
+    property var submitWrite: null
+    property var requestConnection: null
+    signal notify(string message,string level)
+    readonly property var catalog: Bindings.create(devices,rows,rowPositions)
+    property var activeAlarms: []
+    property var history: []
+    property var holds: []
+    property var downtime: ({})
+    property var lastOutcome: ({})
+    property int sequence: 0
+    property int generation: 0
+    property var initialConnections: []
+    property var intents: new Map()
+    property var inFlight: new Map()
+    property bool loaded: false
+    property bool historyDirty: false
+    property int pendingGroups: 0
+    property string historyError: ""
+    property double historyRetryAt:0
+    readonly property var labels: ({start:"启动",stop:"停止",reset:"复位"})
+    Timer {interval:250;repeat:true;running:flow.activeWorkspace;onTriggered:flow.service(Date.now())}
+    Timer {id:observer;interval:0;onTriggered:if(flow.activeWorkspace)flow.observe(Date.now())}
+    onRowsChanged:observer.restart()
+    onReadingRevisionChanged:observer.restart()
+    onDevicesChanged:observer.restart()
+    onLinesChanged:observer.restart()
+    onActiveWorkspaceChanged:{if(!activeWorkspace)resetSession();else observer.restart()}
+
+    function snapshot(){return {activeAlarms:activeAlarms,history:history,holds:holds,downtime:downtime,lastOutcome:lastOutcome,pendingGroups:pendingGroups}}
+    function saveHistory(){
+        if(!historyDirty || !historyStore)return
+        const error=historyStore.saveAlarmHistory(history)
+        if(error && historyError!==error)notify("报警记录保存失败 · "+error,"ERR")
+        historyError=error||"";historyDirty=!!error
+        if(error)historyRetryAt=Date.now()+5000
+    }
+    function resetSession(){
+        saveHistory();generation++;initialConnections=[];intents.clear();inFlight.clear()
+        holds=[];downtime={};activeAlarms=[];history=[];lastOutcome={};pendingGroups=0;loaded=false;historyDirty=false;historyError=""
+    }
+    function lineBy(id){return lines.find(l=>l.id===id)}
+    function stationBy(line,id){return line?.stations?.find(s=>s.id===id)}
+    function observe(now){
+        if(!activeWorkspace)return
+        if(!loaded){history=Observations.mergeHistory(historyStore?Array.from(historyStore.loadAlarmHistory()||[]):[],historySeed);loaded=true}
+        const observations=Observations.observations(catalog,lines,activeAlarms,now)
+        if(JSON.stringify(observations.active)!==JSON.stringify(activeAlarms))activeAlarms=observations.active
+        if(observations.ended.length){
+            history=Observations.mergeHistory(observations.ended.reverse(),history)
+            historyDirty=true;saveHistory()
+        }
+        const clocks=Object.create(null)
+        for(const l of lines)clocks[l.id]=Observations.clock(downtime[l.id],Observations.lineState(catalog,l,now),now)
+        downtime=clocks
+        const retained=holds.filter(h=>{
+            const line=lineBy(h.lineId),station=stationBy(line,h.stationId)
+            if(!station || !sameTarget(h))return false
+            if(h.command==="start" && Observations.stationState(catalog,line,station,now)==="alarm"){
+                notify(line.name+" · "+Observations.stationName(catalog,station)+" 报警，已退出启动保持","WRN");return false
+            }
+            return true
+        })
+        if(retained.length!==holds.length){for(const h of holds)if(!retained.includes(h))intents.delete(h.identity);holds=retained}
+    }
+    function acknowledge(key){
+        if(!activeWorkspace)return
+        observe(Date.now())
+        activeAlarms=activeAlarms.map(a=>(!key || key===a.key)&&!a.ackedAt?Object.assign({},a,{ackedAt:Date.now()}):a)
+    }
+    function cancelHold(lineId){
+        const removed=holds.filter(h=>h.lineId===lineId)
+        for(const h of removed)intents.delete(h.identity)
+        holds=holds.filter(h=>h.lineId!==lineId)
+        if(removed.length)notify((lineBy(lineId)?.name||lineId)+" · 已撤销保持","INF")
+    }
+    function signature(device,row){
+        return !device || !row ? "" : JSON.stringify([device.id,device.protocol,device.transport,device.endpoint,device.station,device.rack,device.slot,
+            device.order,row.key,row.kind,row.address,row.access,row.byteLength,row.decimals])
+    }
+    function target(line,station,command,value,param) {
+        const owner=station?station.deviceId:line.masterDeviceId
+        const key=param?(station?station.paramBindings?.[param.id]:param.variableKey):station.bindings?.[command]
+        const row=Bindings.point(catalog,key,owner,"write"),dev=catalog.byDevice[owner]
+        const config=param?null:station.commands?.[command]
+        const stateKey=station?.bindings?.state
+        return {lineId:line.id,stationId:station?.id||"",identity:JSON.stringify([line.id,station?.id||""]),name:Observations.stationName(catalog,station)||"线主控",
+            owner:owner,key:key||"",wire:signature(dev,row),command:command,paramId:param?.id||"",value:param?String(value):String(config?.value??"1"),
+            pulseMs:config?.mode==="pulse"?Math.max(1,Number(config.pulseMs)||300):0,
+            stateWire:param?"":signature(dev,Bindings.point(catalog,stateKey,owner,"read")),
+            mapping:param?"":JSON.stringify(station.useLineMapping===false?station.mapping:line.mapping)}
+    }
+    function currentTarget(t){
+        const l=lineBy(t.lineId),s=stationBy(l,t.stationId)
+        if(!l || (t.stationId && !s))return null
+        const p=t.paramId?l.params?.find(x=>x.id===t.paramId):null
+        if(t.paramId && !p)return null
+        return target(l,s,t.command,t.value,p)
+    }
+    function sameTarget(t){
+        const c=currentTarget(t)
+        return c && c.wire===t.wire && c.wire!=="" && c.value===t.value && c.pulseMs===t.pulseMs && c.stateWire===t.stateWire && c.mapping===t.mapping
+    }
+    function targets(lineId,stationId,command,value,paramId){
+        const l=lineBy(lineId)
+        if(!l)return []
+        if(paramId){
+            const p=l.params?.find(x=>x.id===paramId)
+            if(!p)return []
+            const result=(l.stations||[]).map(s=>target(l,s,"",value,p))
+            if(p.variableKey)result.unshift(target(l,null,"",value,p))
+            return result
+        }
+        return (l.stations||[]).filter(s=>!stationId || stationId===s.id).map(s=>target(l,s,command))
+    }
+    function canIssue(station,command) {
+        const device=catalog.byDevice[station.deviceId]
+        return activeWorkspace && !!device && (device.online || !!requestConnection)
+            && !!Bindings.point(catalog,station.bindings?.[command],station.deviceId,"write")
+    }
+    // Explicit HMI disabled-state explanations: every disabled command button tells the operator why.
+    function stationDisabledReason(station, command) {
+        if (!activeWorkspace) return "请先进入现场工程"
+        if (command !== "stop" && pendingGroups > 0) return "上一条指令正在下发中，请稍候"
+        if (!station?.deviceId) return "该工站未绑定设备，请在产线配置选择设备"
+        const device = catalog.byDevice[station.deviceId]
+        if (!device) return "绑定的设备已被删除，请在产线配置重新绑定"
+        if (!device.online && !requestConnection) return "设备离线，请先在设备管理连接「" + device.name + "」"
+        const key = station.bindings?.[command]
+        const verb = labels[command] || command
+        if (!key) return "未绑定「" + verb + "」点位，请去产线配置绑定"
+        const row = Bindings.rowFor(catalog, key)
+        if (!row) return "绑定的「" + verb + "」变量已移除，请在产线配置重选"
+        if (!Bindings.permits(row, "write")) return "「" + row.name + "」为只读变量，无法下发" + verb
+        return ""
+    }
+    function lineDisabledReason(line, command) {
+        if (!activeWorkspace) return "请先进入现场工程"
+        if (command !== "stop" && pendingGroups > 0) return "上一批指令正在执行中，请稍候"
+        const list = line?.stations || []
+        if (!list.length) return "当前产线尚未添加工站"
+        if (list.some(s => canIssue(s, command))) return ""
+        const verb = labels[command] || command
+        const anyBound = list.some(s => !!Bindings.point(catalog, s.bindings?.[command], s.deviceId, "write"))
+        if (!anyBound) return "没有工站绑定可写的「" + verb + "」点位，请去产线配置绑定"
+        return "全部工站设备离线，请先在设备管理连接设备"
+    }
+    function pendingReset(lineId,stationId){
+        return activeAlarms.some(a=>a.lineId===lineId && (!stationId || !a.stationId || a.stationId===stationId) && !a.ackedAt)
+    }
+    function resetBlockReason(lineId,stationId){
+        if(pendingReset(lineId,stationId))return stationId?"请先确认本工站及整线报警":"请先确认该产线的全部报警"
+        if(pendingGroups)return "等待当前指令应答"
+        if(!targets(lineId,stationId,"reset").some(t=>t.wire))return "未绑定可写的复位点位"
+        return ""
+    }
+    function resetReview(lineId,stationId,alarmScope){
+        observe(Date.now())
+        if(alarmScope){
+            const matches=alarmScope.occurrence
+                ? activeAlarms.some(a=>a.lineId===lineId && a.stationId===stationId && Observations.occurrenceId(a)===alarmScope.occurrence)
+                : !stationId && activeAlarms.length && activeAlarms.every(a=>a.lineId===lineId)
+            if(!matches)return "报警范围已改变，请重新核对"
+        }
+        return resetBlockReason(lineId,stationId)
+    }
+    function targetDescription(t){
+        if(!t.wire)return t.name+" · 跳过（未绑定可写点位）"
+        const point=Bindings.rowFor(catalog,t.key)
+        const connect=!catalog.byDevice[t.owner]?.online && requestConnection ? "（先连接设备）" : ""
+        return t.name+connect+" · "+point.name+" ["+point.address+"]  写入 "+t.value+(t.pulseMs?"，"+t.pulseMs+" ms 后回零":"")
+    }
+    function scopeName(line,station){
+        return station ? line.name+" / "+Observations.stationName(catalog,station) : line.name+" · 整线"
+    }
+    function execute(lineId,stationId,command,confirmed,alarmScope){
+        if(!activeWorkspace || !Object.hasOwnProperty.call(labels,command))return "现场工程或指令无效"
+        if(command!=="stop" && !confirmed)return "请确认现场下发"
+        if(command==="reset"){
+            const reason=resetReview(lineId,stationId,alarmScope)
+            if(reason)return reason
+        } else observe(Date.now())
+        const list=targets(lineId,stationId,command),serial=++sequence
+        if(!list.length)return "没有可下发的工站"
+        const scope=new Set(list.map(t=>t.identity)),next=holds.filter(h=>!scope.has(h.identity))
+        for(const t of list){
+            t.intent=serial;intents.set(t.identity,serial)
+            if(command==="reset" || !t.wire || !t.stateWire)continue
+            const l=lineBy(lineId),state=Observations.stationState(catalog,l,stationBy(l,t.stationId),Date.now())
+            if(command==="start" && state==="alarm")continue
+            next.push(Object.assign({},t,{since:Date.now(),round:0,nextCheck:Date.now()+5000}))
+        }
+        holds=next
+        runGroup(list,(lineBy(lineId).name+" · "+labels[command]),serial)
+        return ""
+    }
+    function parameter(lineId,paramId,value,confirmed,onComplete){
+        value=String(value??"").trim()
+        if(!activeWorkspace || !value)return "请填写参数值"
+        if(!confirmed && lineBy(lineId)?.stations?.some(s=>Observations.stationState(catalog,lineBy(lineId),s,Date.now())==="run"))return "请确认向运行中的产线下发参数"
+        const p=lineBy(lineId)?.params?.find(x=>x.id===paramId)
+        if(!p)return "参数不存在"
+        const list=targets(lineId,"","",value,paramId)
+        if(!list.some(t=>t.wire))return "没有为此参数绑定可写变量"
+        runGroup(list.filter(t=>t.key),p.name+" = "+value,++sequence,onComplete)
+        return ""
+    }
+    function runGroup(list,title,serial,onComplete){
+        const group={serial:serial,title:title,total:list.length,complete:0,success:0,details:[],generation:generation}
+        pendingGroups++
+        lastOutcome={serial:serial,title:title,total:list.length,complete:0,success:0,details:[]}
+        for(const t of list){
+            const done=error=>{
+                if(group.generation!==generation)return
+                group.complete++;if(!error)group.success++
+                group.details.push(t.name+" · "+(error||"已确认"))
+                if(group.serial===lastOutcome.serial)lastOutcome=Object.assign({},group,{details:group.details.slice()})
+                if(group.complete===group.total){
+                    pendingGroups--
+                    notify(title+" · "+group.success+"/"+group.total+" 已确认，"+group.details.join("；"),group.success===group.total?"INF":"WRN")
+                    if(onComplete)onComplete(group)
+                }
+            }
+            if(!t.wire){done(t.key?"变量不可写或绑定已失效":"未绑定点位");continue}
+            if(catalog.byDevice[t.owner]?.online){send(t,done,false);continue}
+            if(!requestConnection){done("设备离线");continue}
+            const requested=initialConnections.some(wait=>wait.target.owner===t.owner)
+            initialConnections.push({target:t,done:done,until:Date.now()+Math.max(1000,Number(catalog.byDevice[t.owner]?.timeoutMs)||2000)+500})
+            if(!requested)requestConnection(t.owner)
+        }
+    }
+    function send(t,done,repeating){
+        const version=generation
+        const valid=()=>activeWorkspace && generation===version && sameTarget(t) && (!t.intent || intents.get(t.identity)===t.intent)
+            && (!repeating || holds.some(h=>h.identity===t.identity && h.intent===t.intent) && retryDue(t,Date.now()))
+            && (t.command!=="reset" || !pendingReset(t.lineId,t.stationId))
+        if(!valid()){done("指令已撤销或配置已改变");return}
+        let settled=false
+        const receipt=error=>{
+            if(settled)return
+            settled=true
+            if(inFlight.get(t.identity)===receipt)inFlight.delete(t.identity)
+            done(error||"")
+        }
+        receipt.valid=valid
+        if(t.command)inFlight.set(t.identity,receipt)
+        if(!submitWrite || !submitWrite(t.key,t.value,t.pulseMs,receipt))receipt("写入未受理")
+    }
+    function retryDue(t,now){
+        const l=lineBy(t.lineId),s=stationBy(l,t.stationId)
+        if(!s)return false
+        const state=Observations.stationState(catalog,l,s,now)
+        return t.command==="start"?state==="stop":state==="run"
+    }
+    function service(now){
+        if(!activeWorkspace)return
+        observe(now)
+        if(historyDirty && now>=historyRetryAt)saveHistory()
+        const pending=initialConnections;initialConnections=[]
+        for(const w of pending){
+            if(!sameTarget(w.target) || w.target.intent && intents.get(w.target.identity)!==w.target.intent)w.done("指令已撤销或配置已改变")
+            else if(catalog.byDevice[w.target.owner]?.online)send(w.target,w.done,false)
+            else if(now>=w.until)w.done("连接超时，未下发")
+            else initialConnections.push(w)
+        }
+        for(const h of holds){
+            if(h.nextCheck>now)continue
+            h.nextCheck=now+5000
+            if(inFlight.has(h.identity) || !retryDue(h,now))continue
+            h.round++
+            send(h,error=>{
+                if(!error || h.lastError!==error)notify(h.name+" · 保持"+labels[h.command]+(error?"未确认："+error:"已补发"),error?"WRN":"INF")
+                h.lastError=error
+            },true)
+        }
+    }
+    function holdStatus(h,now){
+        const line=lineBy(h.lineId),st=stationBy(line,h.stationId)
+        if(!st)return h.name+" · 配置已改变"
+        const state=Observations.stationState(catalog,line,st,now)
+        const pending=state==="unknown" || state==="offline"?"等待读回":retryDue(h,now)?"未到位":"已到位"
+        return h.name+" "+labels[h.command]+"（"+pending+(h.round?" · 补发 "+h.round+" 次":"")+"）"
+    }
+}

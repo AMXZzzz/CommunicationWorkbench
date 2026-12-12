@@ -1,0 +1,23 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "qt-msvc-x64",
+      "displayName": "Qt 6.11.1 · Visual Studio 2026 x64",
+      "generator": "Visual Studio 18 2026",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "Qt6_ROOT": "D:/Qt/6.11.1/msvc2022_64"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "release",
+      "configurePreset": "qt-msvc-x64",
+      "configuration": "Release",
+      "targets": ["deploy"]
+    }
+  ]
+}

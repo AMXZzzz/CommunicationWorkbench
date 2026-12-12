@@ -1,0 +1,247 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import Workbench.Primitives
+import Workbench.Domain
+import Workbench.Templates
+import Workbench.Models
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Rectangle {
+    id: table
+    required property var theme
+    property var rows: []
+    required property var pointStore
+    required property var routeLabel
+    property int deviceFilter: -1
+    property string orphanDeviceId: ""
+    property string selectedKey: ""
+    property string scopeName: ""
+    property string scopeHint: ""
+    property bool allDevices: true
+    property string filter: "all"
+    property alias query: search.text
+    readonly property int visibleCount: proxyModel.count
+    signal selectRow(string key)
+    signal togglePoll(string key)
+    signal openRaw(string key)
+    signal addRequested()
+    signal changeFilter(string filter)
+
+    function focusSearch() { search.forceActiveFocus(); search.selectAll() }
+
+    VariableFilterProxy {
+        id: proxyModel
+        sourceModel: table.pointStore ? table.pointStore.tableModel : null
+        deviceFilter: table.deviceFilter
+        orphanDeviceId: table.orphanDeviceId
+        modeFilter: table.filter
+        searchText: table.query
+    }
+
+    color: theme.workspacePanel; border.color: theme.line; border.width: theme.frameWidth
+    radius: theme.colors.corner ?? 9; clip: true
+
+    component SmallText: Text { textFormat: Text.PlainText; font.family: table.theme.font; font.pixelSize: 12; color: table.theme.muted; elide: Text.ElideRight }
+    component FilterButton: AbstractButton {
+        id: filterButton
+        required property string mode
+        property int badgeCount: -1
+        readonly property bool chosen: table.filter === mode
+        readonly property bool isAll: mode === "all"
+        readonly property color tone: mode === "polling" ? table.theme.okInk
+                                    : mode === "error" ? table.theme.red
+                                    : (chosen ? table.theme.accentInk : table.theme.ink)
+        implicitHeight: 28
+        implicitWidth: fbRow.implicitWidth + 16
+        hoverEnabled: true
+        Accessible.name: text + (badgeCount >= 0 ? " " + badgeCount : "")
+        onClicked: table.changeFilter(mode)
+        background: Rectangle {
+            radius: table.theme.buttonRadius
+            border.width: table.theme.frameWidth
+            color: filterButton.isAll
+                ? (filterButton.chosen ? table.theme.accentSoft : table.theme.recessed)
+                : Qt.tint(table.theme.recessed, Qt.alpha(filterButton.tone, filterButton.chosen ? 0.22 : filterButton.badgeCount > 0 ? 0.12 : 0.05))
+            border.color: filterButton.visualFocus ? table.theme.ink
+                : filterButton.isAll
+                    ? (filterButton.chosen ? Qt.alpha(table.theme.accentInk, 0.72) : table.theme.line)
+                    : Qt.alpha(filterButton.tone, filterButton.chosen ? 0.85 : filterButton.hovered ? 0.65 : filterButton.badgeCount > 0 ? 0.55 : 0.34)
+            Behavior on color { enabled: table.theme.motionEnabled; ColorAnimation { duration: table.theme.feedbackDuration } }
+            Behavior on border.color { enabled: table.theme.motionEnabled; ColorAnimation { duration: table.theme.feedbackDuration } }
+            InteractionTint { theme: table.theme; hovered: filterButton.hovered; pressed: filterButton.down }
+        }
+        contentItem: Item {
+            Row {
+                id: fbRow
+                anchors.centerIn: parent
+                spacing: 5
+                Rectangle { visible: !filterButton.isAll; anchors.verticalCenter: parent.verticalCenter; width: 6; height: 6; radius: 3; color: filterButton.tone }
+                SmallText { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; font.weight: filterButton.chosen ? Font.Bold : Font.DemiBold; color: filterButton.isAll && !filterButton.chosen ? table.theme.muted : filterButton.tone; text: filterButton.text }
+                SmallText { visible: filterButton.badgeCount >= 0; anchors.verticalCenter: parent.verticalCenter; font.family: table.theme.mono; font.pixelSize: 11; font.bold: filterButton.chosen || filterButton.badgeCount > 0; color: filterButton.chosen || filterButton.badgeCount > 0 ? filterButton.tone : table.theme.muted; text: String(filterButton.badgeCount) }
+            }
+        }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent; anchors.margins: 1; spacing: 0
+        RowLayout {
+            Layout.fillWidth: true; Layout.preferredHeight: 50; Layout.leftMargin: 12; Layout.rightMargin: 11; spacing: 8
+            SmallText { visible: table.width > 435; text: table.scopeName; color: table.theme.ink; font.weight: Font.DemiBold; Layout.maximumWidth: 150 }
+            SmallText { visible: table.width > 540; text: table.scopeHint; Layout.maximumWidth: Math.max(50, table.width * .16); font.pixelSize: 11 }
+            Item { Layout.fillWidth: true }
+            VarInput { id: search; objectName: "variableSearch"; theme: table.theme; Layout.preferredWidth: Math.min(205, Math.max(90, table.width * .30)); placeholderText: "搜索变量名 / 地址 (Ctrl+F)"; Keys.onEscapePressed: clear() }
+            Row {
+                id: filterBar; spacing: 4
+                FilterButton { text: "全部"; mode: "all" }
+                FilterButton { text: "轮询中"; mode: "polling" }
+                FilterButton { text: "有错误"; mode: "error"; badgeCount: table.pointStore ? table.pointStore.tableModel.errorCount : 0 }
+            }
+        }
+        Item {
+            id: sheet; Layout.fillWidth: true; Layout.fillHeight: true; clip: true
+            readonly property real innerWidth: Math.max(544, width)
+            readonly property int usable: innerWidth - 24
+            readonly property var widths: [Math.floor(usable * .27), Math.floor(usable * .14), Math.floor(usable * .13), Math.floor(usable * .22), Math.floor(usable * .10), Math.max(50, usable - Math.floor(usable * .27) - Math.floor(usable * .14) - Math.floor(usable * .13) - Math.floor(usable * .22) - Math.floor(usable * .10))]
+            Flickable {
+                id: horizontal; anchors.fill: parent; contentWidth: sheet.innerWidth; contentHeight: height; clip: true; boundsBehavior: Flickable.StopAtBounds
+                flickableDirection: Flickable.HorizontalFlick
+                ScrollBar.horizontal: ScrollBar { policy: horizontal.contentWidth > horizontal.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+                Column {
+                    width: sheet.innerWidth; height: horizontal.height
+                    Rectangle {
+                        width: parent.width; height: 36; color: table.theme.elevated
+                        Rectangle { width: parent.width; height: 1; anchors.top: parent.top; color: table.theme.line }
+                        Rectangle { width: parent.width; height: 1; anchors.bottom: parent.bottom; color: table.theme.line }
+                        Row {
+                            x: 12; height: parent.height
+                            Repeater {
+                                model: ["变量名称", "地址", "数据类型", "当前值", "刷新", "轮询"]
+                                delegate: SmallText {
+                                    required property int index; required property string modelData
+                                    width: sheet.widths[index]; height: parent.height; text: modelData; font.pixelSize: 11
+                                    verticalAlignment: Text.AlignVCenter
+                                    horizontalAlignment: index === 3 || index === 4 ? Text.AlignRight : Text.AlignLeft
+                                    rightPadding: index === 3 || index === 4 ? 7 : 0; leftPadding: index === 5 ? 10 : 0
+                                }
+                            }
+                        }
+                    }
+                    ListView {
+                        id: list; objectName: "variableList"
+                        width: parent.width; height: parent.height - 36
+                        model: proxyModel; clip: true; reuseItems: true; boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        delegate: Item {
+                            id: row
+                            required property string key
+                            required property int device
+                            required property string deviceId
+                            required property string name
+                            required property string address
+                            required property string kind
+                            required property string unit
+                            required property int period
+                            required property bool poll
+                            required property string access
+                            required property int decimals
+                            required property string value
+                            required property string age
+                            required property bool error
+                            required property bool stale
+                            required property double changedAt
+
+                            readonly property bool chosen: table.selectedKey === key
+                            readonly property bool raw: kind === "自由协议"
+                            readonly property color typeTone: raw || kind === "String" || kind === "StringFp" ? (table.theme.dark ? "#BB9CF8" : "#7954AD")
+                                                            : kind === "Bool" ? table.theme.okInk
+                                                            : (kind === "Float" || kind === "Double") ? table.theme.amber
+                                                            : table.theme.accentInk
+
+                            // Subtle live-value change flash (260 ms decay, zero layout impact)
+                            property real flashOpacity: 0
+                            onChangedAtChanged: {
+                                if (changedAt > 0 && table.theme.motionEnabled && table.visible) {
+                                    flashAnim.restart()
+                                }
+                            }
+                            NumberAnimation {
+                                id: flashAnim; target: row; property: "flashOpacity"
+                                from: 0.22; to: 0; duration: 260; easing.type: Easing.OutCubic
+                            }
+
+                            width: list.width; height: table.allDevices ? Math.min(60, Math.max(43, Math.floor(list.height / 9))) : 46
+                            Rectangle { anchors.fill: parent; color: row.chosen ? table.theme.accentSoft : tap.containsMouse ? table.theme.elevated : table.theme.surface }
+                            Rectangle { width: parent.width; height: 1; anchors.bottom: parent.bottom; color: table.theme.line; opacity: .64 }
+                            Rectangle { visible: row.chosen; width: 3; height: parent.height; color: table.theme.accent }
+                            MouseArea { id: tap; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: table.selectRow(row.key) }
+                            Row {
+                                x: 12; height: parent.height
+                                Column {
+                                    width: sheet.widths[0]; anchors.verticalCenter: parent.verticalCenter; spacing: 2
+                                    SmallText { width: parent.width - 6; text: row.name; font.pixelSize: 13; color: row.chosen ? table.theme.accentInk : table.theme.ink; font.weight: Font.DemiBold }
+                                    SmallText { visible: table.allDevices; width: parent.width - 6; text: table.routeLabel(row.device, row.deviceId || ""); font.pixelSize: 10 }
+                                }
+                                SmallText { width: sheet.widths[1]; height: parent.height; text: row.address || "—"; font.family: table.theme.mono; color: row.raw ? table.theme.muted : table.theme.accentInk; font.pixelSize: 13; verticalAlignment: Text.AlignVCenter; rightPadding: 4 }
+                                Item {
+                                    width: sheet.widths[2]; height: parent.height
+                                    Column {
+                                        anchors.verticalCenter: parent.verticalCenter; spacing: 2
+                                        Rectangle {
+                                            width: Math.min(sheet.widths[2] - 3, typeTitle.implicitWidth + 12); height: 20; radius: 3; color: "transparent"; border.color: Qt.alpha(row.typeTone, .40)
+                                            SmallText { id: typeTitle; anchors.centerIn: parent; text: row.kind; color: row.typeTone; font.pixelSize: 11; font.family: row.raw ? table.theme.font : table.theme.mono; font.weight: Font.DemiBold }
+                                        }
+                                        SmallText { visible: !!row.decimals; text: "." + row.decimals; font.family: table.theme.mono; font.pixelSize: 10 }
+                                    }
+                                }
+                                Item {
+                                    width: sheet.widths[3]; height: parent.height
+                                    Rectangle {
+                                        anchors { fill: parent; topMargin: 6; bottomMargin: 6; rightMargin: 3; leftMargin: 4 }
+                                        radius: 4; color: table.theme.accentInk; opacity: row.flashOpacity; visible: opacity > 0.01
+                                    }
+                                    Row {
+                                        anchors.right: parent.right; anchors.rightMargin: 7; anchors.verticalCenter: parent.verticalCenter; spacing: 3
+                                        Rectangle { visible: row.kind === "Bool" && row.value === "ON"; width: 6; height: 6; radius: 3; color: table.theme.okInk; anchors.verticalCenter: parent.verticalCenter }
+                                        SmallText {
+                                            text: row.value || "—"; width: Math.min(implicitWidth, Math.max(16, sheet.widths[3] - unitText.implicitWidth - 16))
+                                            font.family: table.theme.mono; font.pixelSize: row.raw || row.error ? 11 : 13; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter
+                                            color: row.error ? table.theme.red : row.stale ? table.theme.muted : row.kind === "Bool" && row.value === "ON" ? table.theme.okInk : table.theme.ink
+                                        }
+                                        SmallText { id: unitText; text: row.error ? "" : row.unit; visible: text !== ""; font.pixelSize: 10; anchors.verticalCenter: parent.verticalCenter }
+                                    }
+                                }
+                                SmallText { width: sheet.widths[4]; height: parent.height; text: row.age; font.family: table.theme.mono; font.pixelSize: 11; color: row.stale ? table.theme.amber : table.theme.muted; horizontalAlignment: Text.AlignRight; verticalAlignment: Text.AlignVCenter; rightPadding: 7 }
+                                Item {
+                                    width: sheet.widths[5]; height: parent.height
+                                    Button {
+                                        id: pollBtn; x: 5; anchors.verticalCenter: parent.verticalCenter; width: Math.min(parent.width - 5, contentItem.implicitWidth + 10); height: 27; leftPadding: 5; rightPadding: 5; topPadding: 0; bottomPadding: 0; flat: true; hoverEnabled: true
+                                        enabled: row.access !== "WO"
+                                        Accessible.name: row.raw ? "收发" : row.name + "轮询"
+                                        background: Rectangle { radius: 4; color: pollBtn.hovered ? table.theme.elevated : "transparent"; border.color: pollBtn.visualFocus ? table.theme.accent : "transparent" }
+                                        contentItem: Row {
+                                            spacing: 4
+                                            Rectangle { visible: !row.raw && row.access !== "WO"; width: 6; height: 6; radius: 3; color: row.poll ? table.theme.okInk : table.theme.muted; anchors.verticalCenter: parent.verticalCenter }
+                                            SmallText { text: row.raw ? "收发 →" : row.access === "WO" ? "只写" : row.poll ? row.period + " ms" : "关闭"; color: row.raw ? table.theme.accentInk : row.poll ? table.theme.okInk : table.theme.muted; font.pixelSize: 11; font.family: row.raw || !row.poll ? table.theme.font : table.theme.mono; anchors.verticalCenter: parent.verticalCenter }
+                                        }
+                                        onClicked: if (row.raw) table.openRaw(row.key); else table.togglePoll(row.key)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            SmallText { anchors.centerIn: parent; visible: proxyModel.count === 0; text: "没有符合当前筛选条件的变量" }
+        }
+        Rectangle {
+            Layout.fillWidth: true; Layout.preferredHeight: 51; color: table.theme.elevated
+            Rectangle { width: parent.width; height: 1; color: table.theme.line }
+            RowLayout {
+                anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 14; spacing: 8
+                SmallText { Layout.fillWidth: true; text: "点选变量查看详情与读写 · 超过 10s 显示为陈旧数据 · 增量 30Hz 合流刷新"; font.pixelSize: 11 }
+                VarAction { theme: table.theme; primary: true; text: "＋ 添加变量"; onClicked: table.addRequested() }
+            }
+        }
+    }
+}

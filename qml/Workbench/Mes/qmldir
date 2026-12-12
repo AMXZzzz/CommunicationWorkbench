@@ -1,0 +1,10 @@
+module Workbench.Mes
+FieldLinePanel 2.0 FieldLinePanel.qml
+FieldMonitor 2.0 FieldMonitor.qml
+MesAlarmCard 2.0 MesAlarmCard.qml
+MesAlarmDialog 2.0 MesAlarmDialog.qml
+MesCommandButton 2.0 MesCommandButton.qml
+MesLineControls 2.0 MesLineControls.qml
+MesSoloSection 2.0 MesSoloSection.qml
+MesStationFlow 2.0 MesStationFlow.qml
+SoloBindingDialog 2.0 SoloBindingDialog.qml

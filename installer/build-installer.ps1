@@ -1,0 +1,66 @@
+﻿param(
+    [string]$Version = "1.0.0",
+    [string]$VersionNum = "1.0.0.0",
+    [string]$Notes = "例行版本更新与体验优化。",
+    [string]$BaseUrl = ""
+)
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$releaseDir = Join-Path $root "out\Release"
+
+foreach ($req in @("CommunicationWorkbench.exe", "qt.conf", "Qt6Core.dll", "使用说明.md", "sdk\protocolplugin.h")) {
+    $full = Join-Path $releaseDir $req
+    if (-not (Test-Path $full)) {
+        throw "缺少发布文件：$req（请先执行 cmake --build --preset release）"
+    }
+}
+
+$candidates = @(
+    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+    "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+)
+$iscc = ($candidates | Where-Object { Test-Path $_ } | Select-Object -First 1)
+if (-not $iscc) {
+    $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $iscc = $cmd.Source }
+}
+if (-not $iscc) {
+    throw "未找到 Inno Setup 6（ISCC.exe）。可通过 winget install JRSoftware.InnoSetup 安装。"
+}
+
+$iss = Join-Path $PSScriptRoot "CommunicationWorkbench.iss"
+Write-Host "Using ISCC: $iscc"
+& $iscc "/DAppVersion=$Version" "/DAppVersionNum=$VersionNum" $iss
+if ($LASTEXITCODE -ne 0) {
+    throw "ISCC 编译失败，退出码 $LASTEXITCODE"
+}
+
+$fileName = "通讯调试工具-Setup-$Version.exe"
+$outExe = Join-Path $root "out\$fileName"
+if (-not (Test-Path $outExe)) {
+    throw "未生成预期安装包：$outExe"
+}
+$info = Get-Item $outExe
+$sizeMB = [Math]::Round($info.Length / 1MB, 1)
+if ($sizeMB -lt 15) {
+    throw "安装包体积异常偏小（${sizeMB} MB），请检查 windeployqt 部署目录。"
+}
+
+# Compute SHA-256 and emit latest.json for the built-in online updater.
+$sha256 = (Get-FileHash $outExe -Algorithm SHA256).Hash.ToLower()
+$downloadUrl = if ($BaseUrl) { $BaseUrl.TrimEnd('/') + '/' + [Uri]::EscapeDataString($fileName) } else { $fileName }
+$manifest = [ordered]@{
+    version     = $Version
+    publishedAt = (Get-Date -Format "yyyy-MM-dd")
+    notes       = $Notes
+    url         = $downloadUrl
+    sha256      = $sha256
+    size        = $info.Length
+}
+$manifestPath = Join-Path $root "out\latest.json"
+[IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 4) + "`n", (New-Object Text.UTF8Encoding($false)))
+
+Write-Host "OK: $outExe (${sizeMB} MB)"
+Write-Host "SHA256: $sha256"
+Write-Host "Manifest: $manifestPath"

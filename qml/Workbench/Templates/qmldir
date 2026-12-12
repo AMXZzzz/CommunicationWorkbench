@@ -1,0 +1,3 @@
+module Workbench.Templates
+ApplyTemplate 2.0 ApplyTemplate.qml
+TemplatePage 2.0 TemplatePage.qml

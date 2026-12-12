@@ -1,0 +1,286 @@
+import QtQuick
+import QtTest
+import Workbench.Theme
+import Workbench.Primitives
+import Workbench.Domain
+import Workbench.Models
+import Workbench.Mes
+import Workbench.Lines
+import Workbench.Variables
+import Workbench.Log
+import Workbench.Shell
+import "../qml/Workbench/Domain/MesObservations.js" as Observations
+
+Item {
+    id: root
+    width: 1280
+    height: 820
+    property var perfDevices: []
+
+    WorkbenchTheme {
+        id: theme
+        themeId: "dark"
+        motionEnabled: false
+    }
+
+    // 1. Topology card under test
+    TopologyStationFace {
+        id: topoCard
+        width: 274; height: 158
+        theme: theme
+        stationIndex: 0
+        stationName: "贴片机"
+        protocol: "panasonic-mewtocol"
+        bindings: [true, true, false, false]
+        alarms: []
+        selected: false; hovered: false; dragging: false; focused: false; inViewport: true
+        property string editedRole: ""
+        onEditPoint: role => editedRole = role
+    }
+
+    // 2. Toast banner under test
+    ToastBanner {
+        id: toast
+        theme: theme
+    }
+
+    // 3. FieldMonitor under test
+    FieldMonitor {
+        id: monitor
+        width: 1200; height: 700
+        visible: false
+        theme: theme
+        activeWorkspace: true
+        devices: [
+            { id: "d1", name: "上板机 PLC", protocol: "modbus-tcp", endpoint: "127.0.0.1:502", station: "1", order: "ABCD", online: false },
+            { id: "d2", name: "印刷机 PLC", protocol: "siemens-s7-1200", endpoint: "127.0.0.1:102", station: "1", order: "ABCD", online: true }
+        ]
+        rows: [
+            { key: "r_ro", device: 1, deviceId: "d2", name: "只读点", address: "DB1.DBW0", kind: "UInt16", access: "RO", poll: true, period: 200 }
+        ]
+        lines: [
+            {
+                id: "L1", name: "测试产线 1", masterDeviceId: "", mapping: ["1", "0", "2"],
+                kpis: [], params: [], rules: [], solos: [],
+                stations: [
+                    { id: "s1", name: "工站 1", deviceId: "d1", bindings: { state: "", start: "", stop: "", reset: "" }, commands: { start: { value: "1", mode: "pulse", pulseMs: 300 } }, rules: [] },
+                    { id: "s2", name: "工站 2", deviceId: "d2", bindings: { state: "", start: "r_ro", stop: "", reset: "" }, commands: { start: { value: "1", mode: "pulse", pulseMs: 300 } }, rules: [] }
+                ]
+            }
+        ]
+    }
+
+    // 4. LinePage under test for precision jump
+    LinePage {
+        id: linePage
+        width: 1100; height: 680
+        visible: false
+        theme: theme
+        devices: monitor.devices
+        variableRows: monitor.rows
+        lines: monitor.lines
+    }
+
+    // 5. 4000-point VarWorkingSet + VarTable under test
+    VarWorkingSet {
+        id: perfStore
+        devices: root.perfDevices
+    }
+    VarTable {
+        id: perfTable
+        width: 900; height: 500
+        visible: false
+        theme: theme
+        pointStore: perfStore
+        routeLabel: function(idx) { return "PLC " + idx }
+    }
+
+    // 6. C++ LogPage under test
+    LogPage {
+        id: logPage
+        width: 900; height: 500
+        visible: false
+        theme: theme
+    }
+
+    // Existing StringFp points can be edited through the generic variable form.
+    VarEditor {
+        id: varEditor
+        theme: theme
+    }
+
+    // F1 context-aware interactive user manual under test
+    UserManualDialog {
+        id: manualDialog
+        theme: theme
+    }
+
+    TestCase {
+        id: tc
+        name: "HmiUx"
+        when: windowShown
+
+    function test_topology_no_ratio_and_alarm_only() {
+        // User explicitly removed 0/4 ratio from topology card top bar.
+        compare(findChild(topoCard, "lineBindRatio0"), null)
+        const alarmBadge = findChild(topoCard, "lineActiveAlarm0")
+        verify(alarmBadge !== null)
+        compare(alarmBadge.visible, false)
+
+        // When an active alarm fires, badge pops visible.
+        topoCard.alarms = [{ code: "ALM-204", name: "飞达缺料", severity: "alarm" }]
+        compare(alarmBadge.visible, true)
+
+        // All 4 Scheme-B semantic binding ports exist.
+        verify(findChild(topoCard, "lineStateBinding0") !== null)
+        verify(findChild(topoCard, "lineStartBinding0") !== null)
+        verify(findChild(topoCard, "lineStopBinding0") !== null)
+        verify(findChild(topoCard, "lineResetBinding0") !== null)
+
+        topoCard.alarms = []
+        compare(alarmBadge.visible, false)
+    }
+
+    function test_disabled_reason_transparency() {
+        const st1 = monitor.lines[0].stations[0]
+        const st2 = monitor.lines[0].stations[1]
+        const r1 = monitor.workflow.stationDisabledReason(st1, "start")
+        verify(r1.includes("离线"))
+        const r2 = monitor.workflow.stationDisabledReason(st2, "start")
+        verify(r2.includes("只读"))
+        const rLine = monitor.workflow.lineDisabledReason(monitor.lines[0], "start")
+        verify(rLine.length > 0)
+
+        monitor.visible = true
+        wait(40)
+        const btn = findChild(monitor, "fieldStation_s1_start")
+        verify(btn !== null)
+        compare(btn.enabled, false)
+        verify(btn.disabledReason.includes("离线"))
+        const lineStart = findChild(monitor, "fieldLine_start")
+        verify(lineStart !== null)
+        compare(lineStart.enabled, false)
+        verify(lineStart.disabledReason.length > 0)
+        monitor.visible = false
+    }
+
+    function test_freeze_mode_anti_mistake_banner() {
+        monitor.visible = true
+        wait(40)
+        const banner = findChild(monitor, "fieldFrozenBanner")
+        verify(banner !== null)
+        compare(banner.visible, false)
+        monitor.toggleFreeze()
+        compare(banner.visible, true)
+        const unfreezeBtn = findChild(monitor, "fieldUnfreezeNow")
+        verify(unfreezeBtn !== null)
+        unfreezeBtn.clicked()
+        compare(banner.visible, false)
+        monitor.visible = false
+    }
+
+    function test_precision_guide_jump() {
+        const guide = Observations.controlGuide(monitor.workflow.catalog, monitor.lines[0])
+        verify(guide !== null)
+        compare(guide.page, "lines")
+        compare(guide.lineId, "L1")
+        compare(guide.stationId, "s1")
+        compare(guide.role, "start")
+
+        linePage.visible = true
+        linePage.focusMissingPoint(guide.lineId, guide.stationId, guide.role)
+        compare(linePage.selectedStationId, "s1")
+        linePage.visible = false
+    }
+
+    function test_toast_anti_flood_dedup() {
+        toast.show("PLC 断线", "ERR", "通讯")
+        compare(toast.open, true)
+        compare(toast.repeatCount, 1)
+        toast.show("PLC 断线", "ERR", "通讯")
+        toast.show("PLC 断线", "ERR", "通讯")
+        compare(toast.repeatCount, 3)
+        toast.show("已重新连接", "INF", "通讯")
+        compare(toast.repeatCount, 1)
+        toast.dismiss()
+        compare(toast.open, false)
+    }
+
+    function test_4000_point_live_table_responsiveness() {
+        const devs = [], cfg = []
+        for (let d = 0; d < 20; d++) {
+            devs.push({ id: "d" + d, name: "PLC-" + d, online: true, protocol: "modbus-tcp", endpoint: "10.0.0." + d + ":502" })
+            for (let i = 0; i < 200; i++) {
+                cfg.push({ key: "d" + d + "-" + i, deviceId: "d" + d, name: "点位 " + i, address: String(40001 + i), kind: "Int16", access: "RW", poll: true, period: 200 })
+            }
+        }
+        root.perfDevices = devs
+        perfStore.load(cfg)
+        perfTable.visible = true
+        wait(40)
+        compare(perfTable.visibleCount, 4000)
+
+        const t0 = Date.now()
+        for (let i = 0; i < 2000; i++) {
+            const d = i % 20
+            const p = Math.floor(i / 20)
+            perfStore.update("d" + d + "-" + p, { value: String(100 + i), age: "0.0s", observedAt: t0, error: false, stale: false })
+        }
+        perfStore.tableModel.flushNow()
+        const elapsed = Date.now() - t0
+        console.log("QML 2000-reading burst into 4000-row VarTable: " + elapsed + " ms")
+        verify(elapsed < 120)
+        compare(perfStore.lookup("d0-0").value, "100")
+        compare(perfStore.tableModel.readingOf("d0-0").value, "100")
+        perfTable.visible = false
+    }
+
+    function test_cpp_log_page() {
+        logPage.clearLogs()
+        logPage.record("连接成功", "INF", "通讯")
+        logPage.record("读取超时", "ERR", "轮询")
+        compare(logPage.issueCount, 1)
+        logPage.toggleFreeze()
+        compare(logPage.frozen, true)
+        logPage.record("冻结期间消息", "WRN", "MES 控制")
+        compare(logPage.issueCount, 2)
+        logPage.toggleFreeze()
+        compare(logPage.frozen, false)
+    }
+
+    function test_generic_string_menu_and_legacy_stringfp() {
+        verify(varEditor.kinds.includes("String"))
+        verify(!varEditor.kinds.includes("StringFp"))
+        varEditor.original = {kind:"StringFp"}
+        const kind = findChild(varEditor, "variableType")
+        compare(kind.model.filter(s=>s==="StringFp").length,1)
+        varEditor.original = {}
+        verify(!kind.model.includes("StringFp"))
+    }
+
+    function test_f1_manual_context_and_search() {
+        compare(manualDialog.allChapters.length, 10)
+        // Context-aware chapter selection matches the active page.
+        manualDialog.openForSection("mes")
+        compare(manualDialog.activeChapter.id, "mes")
+        manualDialog.openForSection("settings")
+        compare(manualDialog.activeChapter.id, "mobile")
+        manualDialog.openForSection("lines")
+        compare(manualDialog.activeChapter.id, "lines")
+
+        // Full-text search narrows chapters accurately.
+        manualDialog.query = "frpc"
+        verify(manualDialog.filteredChapters.length >= 1)
+        verify(manualDialog.filteredChapters.some(c => c.id === "mobile"))
+        manualDialog.query = "New-NetFirewallRule"
+        compare(manualDialog.filteredChapters.length, 1)
+        compare(manualDialog.activeChapter.id, "mobile")
+        manualDialog.query = "绝对不存在的关键词xyz"
+        compare(manualDialog.filteredChapters.length, 0)
+        compare(manualDialog.activeChapter, null)
+        manualDialog.query = ""
+        compare(manualDialog.filteredChapters.length, 10)
+        manualDialog.close()
+    }
+    }
+}

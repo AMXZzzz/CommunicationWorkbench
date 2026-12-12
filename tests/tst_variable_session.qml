@@ -1,0 +1,325 @@
+import QtQuick
+import QtQuick.Controls
+import QtTest
+import Workbench.Theme
+import Workbench.Domain
+import Workbench.Devices
+import Workbench.Variables
+
+TestCase {
+    id: test
+    name: "VariableSession"
+    when: windowShown
+    property var routes: [{id:"line",online:true,endpoint:"localhost:1502",protocol:"modbus-tcp",order:"ABCD"}]
+
+    QtObject {
+        id: transport
+        property var calls: []
+        signal deviceStateChanged(string id,string state,string message)
+        signal variableResult(string id,string token,string operation,string value,string error)
+        signal rawStateChanged(string id,string token,bool active,string error)
+        signal rawFrame(string id,string token,string text,string hex)
+        signal rawSent(string id,string token,int count,string error)
+        function sharesTransport(first,second) {
+            return [first,second].every(id=>id==="line" || id==="neighbor")
+        }
+        function record(type,id,token,addr,value) {
+            calls = calls.concat([{type:type,id:id,token:token,addr:addr,value:value}])
+        }
+        function readVariable(id,token,row) {record("read",id,token,row.address,"")}
+        function writeVariable(id,token,row,value) {record("write",id,token,row.address,value)}
+        function startRaw(id,token,row) {record("start",id,token,"","")}
+        function stopRaw(id,token) {record("stop",id,token,"","")}
+        function sendRaw(id,token,value,isHex) {record("send",id,token,"",value)}
+    }
+    VarWorkingSet {id: points; devices:test.routes; onConfigurationChanged: session.invalidate()}
+    VarLiveSession {id:session;store:points;runtime:transport;devices:test.routes}
+    SignalSpy {id:notices;target:session;signalName:"notice"}
+    Component {
+        id:fieldWindow
+        ApplicationWindow {
+            visible:true;width:1000;height:640
+            WorkbenchTheme {id:colors;themeId:"dark"}
+            DevicePage {
+                id:cards;objectName:"cards";theme:colors;anchors.fill:parent;visible:false
+                property int requests:0
+                onConnectionRequested:(index,online)=>{requests++}
+            }
+            VariablesView {
+                objectName:"vars";anchors.fill:parent;theme:colors;runtime:transport;devices:cards.devices
+            }
+        }
+    }
+    function record(key,kind,address) {
+        return {key:key,deviceId:"line",name:key,kind:kind,address:address,access:kind==="自由协议"?"RAW":"RW",poll:false,period:200}
+    }
+    function init() {
+        session.reset()
+        points.load([record("speed","Int16","40001"),record("start","UInt16","40002"),record("raw","自由协议","")])
+        transport.calls=[];notices.clear()
+    }
+    function acknowledge(index,value,error) {
+        const call=transport.calls[index]
+        transport.variableResult(call.id,call.token,call.type,value,error||"")
+    }
+    function test_fifo_pulse_and_pending_terminal() {
+        verify(session.request(points.lookup("start"),"write","1",false,100))
+        verify(!session.request(points.lookup("start"),"write","1",false,100))
+        verify(session.request(points.lookup("speed"),"write","2",false))
+        verify(session.request(points.lookup("speed"),"write","3",false))
+        verify(session.beginRaw(points.lookup("raw")))
+        wait(130);compare(transport.calls.length,1)
+        acknowledge(0,"1")
+        // Even an edit while the pulse is active must reset its original address.
+        points.updateConfig("start",{address:"40099"})
+        wait(20);compare(transport.calls.length,1)
+        tryVerify(()=>transport.calls.length===2)
+        compare(transport.calls[1].addr,"40002");compare(transport.calls[1].value,"0")
+        acknowledge(1,"0");tryVerify(()=>transport.calls.length===3);compare(transport.calls[2].value,"2")
+        acknowledge(2,"2");tryVerify(()=>transport.calls.length===4);compare(transport.calls[3].value,"3")
+        acknowledge(3,"3");tryVerify(()=>transport.calls.length===5);compare(transport.calls[4].type,"start")
+        transport.rawStateChanged("line",transport.calls[4].token,true,"")
+        transport.rawFrame("line",transport.calls[4].token,"first","61")
+        transport.rawFrame("line",transport.calls[4].token,"last","62");compare(points.lookup("raw").value,"last")
+        compare(points.lookup("start").value,"")
+    }
+    function test_mes_receipt_follows_real_ack_and_rejects_revoked_queued_commands() {
+        const events=[]
+        const pulse=error=>events.push("pulse:"+error)
+        verify(session.request(points.lookup("start"),"write","1",true,45,pulse))
+        const revoked=error=>events.push("revoked:"+error)
+        revoked.valid=()=>false
+        verify(session.request(points.lookup("speed"),"write","4",true,0,revoked))
+        compare(events.length,0)
+        acknowledge(0,"1");compare(events.length,0)
+        tryVerify(()=>transport.calls.length===2);compare(transport.calls[1].value,"0")
+        acknowledge(1,"0");tryCompare(events,"length",2)
+        compare(events[0],"pulse:");verify(events[1].startsWith("revoked:") && events[1]!=="revoked:")
+        compare(transport.calls.length,2)
+        verify(session.request(points.lookup("speed"),"write","3",true,0,error=>events.push(error)))
+        transport.deviceStateChanged("line","offline","")
+        compare(events.length,3);verify(events[2]!=="")
+        acknowledge(2,"3");compare(events.length,3)
+    }
+    function test_disconnect_drops_reset_and_ignores_late_results() {
+        verify(session.request(points.lookup("start"),"write","1",false,80));acknowledge(0,"1")
+        transport.deviceStateChanged("line","offline","")
+        transport.deviceStateChanged("line","online","");wait(110)
+        compare(transport.calls.length,1)
+        verify(notices.signalArguments.some(args=>args[0].includes("复位未确认")))
+        verify(session.request(points.lookup("speed"),"read","",false))
+        const old=transport.calls[1].token
+        points.updateConfig("speed",{address:"40042"});points.updateConfig("speed",{address:"40001"})
+        transport.variableResult("line",old,"read","123","")
+        compare(points.lookup("speed").value,"")
+        verify(session.request(points.lookup("speed"),"read","",false));acknowledge(2,"456")
+        compare(points.lookup("speed").value,"456")
+    }
+    function test_concurrent_reads_coalesce_single_wire_frame() {
+        const received = []
+        verify(session.request(points.lookup("speed"), "read", "", true, 0, e => received.push("a:" + e)))
+        verify(session.request(points.lookup("speed"), "read", "", true, 0, e => received.push("b:" + e)))
+        verify(session.request(points.lookup("speed"), "read", "", true, 0, e => received.push("c:" + e)))
+        // Only ONE physical wire request is emitted for all three concurrent readers.
+        compare(transport.calls.length, 1)
+        acknowledge(0, "777")
+        compare(points.lookup("speed").value, "777")
+        compare(received.length, 3)
+        compare(received.join(","), "a:,b:,c:")
+    }
+    function test_reconnect_requires_a_new_read_or_raw_frame() {
+        verify(session.request(points.lookup("speed"),"read","",false))
+        acknowledge(0,"347")
+        transport.deviceStateChanged("line","reconnecting","")
+        compare(points.lookup("speed").age,"离线")
+        transport.deviceStateChanged("line","online","")
+        session.lastAgeTick=0;session.pump()
+        compare(points.lookup("speed").value,"347")
+        verify(points.lookup("speed").stale)
+        compare(points.lookup("speed").age,"等待读取")
+        compare(points.lookup("raw").age,"等待报文")
+        compare(transport.calls.length,1)
+        verify(session.request(points.lookup("speed"),"write","12",false))
+        acknowledge(1,"12")
+        verify(points.lookup("speed").stale)
+        verify(session.request(points.lookup("speed"),"read","",false))
+        acknowledge(2,"","超时")
+        session.lastAgeTick=0;session.pump()
+        verify(points.lookup("speed").stale)
+        verify(session.request(points.lookup("speed"),"read","",false))
+        acknowledge(3,"352")
+        compare(points.lookup("speed").value,"352")
+        verify(!points.lookup("speed").stale)
+        verify(session.beginRaw(points.lookup("raw")))
+        const token=transport.calls[4].token
+        transport.rawStateChanged("line",token,true,"")
+        transport.rawFrame("line",token,"new","6E 65 77")
+        compare(points.lookup("raw").value,"new")
+        verify(!points.lookup("raw").stale)
+    }
+    function test_reset_retries_once_and_survives_auto_reconnect() {
+        verify(session.request(points.lookup("start"),"write","1",false,40));acknowledge(0,"1")
+        tryVerify(()=>transport.calls.length===2)
+        compare(transport.calls[1].value,"0")
+        acknowledge(1,"","通讯超时")
+        // The failed reset is written once more.
+        tryVerify(()=>transport.calls.length===3)
+        compare(transport.calls[2].addr,"40002");compare(transport.calls[2].value,"0")
+        acknowledge(2,"","通讯超时")
+        wait(300);compare(transport.calls.length,3)
+        verify(notices.signalArguments.some(args=>args[0].includes("复位未确认")))
+        // A drop during the pulse keeps the reset for the automatic reconnect.
+        verify(session.request(points.lookup("start"),"write","1",false,5000));acknowledge(3,"1")
+        transport.deviceStateChanged("line","reconnecting","远端已断开连接")
+        transport.deviceStateChanged("line","connecting","")
+        wait(80);compare(transport.calls.length,4)
+        transport.deviceStateChanged("line","online","")
+        tryVerify(()=>transport.calls.length===5)
+        compare(transport.calls[4].addr,"40002");compare(transport.calls[4].value,"0")
+        acknowledge(4,"0")
+        verify(notices.signalArguments.some(args=>args[0].includes("补发")))
+        // An operator disconnect while waiting for the reconnect drops it.
+        verify(session.request(points.lookup("start"),"write","1",false,5000));acknowledge(5,"1")
+        transport.deviceStateChanged("line","reconnecting","")
+        transport.deviceStateChanged("line","offline","")
+        transport.deviceStateChanged("line","online","")
+        wait(120);compare(transport.calls.length,6)
+    }
+    function test_shared_capture_waits_for_peer_pulse() {
+        const original=routes
+        try {
+            routes=original.concat([Object.assign({},original[0],{id:"neighbor"})])
+            const raw=Object.assign(record("peer-raw","自由协议",""),{deviceId:"neighbor"})
+            points.load([record("start","UInt16","40002"),raw])
+            verify(session.request(points.lookup("start"),"write","1",false,35))
+            verify(!session.beginRaw(points.lookup("peer-raw")))
+            acknowledge(0,"1")
+            verify(!session.beginRaw(points.lookup("peer-raw")))
+            tryVerify(()=>transport.calls.length===2)
+            compare(transport.calls[1].value,"0")
+            acknowledge(1,"0")
+            verify(session.beginRaw(points.lookup("peer-raw")))
+            compare(transport.calls[2].id,"neighbor")
+            verify(!session.request(points.lookup("start"),"write","1",false,35))
+            transport.rawStateChanged("neighbor",transport.calls[2].token,true,"")
+            session.endRaw()
+            transport.rawStateChanged("neighbor",transport.calls[2].token,false,"")
+            verify(session.request(points.lookup("start"),"read","",false))
+        } finally {
+            session.reset()
+            routes=original
+        }
+    }
+    function test_configuration_has_no_measurements_and_uses_route_ids() {
+        points.update("speed",{value:"12",age:"0.2s",error:false,observedAt:1})
+        const configs=points.rows.map(row=>points.configOf(row))
+        verify(configs.every(r=>r.deviceId==="line" && !("device" in r) && !("value" in r) && !("observedAt" in r) && !("error" in r)))
+        // C++ project data can expose an array-like QVariantList instead of a JavaScript Array.
+        points.load({0:configs[0],length:1})
+        compare(points.rows.length,1);compare(points.rows[0].key,"speed")
+        points.load(configs.concat([record("var21","UInt64","40009")]))
+        compare(points.lookup("speed").value,"")
+        const key=points.save(0,{name:"next",address:"40010",kind:"UInt16",access:"RO"})
+        verify(key.startsWith("var-"));verify(!!points.lookup("var21"))
+        const first=points.save(0,{name:"first",address:"40011",kind:"Int16"})
+        verify(first.startsWith("var-"))
+        points.remove(first)
+        points.load(configs)
+        const second=points.save(0,{name:"second",address:"40011",kind:"Int16"})
+        verify(second.startsWith("var-") && second!==first)
+        compare(points.formatInput("UInt64","18446744073709551615",0).value,"18446744073709551615")
+        verify(!!points.formatInput("UInt64","18446744073709551616",0).error)
+    }
+    function test_empty_project_and_deleted_keys_stay_empty_after_restart() {
+        points.load([])
+        compare(points.rows.length,0)
+        const key=points.save(0,{name:"新增",address:"40001",kind:"Int16",access:"RO"})
+        compare(points.lookup(key).value,"");compare(points.lookup(key).observedAt,0)
+        points.remove(key);points.load(points.rows.map(r=>points.configOf(r)))
+        compare(points.rows.length,0)
+        points.applyTemplateRows(0,{id:"tpl",name:"模板"},[{id:"s",name:"模板变量",address:"40002",kind:"UInt16",access:"RO",byteLength:2}])
+        const point=points.rows[0]
+        verify(point.key!==key);compare(point.value,"");compare(point.lastReadAt,0)
+    }
+    function test_no_transport_or_offline_route_cannot_generate_a_reading() {
+        const old=routes
+        try {
+            routes=[Object.assign({},old[0],{online:false})]
+            const row=points.lookup("speed")
+            verify(!session.request(row,"read","",true))
+            verify(!session.request(row,"write","77",true))
+            verify(!session.beginRaw(points.lookup("raw")))
+            routes=old;session.runtime=null
+            verify(!session.request(row,"read","",true))
+            verify(!session.request(row,"write","77",true))
+            verify(!session.beginRaw(points.lookup("raw")))
+            compare(transport.calls.length,0);compare(points.lookup("speed").value,"")
+        } finally { session.runtime=transport;routes=old }
+    }
+    function test_reading_requires_a_matching_read_result() {
+        const cfg=Object.assign(record("speed","Int16","40001"),{value:"123",lastReadValue:"123",observedAt:100,updated:"12:00:00"})
+        points.load([cfg])
+        compare(points.lookup("speed").value,"");compare(points.lookup("speed").observedAt,0)
+        verify(session.request(points.lookup("speed"),"read","",false))
+        const call=transport.calls[0]
+        transport.variableResult(call.id,call.token,"write","99","")
+        compare(points.lookup("speed").value,"")
+        acknowledge(0,"10")
+        const observed=points.lookup("speed").observedAt
+        verify(session.request(points.lookup("speed"),"write","55",false))
+        acknowledge(1,"55")
+        compare(points.lookup("speed").value,"10");compare(points.lookup("speed").observedAt,observed)
+    }
+    function test_offline_write_draft_survives_reconnect_without_sending() {
+        const win=createTemporaryObject(fieldWindow,test,{width:1280,height:800})
+        win.requestActivate()
+        const cards=findChild(win,"cards"), vars=findChild(win,"vars")
+        cards.devices=[Object.assign({},test.routes[0],{name:"现场设备",station:"1",online:false})]
+        vars.loadConfig([record("speed","Int16","40001"),record("pressure","UInt16","40002"),
+            Object.assign(record("status","Bool","1"),{access:"RO"})])
+        vars.selectRow("speed")
+        const input=findChild(vars,"variableWriteInput"), write=findChild(vars,"variableWriteButton")
+        tryCompare(input,"visible",true)
+        verify(input.enabled && !write.enabled)
+        tryVerify(()=>win.active && input.width>0 && input.height>0)
+        waitForRendering(input)
+        mouseClick(input);tryCompare(input,"activeFocus",true)
+        keyClick(Qt.Key_4);keyClick(Qt.Key_2);keyClick(Qt.Key_Return)
+        compare(input.text,"42");compare(transport.calls.length,0)
+        vars.selectRow("pressure");compare(input.text,"")
+        vars.selectRow("status");verify(!input.visible && !write.enabled)
+        vars.selectRow("speed");compare(input.text,"42")
+        cards.devices=[Object.assign({},cards.devices[0],{online:true})]
+        transport.deviceStateChanged("line","online","")
+        tryCompare(write,"enabled",true)
+        compare(input.text,"42");compare(transport.calls.length,0)
+        mouseClick(write)
+        tryCompare(transport.calls,"length",1)
+        compare(transport.calls[0].type,"write");compare(transport.calls[0].addr,"40001");compare(transport.calls[0].value,"42")
+        acknowledge(0,"42")
+    }
+    function test_device_request_and_raw_send_need_runtime_events() {
+        const win=createTemporaryObject(fieldWindow,test)
+        verify(!!win)
+        const cards=findChild(win,"cards"), vars=findChild(win,"vars")
+        compare(cards.onlineCount,0);compare(vars.rowCount,0)
+        cards.devices=[Object.assign({},routes[0],{name:"现场设备",online:false,state:"offline"})]
+        cards.changeConnection([0],true);compare(cards.requests,1);compare(cards.onlineCount,0)
+        vars.loadConfig([Object.assign(record("raw","自由协议",""),{payload:"PING",rxEnd:"0A"})])
+        vars.openRaw("raw")
+        const terminal=findChild(win,"rawTerminal"), toggle=findChild(terminal,"rawToggle")
+        tryCompare(terminal,"opened",true)
+        verify(!toggle.enabled)
+        cards.devices=[Object.assign({},cards.devices[0],{online:true,state:"online"})]
+        tryCompare(toggle,"enabled",true);toggle.clicked()
+        tryCompare(terminal,"pending",true);verify(!terminal.running)
+        const token=transport.calls[0].token
+        transport.rawStateChanged("line",token,true,"");tryCompare(terminal,"running",true)
+        terminal.sendFrame();compare(transport.calls[1].type,"send");verify(terminal.sending)
+        transport.rawSent("line",token,4,"")
+        compare(terminal.lastFrame,"");compare(vars.variableRows[0].value,"")
+        transport.rawFrame("line",token,"PONG","50 4F 4E 47")
+        compare(terminal.lastFrame,"PONG");compare(vars.variableRows[0].value,"PONG")
+        terminal.close();transport.rawStateChanged("line",token,false,"")
+    }
+}

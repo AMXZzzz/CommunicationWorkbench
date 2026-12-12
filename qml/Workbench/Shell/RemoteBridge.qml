@@ -1,0 +1,285 @@
+import QtQuick
+import Workbench.Theme
+import Workbench.Primitives
+import Workbench.Domain
+import Workbench.Models
+import Workbench.Mes
+import Workbench.Lines
+import Workbench.Devices
+import Workbench.Templates
+import Workbench.Variables
+import Workbench.Log
+import Workbench.Settings
+import "../Domain/DeviceStatus.js" as Status
+import "../Domain/MesObservations.js" as Observations
+import "../Domain/WebExchange.js" as Exchange
+import "../Domain/TemplateCatalog.js" as Templates
+
+QtObject {
+    id: bridge
+    required property var workspace
+    required property var variables
+    required property var pages
+    required property var monitor
+    property string rawOwner:""
+    property string rawToken:""
+    property double rawLastSeen:0
+    property Timer rawLease:Timer{
+        interval:5000;repeat:true;running:!!bridge.rawOwner
+        onTriggered:if(Date.now()-bridge.rawLastSeen>20000)bridge.releaseRaw(bridge.rawOwner)
+    }
+    function releaseRaw(owner){
+        if(rawOwner!==owner)return
+        if(variables.remoteRawState().token===rawToken)variables.remoteStopRaw()
+        rawOwner="";rawToken=""
+    }
+    property int serial:0
+    property var receipts:({})
+    property var lastConfiguration: null
+    property var lastReadings: null
+
+    function configuration() {
+        const devices=workspace.devicesData, points=variables.configuredRows
+        const lines=pages.lineRecords, templates=pages.templateRecords, history=workspace.importedAlarmHistory
+        const prior=lastConfiguration
+        if(prior && prior.points===points && prior.lines===lines && prior.templates===templates && prior.history===history) {
+            if(prior.devices===devices)return prior
+            if(sameContent(prior.document.devices,devices.map(workspace.deviceConfig))) {
+                prior.devices=devices
+                return prior
+            }
+        }
+        const doc=workspace.document()
+        const snapshot={devices:devices,points:points,lines:lines,templates:templates,history:history,document:doc,
+            revision:Qt.md5("field"+JSON.stringify(doc)),
+            lineCatalog:prior && prior.devices===devices && prior.points===points ? prior.lineCatalog : Qt.md5(JSON.stringify([doc.devices,doc.variables])),
+            templateIssues:prior && prior.templates===templates ? prior.templateIssues : resolveIssues(Templates.normalize(doc.templates))}
+        lastConfiguration=snapshot
+        return snapshot
+    }
+    function readings() {
+        const rows=variables.variableRows
+        const revision=variables.readingRevision
+        if(lastReadings && lastReadings.source===rows && lastReadings.revision===revision)return lastReadings.values
+        const values=rows.map(r=>({key:r.key,value:r.value??"",lastReadValue:r.lastReadValue,lastReadAt:r.lastReadAt,
+            error:!!r.error,stale:!!r.stale,age:r.age||"",updated:r.updated||""}))
+        lastReadings={source:rows,revision:revision,values:values}
+        return values
+    }
+    function result(message){return {ok:true,message:message||"已完成"}}
+    function denied(message){return {error:message}}
+    function beginReceipt(owner,label){
+        const ticket=++serial
+        receipts[owner]=(receipts[owner]||[]).concat([{ticket:ticket,label:label,status:"等待应答",detail:"",time:new Date().toLocaleTimeString()}]).slice(-25)
+        return {ticket:ticket,finish:error=>{
+            const list=receipts[owner]
+            if(list)receipts[owner]=list.map(r=>r.ticket===ticket?Object.assign({},r,{status:error?"失败":"成功",detail:error||"",time:new Date().toLocaleTimeString()}):r)
+        }}
+    }
+    function resolveIssues(records){
+        const issues={}
+        for(const t of records){
+            const issue=Templates.resolve(records,t.id).error
+            if(issue)issues[t.id]=issue
+        }
+        return issues
+    }
+    function sameContent(a,b){
+        if(a===b)return true
+        if(!a||!b||typeof a!=="object"||typeof b!=="object"||Array.isArray(a)!==Array.isArray(b))return false
+        const keys=Object.keys(a)
+        return keys.length===Object.keys(b).length && keys.every(k=>Object.prototype.hasOwnProperty.call(b,k)&&sameContent(a[k],b[k]))
+    }
+    function monitorState(lines){
+        if(!monitor.workflow)return null
+        const flow=monitor.workflow, catalog=flow.catalog, now=Date.now(), views={}
+        for(const line of lines){
+            const stations={},parameters={}
+            const states=(line.stations||[]).map(s=>{
+                const state=Observations.stationState(catalog,line,s,now)
+                stations[s.id]={name:Observations.stationName(catalog,s),state:state,hint:Observations.stationHint(catalog,line,s,now)}
+                return state
+            })
+            for(const p of line.params||[])parameters[p.id]=Observations.parameterReadback(catalog,line,p,now)
+            const solos={}
+            for(const s of line.solos||[])solos[s.id]={stale:Observations.soloStale(catalog,s,now)}
+            const hasAlarm=flow.activeAlarms.some(a=>a.lineId===line.id)
+            views[line.id]={state:Observations.lineState(catalog,line,now,states),
+                badge:Observations.commandBadge(catalog,line,flow.holds,now,hasAlarm,states),
+                guide:Observations.controlGuide(catalog,line),stations:stations,parameters:parameters,solos:solos}
+        }
+        return Object.assign({},flow.snapshot(),{overview:Observations.overview(catalog,lines,now),lines:views})
+    }
+    function dispatch(route,args){
+        try{return handle(route,JSON.parse(JSON.stringify(args)))}catch(e){return denied(String(e.message||e))}
+    }
+    function handle(route,args){
+        if(route==="release"){
+            releaseRaw(args.owner)
+            delete receipts[args.owner];return result()
+        }
+        if(!workspace.workspaceReady)return denied("工程正在加载")
+        const snapshot=configuration(), doc=snapshot.document, rev=snapshot.revision, owner=args.owner
+        if(route==="state"){
+            const terminal=variables.remoteRawState()
+            if(rawOwner===owner && (!terminal.active||terminal.token!==rawToken)){rawOwner="";rawToken=""}
+            if(rawOwner===owner && args.watchRaw===terminal.key)rawLastSeen=Date.now()
+            const state={revision:rev,lineCatalog:snapshot.lineCatalog,live:true,config:doc,protocols:workspace.runtime?.supportedProtocols||[],
+                devices:workspace.devicesData.map(d=>({id:d.id,online:d.online,status:Status.labels[Status.code(d)],error:d.lastError||""})),
+                readings:readings(),logs:pages.copyLogs(),logSequence:pages.logSequence,templateIssues:snapshot.templateIssues,
+                receipts:receipts[owner]||[],raw:rawOwner===owner?variables.remoteRawState():null,
+                mes:monitorState(doc.lines)}
+            return state
+        }
+        if(args.kind==="editLine"){
+            if(args.live!==true || args.catalog!==snapshot.lineCatalog)return denied("设备或变量配置已变更，请重新核对绑定")
+            const prior=args.base, replacement=args.record, id=replacement?.id||prior?.id
+            if(!id || (prior && prior.id!==id))return denied("产线标识无效")
+            const current=doc.lines.find(l=>l.id===id)||null
+            if(!sameContent(current,prior||null))return denied("这条产线已被其他用户修改，请重新打开后核对")
+            args.records=current?(replacement?doc.lines.map(l=>l.id===id?replacement:l):doc.lines.filter(l=>l.id!==id)):doc.lines.concat(replacement)
+            args.kind="configure";args.section="lines"
+        }else if(args.revision!==rev)return denied("工程配置已变更，请刷新并重新核对")
+        const kind=args.kind, d=workspace.devicesData.findIndex(x=>x.id===args.id)
+        if(kind==="templatePack")return {pack:Exchange.exportTemplates(doc.templates)}
+        if(kind==="configPack"){
+            if(args.section==="devices")return {pack:doc.devices.map(Exchange.exportDevice)}
+            if(args.section==="variables")return {pack:doc.variables.map(Exchange.exportVariable)}
+            return denied("不支持的分区")
+        }
+        if(kind==="inspectAddress")return workspace.runtime?.describeAddress(args.protocol,args.address)||{}
+        if(kind==="deviceFormOptions")return {ports:workspace.runtime?.availableSerialPorts()||[],modes:workspace.runtime?.protocolTransports(args.protocol)||[],order:workspace.runtime?.defaultByteOrder(args.protocol)||"ABCD"}
+        if(kind==="parseConfigPack"){
+            if(args.section==="variables")return variables.previewImport(args.text,args.mode,args.route||"")
+            if(args.section!=="devices")return denied("不支持的分区")
+            const data=JSON.parse(args.text), records=Array.isArray(data)?data:data.devices
+            if(!Array.isArray(records)||!records.length)return denied("设备列表为空")
+            const merged=new Map(doc.devices.map(d=>[d.id,d]))
+            for(const row of records){
+                const d=row.RouteId||row.routeId?Exchange.device(Exchange.fields(row)):row
+                if(!d.id||!d.name||!d.endpoint||!workspace.runtime.supportedProtocols.includes(d.protocol))return denied("设备配置无效")
+                merged.set(d.id,d)
+            }
+            return {records:Array.from(merged.values()),added:records.length}
+        }
+        if(kind==="linePack")return {pack:Exchange.exportLines(doc.lines)}
+        if(kind==="parseLinePack"){
+            const incoming=Exchange.parseLinePack(args.text,doc.devices)
+            const records=workspace.normalizeRemoteLines(incoming.map(l=>l.id?l:Object.assign({},l,{id:"line-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2)})))
+            const merged=new Map(doc.lines.map(l=>[l.id,l]))
+            for(const l of records)merged.set(l.id,l)
+            return {records:Array.from(merged.values()),count:records.length}
+        }
+        if(kind==="parseTemplatePack"){
+            const incoming=Exchange.parseTemplatePack(args.text), merged=new Map(Templates.normalize(doc.templates).map(t=>[t.id,t]))
+            for(const t of incoming)merged.set(t.id,t)
+            const records=Array.from(merged.values())
+            for(const t of records){const cycle=Templates.resolve(records,t.id,true).error;if(cycle)return denied(cycle)}
+            return {records:records,count:incoming.length,issues:resolveIssues(records)}
+        }
+        if(kind==="removeDevice"){
+            if(d<0 || args.confirmed!==true)return denied("请确认待删除设备")
+            workspace.deleteDevice(d,args.removeVariables!==false)
+            return workspace.persist()?result("设备已删除"):denied(workspace.saveProblem)
+        }
+        if(kind==="clearLogs"){if(args.confirmed!==true)return denied("请确认清空日志");pages.clearLogs();return result("日志缓冲已清空")}
+        if(kind==="templatePreview" || kind==="templateApply")
+            return variables.remoteTemplate(args.id,args.device,kind==="templatePreview"?undefined:args.slots)
+        if(kind==="batchConnection"){
+            if(args.confirmed!==true || !Array.isArray(args.ids))return denied("请确认设备范围")
+            const wanted=new Set(args.ids),open=args.online===true
+            const indexes=workspace.devicesData.map((record,i)=>wanted.has(record.id)&&Status.canConnect(record)===open?i:-1).filter(i=>i>=0)
+            for(const i of indexes)workspace.connection(i,open)
+            return result("已处理 "+indexes.length+" 台设备")
+        }
+        if(kind==="connect"||kind==="disconnect"){
+            if(d<0)return denied("设备已移除")
+            const open=kind==="connect"
+            workspace.connection(d,open)
+            return result("连接操作已受理")
+        }
+        if(kind==="read"||kind==="write"){
+            const row=variables.rowFor(args.id)
+            if(!row || (kind==="write" && args.confirmed!==true))return denied("请确认变量及写入值")
+            const receipt=beginReceipt(owner,row.name+" · "+(kind==="read"?"读取":"写入"))
+            const ok=kind==="write"?variables.requestCommand(args.id,String(args.value),0,receipt.finish):variables.remoteRead(args.id,receipt.finish)
+            if(!ok){receipt.finish("设备离线、值无效或点位不允许此操作");return denied("设备离线、值无效或点位不允许此操作")}
+            return result("请求已受理 · "+receipt.ticket)
+        }
+        if(kind==="rawStart"||kind==="rawSend"||kind==="rawStop"||kind==="rawClear"){
+            const raw=variables.remoteRawState()
+            if(kind==="rawStart"){
+                if(raw.active && rawOwner!==owner)return denied("终端正在其他会话使用")
+                if(!variables.remoteStartRaw(args.id))return denied("终端忙或设备离线")
+                rawOwner=owner;rawToken=variables.remoteRawState().token;rawLastSeen=Date.now();return result("正在打开终端")
+            }
+            if(owner!==rawOwner || raw.key!==args.id || raw.token!==rawToken)return denied("终端不属于此会话")
+            rawLastSeen=Date.now()
+            if(kind==="rawSend"){
+                if(args.confirmed!==true || !variables.remoteSendRaw(args.value,!!args.hex))return denied("终端未就绪或发送内容为空")
+            } else if(kind==="rawClear")variables.remoteClearRaw()
+            else releaseRaw(owner)
+            return result()
+        }
+        if(kind==="configure" || kind==="removeTemplate"){
+            if(kind==="removeTemplate" && (args.confirmed!==true || !doc.templates.some(t=>t.id===args.id)))return denied("请确认待删除模板")
+            const section=kind==="removeTemplate"?"templates":args.section
+            const records=kind==="removeTemplate"?Templates.removeTemplates(doc.templates,[args.id]):args.records
+            if(!["devices","variables","lines","templates"].includes(section)||!Array.isArray(records))return denied("配置分区无效")
+            if(section==="devices" && records.some(d=>!workspace.runtime.supportedProtocols.includes(d.protocol)))return denied("协议不受支持")
+            if(section==="variables" && records.some(v=>!variables.acceptsRemoteRow(v)))return denied("有变量名称、地址、数据类型或权限无效")
+            const next=Object.assign({},doc);next[section]=records
+            const store=workspace.projectStore
+            if(!store)return denied("工程存储不可用")
+            const error=store.checkConfiguration(next)
+            if(error)return denied(error)
+            if(section==="templates"){
+                const library=Templates.normalize(records)
+                for(const t of library){const cycle=Templates.resolve(library,t.id,true).error;if(cycle)return denied(cycle)}
+            }
+            if(section==="lines"){
+                const lines=workspace.normalizeRemoteLines(records)
+                const error=workspace.saveLineRecords(lines)
+                if(error)return denied(error)
+                pages.setPublishedLines(lines)
+                return result("产线配置已保存")
+            }
+            if(section==="devices"){
+                if(records.some(r=>r.password||r.online!==undefined||r.state!==undefined))return denied("设备配置不可包含会话状态")
+                const old=workspace.devicesData
+                for(const d of old)if(!records.some(r=>r.id===d.id))workspace.runtime.disconnectDevice(d.id)
+                workspace.updateDevices(records.map(r=>Object.assign({},old.find(d=>d.id===r.id),r)))
+            }else if(section==="variables")variables.remoteConfigure(records)
+            else pages.templateRecords=records
+            workspace.changed()
+            if(!workspace.persist())return denied(workspace.saveProblem||"保存失败")
+            return result("配置已保存")
+        }
+        if(!monitor.workflow)return denied("产线监控尚未就绪")
+        let error=""
+        switch(kind){
+        case "resetPreview":{
+            const flow=monitor.workflow, stationId=args.station||""
+            error=flow.resetReview(args.line,stationId,args.alarmScope)
+            if(error)return denied(error)
+            const line=flow.lineBy(args.line)
+            return {scope:flow.scopeName(line,flow.stationBy(line,stationId)),
+                    points:flow.targets(args.line,stationId,"reset").map(t=>flow.targetDescription(t))}
+        }
+        case "command":error=monitor.workflow.execute(args.line,args.station||"",args.command,args.confirmed===true,args.alarmScope);break
+        case "parameter":{
+            const flow=monitor.workflow,line=flow.lineBy(args.line),param=line?.params?.find(p=>p.id===args.id)
+            if(!param)return denied("参数不存在")
+            const receipt=beginReceipt(owner,line.name+" · "+param.name)
+            error=flow.parameter(args.line,args.id,args.value,args.confirmed===true,group=>
+                receipt.finish(group.success===group.total?"":group.details.join("；")))
+            if(error){receipt.finish(error);return denied(error)}
+            return Object.assign(result("参数下发已受理，请核对各站回执"),{ticket:receipt.ticket})
+        }
+        case "ack":monitor.workflow.acknowledge(args.id||"");break
+        case "cancelHold":monitor.workflow.cancelHold(args.line);break
+        default:return denied("未知操作")
+        }
+        return error?denied(error):result(kind==="command"?"已受理，请核对现场回执":"已完成")
+    }
+}
