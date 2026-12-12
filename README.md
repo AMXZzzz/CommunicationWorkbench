@@ -167,8 +167,8 @@ flowchart LR
 
 > [!TIP]
 > 前往 [**GitHub Releases**](https://github.com/AMXZzzz/CommunicationWorkbench/releases) 下载最新版本：
-> - **Windows 安装版（推荐）**：`通讯调试工具-Setup-<版本>.exe`，支持一键安装、开机自启托盘与**后续在线静默升级**。
-> - **绿色便携版**：`通讯调试工具-Windows-x64-<版本>.zip`，解压后直接运行 `CommunicationWorkbench.exe`。
+> - **Windows 安装版（推荐）**：`CommunicationWorkbench-Setup-<版本>.exe`，支持一键安装、开机自启托盘与**后续在线静默升级**。
+> - **绿色便携版**：`CommunicationWorkbench-Windows-x64-<版本>.zip`，解压后直接运行 `CommunicationWorkbench.exe`。
 
 ### 在线自动更新
 软件已默认内置更新源 `github:AMXZzzz/CommunicationWorkbench`，在「**系统设置 → 关于与更新**」点击 **立即检查更新** 即可自动检测、SHA-256 校验并一键静默升级（全程保留现场工程配置与日志）。

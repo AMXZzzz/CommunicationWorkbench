@@ -36,7 +36,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "ISCC 编译失败，退出码 $LASTEXITCODE"
 }
 
-$fileName = "通讯调试工具-Setup-$Version.exe"
+$fileName = "CommunicationWorkbench-Setup-$Version.exe"
 $outExe = Join-Path $root "out\$fileName"
 if (-not (Test-Path $outExe)) {
     throw "未生成预期安装包：$outExe"

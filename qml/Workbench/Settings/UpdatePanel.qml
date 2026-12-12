@@ -66,7 +66,8 @@ ColumnLayout {
                     BenchText {
                         id: stLab; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 14)
                         theme: panel.theme; font.pixelSize: 11; font.weight: Font.DemiBold
-                        color: panel.statusTone; text: panel.updater ? panel.updater.statusMessage : ""
+                        color: panel.statusTone
+                        text: panel.state === "error" ? "检查失败" : (panel.updater ? panel.updater.statusMessage : "")
                     }
                 }
             }
@@ -127,6 +128,23 @@ ColumnLayout {
                     onClicked: panel.updater.cancel()
                 }
                 Item { Layout.fillWidth: true }
+            }
+
+            // Full wrapped error detail banner (never truncated)
+            Rectangle {
+                visible: panel.state === "error" && !!panel.updater && panel.updater.statusMessage.length > 0
+                Layout.fillWidth: true
+                implicitHeight: errDetail.implicitHeight + 16
+                radius: 6
+                color: Qt.alpha(panel.theme.red, 0.12)
+                border.color: Qt.alpha(panel.theme.red, 0.45)
+                BenchText {
+                    id: errDetail
+                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 10; rightMargin: 10 }
+                    theme: panel.theme; font.pixelSize: 12; color: panel.theme.red
+                    wrapMode: Text.Wrap
+                    text: panel.updater ? panel.updater.statusMessage : ""
+                }
             }
 
             // Available / Downloading / Ready release box

@@ -1,6 +1,6 @@
 ; =============================================================================
 ; 通讯调试工具 (Qt 6) Windows 安装包脚本 (Inno Setup 6)
-; 输出：out\通讯调试工具-Setup-<版本>.exe
+; 输出：out\CommunicationWorkbench-Setup-<版本>.exe
 ; =============================================================================
 
 #define AppName        "通讯调试工具"
@@ -39,7 +39,7 @@ SolidCompression=yes
 LZMANumBlockThreads=4
 
 OutputDir=..\out
-OutputBaseFilename=通讯调试工具-Setup-{#AppVersion}
+OutputBaseFilename=CommunicationWorkbench-Setup-{#AppVersion}
 SetupIconFile=..\assets\workbench.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 UninstallDisplayName={#AppName}

@@ -74,6 +74,7 @@ private:
     void setState(const QString &next, const QString &message);
     void persistSettings();
     void loadSettings();
+    void fetchFeed(const QUrl &url, const QUrl &fallbackUrl, bool silent);
     void parseManifest(const QByteArray &data, const QUrl &sourceUrl, bool silent);
     void abortActive();
     void cleanupTempFile();

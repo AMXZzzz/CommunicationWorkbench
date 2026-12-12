@@ -109,7 +109,9 @@ QUrl AppUpdater::resolveFeedUrl(const QString &raw)
         const QString repo = s.mid(7).trimmed();
         static const QRegularExpression repoPattern(QStringLiteral("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"));
         if (!repoPattern.match(repo).hasMatch()) return {};
-        return QUrl(QStringLiteral("https://api.github.com/repos/") + repo + QStringLiteral("/releases/latest"));
+        // Prefer the Release download CDN latest.json: avoids GitHub REST API's 60/hr IP 403 rate limit
+        // and includes the installer's SHA-256 digest.
+        return QUrl(QStringLiteral("https://github.com/") + repo + QStringLiteral("/releases/latest/download/latest.json"));
     }
     const QUrl url(s, QUrl::StrictMode);
     if (!url.isValid() || (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https")) || url.host().isEmpty())
@@ -171,10 +173,20 @@ void AppUpdater::checkForUpdates(bool silent)
             setState(QStringLiteral("error"), QStringLiteral("请填写有效的更新地址（http/https 清单链接，或 github:用户名/仓库名）"));
         return;
     }
+    QUrl fallbackUrl;
+    const QString raw = m_feedUrl.trimmed();
+    if (raw.startsWith(QLatin1String("github:"), Qt::CaseInsensitive)) {
+        const QString repo = raw.mid(7).trimmed();
+        fallbackUrl = QUrl(QStringLiteral("https://api.github.com/repos/") + repo + QStringLiteral("/releases/latest"));
+    }
     abortActive();
     cleanupTempFile();
     setState(QStringLiteral("checking"), QStringLiteral("正在检查更新…"));
+    fetchFeed(url, fallbackUrl, silent);
+}
 
+void AppUpdater::fetchFeed(const QUrl &url, const QUrl &fallbackUrl, bool silent)
+{
     QNetworkRequest req(url);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setRawHeader("User-Agent", ("CommunicationWorkbench/" + m_currentVersion).toUtf8());
@@ -182,7 +194,7 @@ void AppUpdater::checkForUpdates(bool silent)
 
     m_reply = m_nam.get(req);
     m_timeout.start(15000);
-    connect(m_reply, &QNetworkReply::finished, this, [this, url, silent] {
+    connect(m_reply, &QNetworkReply::finished, this, [this, url, fallbackUrl, silent] {
         m_timeout.stop();
         auto *r = m_reply.data();
         m_reply = nullptr;
@@ -195,8 +207,16 @@ void AppUpdater::checkForUpdates(bool silent)
         r->deleteLater();
 
         if (err != QNetworkReply::NoError || (httpStatus >= 400 && httpStatus != 0)) {
+            if (httpStatus == 404 && fallbackUrl.isValid()) {
+                fetchFeed(fallbackUrl, {}, silent);
+                return;
+            }
             if (silent) {
                 setState(QStringLiteral("idle"), {});
+            } else if (httpStatus == 403) {
+                setState(QStringLiteral("error"), QStringLiteral("更新源拒绝访问或被限流 (HTTP 403)，请稍后重试或改用内网 latest.json 地址"));
+            } else if (httpStatus == 404) {
+                setState(QStringLiteral("error"), QStringLiteral("未找到更新清单 (HTTP 404)，请确认仓库已公开且已发布 Release"));
             } else {
                 setState(QStringLiteral("error"), QStringLiteral("检查更新失败：") + (httpStatus ? QStringLiteral("HTTP %1 · ").arg(httpStatus) : QString()) + errStr);
             }

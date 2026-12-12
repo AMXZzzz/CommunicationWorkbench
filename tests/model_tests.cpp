@@ -189,7 +189,7 @@ private slots:
         QVERIFY(AppUpdater::isNewerVersion("v1.1.0", "1.0.0"));
         QVERIFY(!AppUpdater::isNewerVersion("1.0.0", "1.0.0"));
         QCOMPARE(AppUpdater::resolveFeedUrl("github:acme/workbench").toString(),
-                 "https://api.github.com/repos/acme/workbench/releases/latest");
+                 "https://github.com/acme/workbench/releases/latest/download/latest.json");
 
         // Spin up a real local HTTP/1.1 test server serving latest.json, GitHub format, and a payload.
         QTcpServer server;
