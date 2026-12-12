@@ -223,6 +223,15 @@ private slots:
         const QString ini = dir.filePath("prefs.ini");
         const QString base = QString("http://127.0.0.1:%1").arg(server.serverPort());
         AppUpdater updater(ini, "1.0.0");
+        QCOMPARE(updater.feedUrl(), "github:AMXZzzz/CommunicationWorkbench");
+        QCOMPARE(updater.autoCheck(), false);
+
+        // Explicitly clearing the feed URL (e.g., air-gapped PC) persists across reload.
+        updater.saveSettings("", false);
+        {
+            AppUpdater reloaded(ini, "1.0.0");
+            QCOMPARE(reloaded.feedUrl(), "");
+        }
 
         // 1. Valid latest.json with relative URL + matching SHA-256 -> download succeeds & enters ready
         manifestBody = QString(R"({"version":"1.1.0","publishedAt":"2026-12-12","notes":"测试更新","url":"Test-Setup-1.1.0.exe","sha256":"%1"})")

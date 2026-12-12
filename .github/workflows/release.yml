@@ -60,7 +60,7 @@ jobs:
           host: 'windows'
           target: 'desktop'
           arch: 'win64_msvc2022_64'
-          modules: 'qtserialport qthttpserver'
+          modules: 'qtserialport qtwebsockets qthttpserver qtimageformats'
           cache: true
 
       - name: Configure CMake
@@ -79,6 +79,8 @@ jobs:
 
       - name: Package Portable Zip & Windows Setup Installer
         shell: pwsh
+        env:
+          RELEASE_NOTES: ${{ steps.ver.outputs.notes }}
         run: |
           $v = "${{ steps.ver.outputs.version }}"
           $vnum = "${{ steps.ver.outputs.version_num }}"
@@ -91,9 +93,7 @@ jobs:
           [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path out\Release).Path, $zipPath, [IO.Compression.CompressionLevel]::Optimal, $false, [Text.Encoding]::UTF8)
 
           powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\build-installer.ps1 `
-            -Version $v -VersionNum $vnum -Notes @"
-${{ steps.ver.outputs.notes }}
-"@ -BaseUrl $baseUrl
+            -Version $v -VersionNum $vnum -Notes $env:RELEASE_NOTES -BaseUrl $baseUrl
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

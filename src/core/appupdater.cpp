@@ -53,7 +53,8 @@ void AppUpdater::loadSettings()
 {
     if (m_settingsPath.isEmpty()) return;
     QSettings s(m_settingsPath, QSettings::IniFormat);
-    m_feedUrl = s.value(QStringLiteral("updater/feedUrl"), QString()).toString().trimmed();
+    if (s.contains(QStringLiteral("updater/feedUrl")))
+        m_feedUrl = s.value(QStringLiteral("updater/feedUrl")).toString().trimmed();
     m_autoCheck = s.value(QStringLiteral("updater/autoCheck"), false).toBool();
 }
 

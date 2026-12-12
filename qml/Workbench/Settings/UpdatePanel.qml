@@ -81,7 +81,7 @@ ColumnLayout {
                     theme: panel.theme
                     Layout.fillWidth: true
                     enabled: !panel.busy
-                    placeholderText: "http://内网IP/latest.json 或 github:用户名/仓库名"
+                    placeholderText: "github:AMXZzzz/CommunicationWorkbench 或 http://内网IP/latest.json"
                     Accessible.name: "更新源地址"
                 }
                 BenchText { theme: panel.theme; secondary: true; text: "自动检查" }

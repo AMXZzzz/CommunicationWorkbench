@@ -20,7 +20,7 @@ jobs:
           host: 'windows'
           target: 'desktop'
           arch: 'win64_msvc2022_64'
-          modules: 'qtserialport qthttpserver'
+          modules: 'qtserialport qtwebsockets qthttpserver qtimageformats'
           cache: true
 
       - name: Configure CMake

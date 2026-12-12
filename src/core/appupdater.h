@@ -80,7 +80,7 @@ private:
 
     QString m_settingsPath;
     QString m_currentVersion;
-    QString m_feedUrl;
+    QString m_feedUrl = QStringLiteral("github:AMXZzzz/CommunicationWorkbench");
     bool m_autoCheck = false;
 
     QString m_state = QStringLiteral("idle");
