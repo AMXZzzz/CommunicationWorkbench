@@ -9,14 +9,18 @@
     <script src="endpoints.js"></script>
     <script src="appearance.js"></script>
     <link rel="stylesheet" href="app.css" />
+    <script src="shell.js" defer></script>
     <script src="engineering.js" defer></script>
     <script src="settings.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
     <header>
+      <button type="button" id="navToggle" aria-controls="tabs" aria-expanded="false" aria-label="导航" hidden>☰</button>
       <strong class="app-brand"><img src="workbench.svg" width="16" height="16" alt="" />通讯调试工具</strong><span id="mode"></span>
-      <label class="appearance-picker">外观<select id="themePicker" aria-label="界面主题"></select></label>
+      <span id="host" hidden></span>
+      <button id="fullscreen" type="button" hidden>全屏</button>
+      <label class="appearance-picker"><span>外观</span><select id="themePicker" aria-label="界面主题"></select></label>
       <button id="logout" hidden>退出登录</button>
     </header>
     <div id="reconnectBanner" class="reconnect-banner" role="alert" hidden>
@@ -36,18 +40,24 @@
         ><button class="primary">登录</button>
       </form>
       <div id="app" hidden>
+        <button id="shade" type="button" hidden aria-label="关闭导航"></button>
         <nav id="tabs" aria-label="工作台页面"></nav>
-        <label id="searchLabel" hidden
-          >筛选<input
+        <div id="content">
+          <div id="pageHead"></div>
+          <div id="filters"><label id="searchLabel" hidden>
+          <input aria-label="筛选"
             id="search"
             type="search"
             placeholder="输入设备、变量或日志关键词"
-        /></label>
-        <section id="panel"></section>
+        /></label><div id="tools" class="actions"></div></div>
+          <section id="panel"></section>
+        </div>
+        <div id="statusbar"><span id="status"></span><span>现场工程 · Qt / C++</span></div>
       </div>
       <p id="notice" role="status"></p>
     </main>
     <nav id="mobileTabs" class="mobile-tabbar" aria-label="移动端快捷导航" hidden></nav>
+    <dialog id="alarms" aria-label="报警记录"></dialog>
     <dialog id="dialog">
       <form id="dialogForm">
         <h2></h2>

@@ -3,6 +3,7 @@
 #include "plcprotocol.h"
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QNetworkProxy>
 #include <QQueue>
 #include <QRegularExpression>
 #include <QSerialPort>
@@ -166,6 +167,8 @@ public:
             if (!claimRoute("tcp",tcpEndpoint)) return;
             if (serialModbus()) serialRecoveryKey="tcp/"+protocol+"/"+tcpEndpoint;
             tcp = new QTcpSocket(this);
+            // Field devices use direct TCP even when the system proxy has LAN exceptions.
+            tcp->setProxy(QNetworkProxy::NoProxy);
             io = tcp;
             connect(tcp,&QTcpSocket::connected,this,[this]{
                 if (!s7()) {connected();return;}

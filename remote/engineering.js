@@ -125,7 +125,7 @@ function ruleFields(parent, rule, device) {
   drawCondition();parent.append(group);
   bindField(parent, rule, "advice", "处置建议");
 }
-function lineForm(original,initialSection="stations") {
+function lineForm(original,initialSection="stations",focusId="") {
   const revision = state.revision;
   const context=lineEditContext(original);
   const line = structuredClone(
@@ -369,6 +369,7 @@ function lineForm(original,initialSection="stations") {
           }),
         ),
       );
+      row.dataset.item=item.id;
       body.append(row);
     }
     if(selected==="stations"){
@@ -438,9 +439,14 @@ function lineForm(original,initialSection="stations") {
       line.name = name.value.trim();
       line.masterDeviceId = owner.value;
       if (!line.name) throw Error("请输入产线名称");
+      selectedItem.lines=line.id;
       return act("editLine",{...context,record:line},revision);
     },
   );
+  if(focusId)requestAnimationFrame(()=>{
+    const target=focusId==="add"?body.lastElementChild:[...body.children].find(n=>n.dataset.item===focusId);
+    target?.scrollIntoView({block:focusId==="add"?"end":"center"});
+  });
 }
 function templateForm(original) {
   const revision = state.revision;
@@ -527,9 +533,9 @@ function templateForm(original) {
     );
   });
 }
-function applyTemplate(tpl) {
+function applyTemplate(tpl,deviceId) {
   const revision = state.revision,
-    [l, pick] = field("目标设备", state.config.devices[0]?.id, deviceOptions());
+    [l, pick] = field("目标设备", deviceId || state.config.devices[0]?.id, deviceOptions());
   let version = 0,
     preview = null;
   const area = node("div");
@@ -598,34 +604,33 @@ function templateApplyButton(template){
   if(issue){apply.disabled=true;apply.title=issue;return actions(apply,node("small",issue,"bad"));}
   return apply;
 }
+const selectedItem={lines:"",templates:""};
 function linePage() {
-  const lines = page === "lines";
-  panel.append(
-    title(
-      tabs[page],
-      ...(lines?[button("返回 MES 监控",()=>navigatePage("mes",true))]:[]),
-      button(lines ? "新建产线" : "新建模板", () =>
-        lines ? lineForm(null) : templateForm(null),
-      ),
-      controls(),
-    ),
-  );
-  const list = state.config[page];
-  panel.append(
-    table(
-      ["名称", lines ? "工站" : "点位 / 继承", ...(lines?[]:["使用设备"]),"操作"],
-      list.map((v) => [
-        v.name,
-        lines
-          ? (v.stations || []).map(s=>s.followDeviceName?state.config.devices.find(d=>d.id===s.deviceId)?.name||s.name:s.name).join(" → ")
-          : (v.points || []).map((p) => p[0]).concat((v.includes||[]).map(id=>"继承 "+(list.find(t=>t.id===id)?.name||id))).join("、"),
-        ...(lines?[]:[new Set(state.config.variables.filter(p=>p.templateId===v.id||p.templateName===v.name).map(p=>p.deviceId)).size]),
-        actions(
+  const lines=page==="lines",list=state.config[page];
+  const create=()=>lines?lineForm(null):templateForm(null);
+  const add=lines?"新建产线":"新建模板";
+  panel.append(title(tabs[page],controls(),...(lines?[button("返回 MES 监控",()=>navigatePage("mes",true))]:[]),styledButton("＋ "+add,create)));
+  if(!list.length){
+    panel.append(emptyPage(page,lines?"还没有产线":"还没有寄存器模板",lines?"从设备管理选择工站，再绑定变量配置中的点位。":"定义可重复使用的寄存器点位，也可以导入现有模板。",styledButton("＋ "+add,create),button("导入 JSON",()=>importSection(page))));
+    return;
+  }
+  const v=list.find(x=>x.id===selectedItem[page])||list[0];
+  const layout=node("div",null,"split"),index=node("div",null,"line-index"),detail=node("div",null,"table-body");
+  index.append(node("h3",(lines?"产线列表":"模板列表")+" · "+list.length));
+  for(const row of list){
+    const b=button("",()=>{selectedItem[page]=row.id;render()});
+    b.setAttribute("aria-current",String(row===v));
+    b.append(node("strong",row.name),node("small",lines?(row.stations||[]).length+" 工站 · "+(row.solos||[]).length+" 离散设备":(row.points||[]).length+" 点位 · "+(row.includes||[]).length+" 引用"));
+    index.append(b);
+  }
+  layout.append(index,detail);panel.append(layout);
+  const ops=actions(
           button("编辑", () => (lines ? lineForm(v) : templateForm(v))),
           ...(lines ? [button("复制产线",async()=>{
             const c=structuredClone(v);c.id=uid("line");c.name+=" 副本";
             for(const st of c.stations||[]){st.id=uid("station");for(const rule of st.rules||[])rule.id=uid("rule")}
             for(const rule of c.rules||[])rule.id=uid("rule");
+            selectedItem.lines=c.id;
             await act("editLine",{...lineEditContext(null),record:c});
           })] : [templateApplyButton(v)]),
           button("删除", () => {
@@ -638,8 +643,58 @@ function linePage() {
               "确认删除",
             );
           }),
-        ),
-      ]),
-    ),
-  );
+        );
+  const head=actions(node("h2",v.name),ops);
+  head.classList.add("detail-head");detail.append(head);
+  if(!lines){
+    const count=new Set(state.config.variables.filter(p=>p.templateId===v.id||p.templateName===v.name).map(p=>p.deviceId)).size;
+    const refs=(v.includes||[]).map(id=>list.find(t=>t.id===id)?.name||id);
+    detail.append(node("p",count+" 台设备使用"+(refs.length?" · 引用 "+refs.join("、"):""),"muted"));
+    if(state.templateIssues?.[v.id])detail.append(node("p",state.templateIssues[v.id],"bad"));
+    detail.append(table(["名称","地址","类型","字节","权限","小数位","说明"],(v.points||[]).map(p=>[p[0],p[5],p[1],p[2],p[3],p[7]??0,p[4]])));
+    return;
+  }
+  const devices=new Map(state.config.devices.map(d=>[d.id,d]));
+  const stations=v.stations||[];
+  const master=devices.get(v.masterDeviceId);
+  const topology=node("article",null,"topology");
+  const strip=node("div",null,"flow-strip");
+  topology.append(actions(node("h3","工艺拓扑"),node("small","拖动工站卡片排序 · 点击编辑点位")),
+    node("div","整线　"+v.name+"　·　线主控 "+(master?.name||"未选择")+"　·　"+(v.params||[]).length+" 个可下发参数","master"),strip);
+  for(const [i,s] of stations.entries()){
+    const dev=devices.get(s.deviceId);
+    const b=styledButton("",()=>lineForm(v,"stations",s.id),"station config-station");
+    b.draggable=true;
+    b.ondragstart=event=>{event.dataTransfer.effectAllowed="move";event.dataTransfer.setData("application/x-workbench-station",s.id)};
+    b.ondragover=event=>{if(event.dataTransfer.types.includes("application/x-workbench-station"))event.preventDefault()};
+    b.ondrop=event=>{
+      event.preventDefault();
+      const from=stations.findIndex(t=>t.id===event.dataTransfer.getData("application/x-workbench-station"));
+      if(from<0||from===i)return;
+      const copy=structuredClone(v),revision=state.revision,context=lineEditContext(v);
+      copy.stations.splice(i,0,copy.stations.splice(from,1)[0]);
+      dialog("保存工站顺序",[node("p",copy.stations.map(t=>t.name).join(" → "))],
+        ()=>act("editLine",{...context,record:copy},revision),"保存排序");
+    };
+    const tags=actions();
+    for(const [key,label] of Object.entries({state:"态",start:"启",stop:"停",reset:"复"})){
+      const bound=!!s.bindings?.[key];
+      const tag=node("span",label,bound?"run":"stop");
+      tag.title=bound?"已绑定":"未绑定";tags.append(tag);
+    }
+    b.append(actions(node("b","⠿ "+String(i+1).padStart(2,"0"),"mono"),node("small",(s.rules||[]).length+" 条规则")),
+      node("strong",s.followDeviceName?dev?.name||s.name:s.name),node("small",dev?.protocol||"未绑定设备","mono"),tags);
+    strip.append(b);
+  }
+  strip.append(styledButton("＋ 添加工站",()=>lineForm(v,"stations","add"),"add-card"));
+  detail.append(topology);
+  const cards=node("div",null,"grid");
+  for(const [key,name] of [["params","整线下发参数"],["kpis","产线 KPI"],["rules","产线报警规则"]]){
+    const items=v[key]||[],card=node("article");
+    card.append(actions(node("h3",name+" · "+items.length),button("配置",()=>lineForm(v,key))));
+    for(const row of items)card.append(node("p",[row.name,row.unit].filter(Boolean).join(" · ")));
+    if(!items.length)card.append(node("small","尚未配置"));
+    cards.append(card);
+  }
+  detail.append(cards);
 }

@@ -7,6 +7,7 @@
 #include <QProcess>
 #include <QScopeGuard>
 #include <QElapsedTimer>
+#include <QNetworkProxyFactory>
 #include <QSerialPort>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -779,6 +780,65 @@ private slots:
         QTRY_COMPARE(states.last()[1].toString(),"offline");
         slave.kill();
         slave.waitForFinished(3000);
+    }
+    void deviceTcpIgnoresSystemProxyOnConnectAndRetry()
+    {
+        // A LAN exemption can return DIRECT for the device but a proxy for a
+        // destination-less query. Qt skips both checks on loopback, so also
+        // verify the socket policy when running without a local adapter IP.
+        class LanProxy final : public QNetworkProxyFactory {
+        public:
+            QList<QNetworkProxy> queryProxy(const QNetworkProxyQuery &query) override {
+                if (query.peerHostName().isEmpty())
+                    return {QNetworkProxy(QNetworkProxy::HttpProxy,"127.0.0.1",1)};
+                return {QNetworkProxy::NoProxy};
+            }
+        };
+        const QHostAddress local(qEnvironmentVariable("WORKBENCH_TEST_LOCAL_IPV4","127.0.0.1"));
+        QVERIFY(local.protocol()==QAbstractSocket::IPv4Protocol && local!=QHostAddress::AnyIPv4);
+        QTcpServer server;
+        server.setProxy(QNetworkProxy::NoProxy);
+        QVERIFY2(server.listen(local),qPrintable(server.errorString()));
+        const bool system=QNetworkProxyFactory::usesSystemConfiguration();
+        const auto prior=system ? QNetworkProxy() : QNetworkProxy::applicationProxy();
+        const auto restore=qScopeGuard([&] {
+            if (system) QNetworkProxyFactory::setUseSystemConfiguration(true);
+            else QNetworkProxy::setApplicationProxy(prior);
+        });
+        QNetworkProxyFactory::setApplicationProxyFactory(new LanProxy);
+        WorkbenchRuntime runtime;
+        QSignalSpy states(&runtime,&WorkbenchRuntime::deviceStateChanged);
+        QSignalSpy results(&runtime,&WorkbenchRuntime::variableResult);
+        const QString endpoint=local.toString()+":"+QString::number(server.serverPort());
+        runtime.connectDevice("lan",{{"protocol","modbus-tcp"},{"endpoint",endpoint},{"reconnectMs",150}});
+        for (int attempt=0; attempt<2; ++attempt) {
+            const int first=attempt ? 3 : 0;
+            QTRY_VERIFY(states.size()>=first+2);
+            QCOMPARE(states[first][1].toString(),"connecting");
+            QVERIFY2(states[first+1][1].toString()=="online",qPrintable(states[first+1][2].toString()));
+            QTRY_VERIFY(server.hasPendingConnections());
+            auto *peer=server.nextPendingConnection();
+            QCOMPARE(peer->peerAddress(),local);
+            auto *socket=runtime.findChild<QTcpSocket *>();
+            QVERIFY(socket);
+            QCOMPARE(socket->proxy().type(),QNetworkProxy::NoProxy);
+            QCOMPARE(QNetworkProxy::applicationProxy().type(),QNetworkProxy::HttpProxy);
+            runtime.readVariable("lan","read",{{"kind","UInt16"},{"address","40001"}});
+            QTRY_COMPARE(peer->bytesAvailable(),12);
+            const auto request=peer->readAll();
+            QCOMPARE(request.mid(6).toHex(),"010300000001");
+            peer->write(request.left(4)+QByteArray::fromHex("0005010302002a"));
+            QTRY_COMPARE(results.size(),attempt+1);
+            QCOMPARE(results.last()[4].toString(),QString());
+            QCOMPARE(results.last()[3].toString(),"42");
+            if (!attempt) {
+                peer->disconnectFromHost();
+                QTRY_VERIFY(states.size()>=3);
+                QCOMPARE(states[2][1].toString(),"reconnecting");
+            }
+        }
+        runtime.disconnectAll();
+        QTRY_COMPARE(states.last()[1].toString(),"offline");
     }
     void loopback()
     {

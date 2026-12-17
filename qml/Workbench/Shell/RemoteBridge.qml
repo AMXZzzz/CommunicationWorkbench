@@ -112,11 +112,23 @@ QtObject {
     function monitorState(lines){
         if(!workspace.workflow)return null
         const flow=workspace.workflow, catalog=flow.catalog, now=Date.now(), views={}
+        // Keep browser command availability tied to the same live workflow as the desktop.
+        function commandHints(line, station) {
+            const hints = {}
+            for (const command of ["start", "stop", "reset"]) {
+                const reason = station ? flow.stationDisabledReason(station, command)
+                                       : flow.lineDisabledReason(line, command)
+                if (reason) hints[command] = reason
+                else if (station && !flow.canIssue(station, command)) hints[command] = "请检查工站设备与点位绑定"
+            }
+            return hints
+        }
         for(const line of lines){
             const stations={},parameters={}
             const states=(line.stations||[]).map(s=>{
                 const state=Observations.stationState(catalog,line,s,now)
-                stations[s.id]={name:Observations.stationName(catalog,s),state:state,hint:Observations.stationHint(catalog,line,s,now)}
+                stations[s.id]={name:Observations.stationName(catalog,s),state:state,hint:Observations.stationHint(catalog,line,s,now),
+                                commandHints:commandHints(line,s)}
                 return state
             })
             for(const p of line.params||[])parameters[p.id]=Observations.parameterReadback(catalog,line,p,now)
@@ -124,6 +136,7 @@ QtObject {
             for(const s of line.solos||[])solos[s.id]={stale:Observations.soloStale(catalog,s,now)}
             const hasAlarm=flow.activeAlarms.some(a=>a.lineId===line.id)
             views[line.id]={state:Observations.lineState(catalog,line,now,states),
+                commandHints:commandHints(line,null),
                 badge:Observations.commandBadge(catalog,line,flow.holds,now,hasAlarm,states),
                 guide:Observations.controlGuide(catalog,line),stations:stations,parameters:parameters,solos:solos}
         }

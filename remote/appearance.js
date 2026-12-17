@@ -2,6 +2,34 @@
 (() => {
   const root = document.documentElement;
   const setting = "CommunicationWorkbench.theme";
+  const transparency = "CommunicationWorkbench.wallpaperTransparency";
+  const night = "CommunicationWorkbench.wallpaperDarkLocked";
+  function applyShade() {
+    let percent = 59, locked = false;
+    try {
+      const saved = Number(localStorage.getItem(transparency) ?? 59);
+      if (saved >= 0 && saved <= 100) percent = saved;
+      locked = localStorage.getItem(night) === "true";
+    } catch {}
+    // Same two-stop gradient as WorkbenchTheme.wallpaperShade.
+    function shade(original, dark) {
+      const value = percent <= 59 ? original * percent / 59 : 1 - (1-original) * (100-percent) / 41;
+      return 100 * (locked ? 1 - (1-value) * (1-dark) / (1-original) : value) + "%";
+    }
+    root.style.setProperty("--shade-left",shade(.73,.88));
+    root.style.setProperty("--shade-right",shade(.45,.80));
+    root.dataset.transparency = percent;
+    root.toggleAttribute("data-night",locked);
+    document.dispatchEvent(new Event("appearancechange"));
+  }
+  window.setWallpaperOptions = (percent, locked) => {
+    try {
+      if (percent == null) localStorage.removeItem(transparency);
+      else localStorage.setItem(transparency,percent);
+      localStorage.setItem(night,locked);
+    } catch {}
+    applyShade();
+  };
   let current = "dark";
   try { current = localStorage.getItem(setting) || current; } catch {}
 
@@ -19,12 +47,15 @@
     if (palette.wallpaper) root.style.setProperty("--wallpaper", 'url("' + palette.wallpaper + '")');
     else root.style.removeProperty("--wallpaper");
     root.style.colorScheme = palette.dark ? "dark" : "light";
+    for (const role of ["navInk","navMuted","navActive","navAccent","navLine"])
+      root.style.removeProperty("--"+role);
     for (const [role, value] of Object.entries(palette)) {
       if (typeof value === "string" && value.startsWith("#"))
         root.style.setProperty("--" + role, value);
     }
     const picker = document.getElementById("themePicker");
     if (picker) picker.value = current;
+    applyShade();
   }
   apply(current);
   document.addEventListener("DOMContentLoaded", () => {
@@ -43,5 +74,6 @@
   });
   window.addEventListener("storage", event => {
     if (event.key === setting || event.key === null) apply(event.newValue || "dark");
+    if (event.key === transparency || event.key === night) applyShade();
   });
 })();

@@ -1,4 +1,72 @@
 "use strict";
+let themeSection;
+function buildThemeSection() {
+  const root = document.documentElement;
+  const section = node("article");
+  const choices = node("div",null,"theme-choices");
+  const slider = node("input"), lock = node("input"), output = node("output");
+  slider.type = "range";
+  slider.setAttribute("aria-label","背景透明度");
+  lock.type = "checkbox";
+  const night = node("label","锁定深色");
+  night.prepend(lock);
+  const tools = actions(node("span","背景透明度"),slider,output,
+    button("恢复默认",()=>setWallpaperOptions(null,lock.checked)),night);
+  tools.classList.add("theme-tools");
+  slider.oninput = lock.onchange = () => setWallpaperOptions(slider.value,lock.checked);
+  const groups = switcher(workbenchThemeGroups.map(g=>[g.id,g.name]),"",showGroup);
+  function showGroup(id) {
+    if (choices.dataset.group === id) return;
+    choices.dataset.group = id;
+    tools.hidden = id !== "background";
+    choices.replaceChildren();
+    for (const [index,group] of workbenchThemeGroups.entries()) {
+      groups.children[index].setAttribute("aria-pressed",String(id===group.id));
+      if (id !== group.id) continue;
+      for (const palette of group.choices) {
+        const b = button("",()=>{
+          const picker = el("themePicker");
+          picker.value = palette.id;
+          picker.dispatchEvent(new Event("change"));
+        });
+        b.dataset.themeId = palette.id;
+        b.setAttribute("aria-pressed",String(root.dataset.theme===palette.id));
+        const preview = node(palette.wallpaper?"img":"span",null,"theme-preview");
+        if (palette.wallpaper) {
+          preview.alt = "";
+          preview.loading = "lazy";
+          preview.style.objectFit = "cover";
+          preview.src = palette.wallpaper;
+        } else {
+          preview.style.background = "linear-gradient(90deg,"+palette.sidebar+" 21%,"+palette.base+" 21%)";
+          for (const color of [palette.okInk,palette.amber,palette.red]) {
+            const card = node("i");
+            Object.assign(card.style,{color,background:palette.surface,borderColor:palette.line});
+            preview.append(card);
+          }
+        }
+        b.append(preview,node("strong",palette.name),node("small",palette.description));
+        choices.append(b);
+      }
+    }
+  }
+  let lastTheme;
+  function sync() {
+    const id = root.dataset.theme;
+    if (lastTheme !== id) {
+      lastTheme = id;
+      showGroup(workbenchPalette(id).wallpaper?"background":"solid");
+      for (const b of choices.children) b.setAttribute("aria-pressed",String(b.dataset.themeId===id));
+    }
+    slider.value = root.dataset.transparency;
+    output.textContent = slider.value+"%";
+    lock.checked = root.hasAttribute("data-night");
+  }
+  section.append(node("h2","界面外观"),actions(groups,node("small","仅保存到当前浏览器")),tools,choices);
+  document.addEventListener("appearancechange",sync);
+  sync();
+  return section;
+}
 function settingsPage() {
   panel.append(title("系统设置"));
   const access = state.access;
@@ -61,7 +129,8 @@ function settingsPage() {
     );
     cards.append(card);
   }
-  panel.append(cards);
+  themeSection ??= buildThemeSection();
+  panel.append(cards,themeSection);
 }
 function settingsDialog(section, current) {
   const fields = [],

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.3 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.5 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -83,7 +83,7 @@ if(MSVC)
 endif()
 
 set(remote_assets
-    remote/index.html remote/app.css remote/app.js remote/engineering.js remote/settings.js
+    remote/index.html remote/app.css remote/app.js remote/shell.js remote/engineering.js remote/settings.js
     remote/palettes.js remote/appearance.js remote/endpoints.js
     remote/workbench.svg remote/favicon.svg
     remote/wallpapers/blue-collage.png remote/wallpapers/sakura-station.png remote/wallpapers/comet-sky.jpg

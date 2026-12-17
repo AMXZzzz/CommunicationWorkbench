@@ -2,9 +2,9 @@
 const el = (id) => document.getElementById(id);
 const tabs = {
   mes: "MES 监控",
+  lines: "产线配置",
   devices: "设备管理",
   variables: "变量配置",
-  lines: "产线配置",
   templates: "寄存器模板",
   log: "通讯日志",
   settings: "系统设置",
@@ -35,6 +35,7 @@ function node(tag, s, cls) {
 }
 function button(s, fn) {
   const b = node("button", s);
+  if (/^(删除|清空日志|移除)/.test(s)) b.className="danger";
   b.type = "button";
   b.onclick = () =>
     Promise.resolve()
@@ -49,6 +50,7 @@ function actions(...items) {
 }
 function say(s) {
   el("notice").textContent = s || "";
+  if(el("alarms").open&&!D.open){const feedback=el("alarms").querySelector(".drawer-message");if(feedback)feedback.textContent=s||""}
 }
 async function copyLogText(text){
   if(!text){say("当前筛选没有日志");return}
@@ -68,6 +70,7 @@ if (/Huawei|HarmonyOS|Mobile|Android|iPhone/i.test(navigator.userAgent)) {
 }
 function setDisconnected(lost, reason) {
   netLost = lost;
+  if(state)updateConnection();
   const banner = el("reconnectBanner");
   if (!banner) return;
   banner.hidden = !lost;
@@ -75,6 +78,9 @@ function setDisconnected(lost, reason) {
 }
 function auth(show) {
   el("login").hidden = show;
+  el("navToggle").hidden=!show;
+  el("fullscreen").hidden=!show||!document.fullscreenEnabled;
+  el("host").hidden=!show;
   el("app").hidden = !show;
   el("logout").hidden = !show||localSession;
   if (el("mobileTabs")) el("mobileTabs").hidden = !show;
@@ -85,10 +91,14 @@ function auth(show) {
     localSession=false;
     state = null;
     frozenLog=null;logLevel="";logCategory="";variableRoute="";
+    showNav(false);
+    el("alarms").close();
+    writes.clear();
     frozenMes=null;soloVisibility.clear();allSolosOpen=true;
     mesParamDrafts.clear();mesParamSends.clear();
-    el("mode").textContent = "";
+    el("mode").textContent = "";document.title="通讯调试工具";
     if (D.open) D.close();
+    panel.replaceChildren();el("pageHead").replaceChildren();
     el("password").focus();
   }
 }
@@ -124,6 +134,7 @@ async function api(path, body, resume=true, etag="") {
 }
 async function refresh(force=false) {
   if (!csrf || busy) return;
+  if (!force && CSS.supports("selector(select:open)") && document.querySelector("#content select:open")) return;
   busy = true;
   const seq = serial;
   try {
@@ -135,6 +146,7 @@ async function refresh(force=false) {
     lastEtag = next.__etag || "";
     delete next.__etag;
     // The server only sends sections changed since this client's last applied snapshot.
+    const previous = state;
     state = next.partial ? { ...state, ...next } : next;
     for (const [key, sent] of mesParamSends) {
       if (!sent.ticket) continue;
@@ -147,7 +159,14 @@ async function refresh(force=false) {
       }
     }
     auth(true);
-    el("mode").textContent = "现场工程";
+    // Live readings should not tear down engineering forms or an active station drag.
+    if (!force && previous && previous.revision===state.revision &&
+        (page==="lines" || page==="templates" ||
+         (page==="settings" && previous.access && JSON.stringify(previous.access)===JSON.stringify(state.access)
+          && JSON.stringify(previous.devices)===JSON.stringify(state.devices)))) {
+      updateShell();
+      return;
+    }
     render();
     if (page === "variables" && incomingTemplate) {
       const template = state.config.templates.find(t => t.id === incomingTemplate);
@@ -564,16 +583,18 @@ function editVariable(v) {
 }
 function controls() {
   return actions(
-    button("导入", () => importSection(page)),
-    button("导出", async() => download(page + ".json", page==="templates"?(await api("action",{kind:"templatePack",revision:state.revision})).pack:state.config[page])),
+    button("导入 JSON", () => importSection(page)),
+    button("导出 JSON", async() => download(page + ".json", page==="templates"?(await api("action",{kind:"templatePack",revision:state.revision})).pack:state.config[page])),
     button("编辑 JSON", () => sectionEdit(page)),
     ...(["devices","variables"].includes(page)?[button("导出 Web 格式",async()=>download(page==="devices"?"web-devices.json":"web-variables.json",(await api("action",{kind:"configPack",section:page,revision:state.revision})).pack))]:[]),
     ...(page==="lines"?[button("导出 Web JSON",async()=>download("web-lines.json",(await api("action",{kind:"linePack",revision:state.revision})).pack))]:[]),
   );
 }
 function devicePage() {
-  const [selector,pick]=field("连接状态",deviceStatus,[["","全部"],...["在线","未连接","连接中","重连中","连接失败"]]);
-  pick.onchange=()=>{deviceStatus=pick.value;render()};
+  const statuses=["在线","未连接","连接中","重连中","连接失败"];
+  el("tools").append(switcher([["","全部"],...statuses.map(t=>[t,t])],deviceStatus,value=>{
+    deviceStatus=value;render();
+  }));
   const liveById=new Map(state.devices.map(d=>[d.id,d]));
   const filtered=state.config.devices.filter(d=>(!deviceStatus||liveById.get(d.id)?.status===deviceStatus) &&
     [d.id,d.name,d.protocol,d.endpoint].join(" ").toLowerCase().includes(search.toLowerCase()));
@@ -582,49 +603,88 @@ function devicePage() {
     if(!ids.length){say("当前范围没有可操作设备");return}
     confirmAction(open?"批量连接":"批量断开","对当前筛选中的 "+ids.length+" 台设备执行此操作？","batchConnection",{ids,online:open});
   };
-  panel.append(
-    title(
-      tabs.devices,
-      button("添加设备", () => recordForm("devices")),
-      button("变量配置",()=>{variableRoute="";return navigatePage("variables",true)}),
-      button("刷新",refresh),button("连接筛选设备",()=>bulk(true)),button("断开筛选设备",()=>bulk(false)),
-      controls(),
+  const add=()=>recordForm("devices");
+  const goVars=id=>{variableRoute=id;return navigatePage("variables",true)};
+  const connect=button("连接筛选设备",()=>bulk(true)),disconnect=button("断开筛选设备",()=>bulk(false));
+  connect.disabled=!filtered.some(d=>["未连接","连接失败"].includes(liveById.get(d.id)?.status||"未连接"));
+  disconnect.disabled=!filtered.some(d=>["在线","连接中","重连中"].includes(liveById.get(d.id)?.status));
+  panel.append(title(tabs.devices,controls(),button("变量配置",()=>goVars("")),button("刷新",()=>refresh(true)),
+    connect,disconnect,styledButton("＋ 添加设备",add)));
+  el("tools").append(node("small",filtered.length+" 台 · "+filtered.filter(d=>liveById.get(d.id)?.online).length+" 在线"));
+  const grid=node("div",null,"device-grid");
+  for(const d of filtered){
+    const live=liveById.get(d.id)||{},open=["在线","重连中","连接中"].includes(live.status);
+    const card=node("article",null,"device-card");
+    const heading=node("div",null,"card-heading");
+    heading.dataset.family=d.protocol.split("-")[0];
+    const name=node("div");
+    name.append(node("strong",d.name),node("small",d.protocol,"mono"));
+    const tone=live.online?"run":live.status==="连接失败"?"alarm":open?"stop":"offline";
+    heading.append(name,badge(live.status||"未连接",tone));
+    const facts=node("dl");
+    const detail=(k,v)=>facts.append(node("dt",k),node("dd",v,"mono"));
+    detail("路由 ID",d.id);
+    detail("连接端点",d.endpoint);
+    if(!isRawProtocol(d.protocol)){
+      if(protocolProfile(d.protocol).slot>=0)detail("机架 / 槽位",(d.rack??0)+" / "+(d.slot??protocolProfile(d.protocol).slot));
+      else detail("站号",d.station||"—");
+      detail("字节序",d.order||"—");
+    }
+    const msg=node("small",live.error||"",tone);
+    msg.title=live.error||"";
+    const buttons=actions(
+  button(live.status==="重连中"?"停止重连":live.status==="连接中"?"取消连接":open ? "断开" : "连接", () =>
+    confirmAction(
+      d.name,
+      open ? "断开这台设备？" : "连接这台设备？",
+      open ? "disconnect" : "connect",
+      { id: d.id },
     ),
-    selector,
-  );
-  panel.append(
-    table(
-      ["设备", "协议 / 端点", "状态", "操作"],
-      filtered
-        .map((d) => {
-          const live = state.devices.find((x) => x.id === d.id) || {},
-            open = ["在线", "重连中", "连接中"].includes(live.status);
-          return [
-            d.name,
-            d.protocol + " · " + d.endpoint + (!isRawProtocol(d.protocol) && d.station && d.station !== "—" ? " · 站 " + d.station : ""),
-            live.status,
-            actions(
-              button(open ? "断开" : "连接", () =>
-                confirmAction(
-                  d.name,
-                  open ? "断开这台设备？" : "连接这台设备？",
-                  open ? "disconnect" : "connect",
-                  { id: d.id },
-                ),
-              ),
-              button("变量",()=>{variableRoute=d.id;return navigatePage("variables",true)}),
-              button("编辑", () => recordForm("devices", d)),
-              button("删除", () =>{
-                const revision=state.revision,rows=state.config.variables.filter(v=>v.deviceId===d.id);
-                const box=node("input");box.type="checkbox";box.checked=true;
-                const option=node("label","同时删除 "+rows.length+" 条变量");option.prepend(box);
-                dialog("删除设备",[node("p",d.name),option],()=>act("removeDevice",{id:d.id,confirmed:true,removeVariables:box.checked},revision),"确认删除");
-              }),
-            ),
-          ];
-        }),
-    ),
-  );
+  ),
+  button("变量",()=>goVars(d.id)),
+  button("编辑", () => recordForm("devices", d)),
+  button("删除", () =>{
+    const revision=state.revision,rows=state.config.variables.filter(v=>v.deviceId===d.id);
+    const box=node("input");box.type="checkbox";box.checked=true;
+    const option=node("label","同时删除 "+rows.length+" 条变量");option.prepend(box);
+    dialog("删除设备",[node("p",d.name),option],()=>act("removeDevice",{id:d.id,confirmed:true,removeVariables:box.checked},revision),"确认删除");
+  }),
+);
+    if(!open)buttons.firstChild.classList.add("primary");
+    card.append(heading,facts,msg,buttons);
+    grid.append(card);
+  }
+  if(!filtered.length&&state.config.devices.length)panel.append(node("p","没有匹配的设备","muted"));
+  const more=styledButton("添加设备路由",add,"add-card");
+  more.prepend(node("span","＋"));
+  grid.append(more);
+  panel.append(grid);
+}
+
+const writes=new Map();
+function writeCell(v,device,online) {
+  if(v.kind==="自由协议")return button("收发",()=>openRaw(v));
+  if(v.access==="RO")return node("small","只读");
+  const input=node("input");
+  input.id="write-"+v.key;
+  input.setAttribute("aria-label","写入 "+v.name);
+  input.autocomplete="off";
+  input.placeholder="输入新值";
+  input.value=writes.get(v.key)||"";
+  const send=styledButton("写入",()=>{
+    const value=input.value,revision=state.revision;
+    if(!value.trim()||!online)return;
+    dialog("确认写入",[node("p",device.name+" · "+v.name+" · "+v.address),node("p","写入值　"+value,"metric")],
+      ()=>act("write",{id:v.key,value,confirmed:true},revision),"确认写入");
+  },"write-btn");
+  send.title=online?"确认后写入":"设备连接后可写入";
+  const sync=()=>{send.disabled=!online||!input.value.trim()};
+  input.oninput=()=>{if(input.value)writes.set(v.key,input.value);else writes.delete(v.key);sync()};
+  input.oncompositionstart=()=>{input.dataset.composing="1"};
+  input.oncompositionend=()=>{delete input.dataset.composing};
+  input.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)send.click()};
+  sync();
+  const box=actions(input,send);box.classList.add("write-cell");return box;
 }
 function variablePage() {
   const routes=state.config.devices.map(d=>[d.id,state.config.devices.some(other=>other.id!==d.id&&other.name===d.name)?d.name+" · "+d.id:d.name]);
@@ -640,7 +700,7 @@ function variablePage() {
     title(
       tabs.variables,
       button("管理设备",()=>navigatePage("devices",true)),
-      button("添加变量", () => recordForm("variables")),
+      styledButton("＋ 添加变量", () => recordForm("variables")),
       button("批量改地址",()=>rewriteAddresses(scope)),
       button("批量读取", async () => {
         const revision = state.revision,
@@ -661,44 +721,43 @@ function variablePage() {
       }),
       controls(),
     ),
-    actions(route,filterLabel),
   );
-  const owned=state.config.variables.filter(v=>variableRoute&&v.deviceId===variableRoute&&(v.templateId||v.templateName));
-  if(owned.length)panel.append(button("解除模板",()=>{
+  route.className="compact-route";
+  el("tools").append(route,filterLabel,node("small",shown.length+" 个变量 · "+scope.filter(v=>v.poll).length+" 轮询"));
+  const layout=node("div",null,"split"),body=node("div",null,"table-body");
+  layout.append(deviceList(routes),body);panel.append(layout);
+  const owned=variableRoute?scope.filter(v=>v.templateId||v.templateName):[];
+  if (variableRoute && state.config.devices.some(d=>d.id===variableRoute)) {
+    const templates = state.config.templates;
+    const linked = templates.find(t=>owned.some(v=>v.templateId===t.id || (!v.templateId&&v.templateName===t.name)));
+    if (templates.length) {
+      const [label,select] = field("模板",linked?.id || "",[["","选择模板"],...templates.map(t=>[t.id,t.name])]);
+      select.onchange = () => {
+        const tpl = templates.find(t=>t.id===select.value);
+        select.value = linked?.id || "";
+        if (tpl) applyTemplate(tpl,variableRoute);
+      };
+      el("tools").append(label);
+      if (linked) el("tools").append(button("重新同步模板",()=>applyTemplate(linked,variableRoute)));
+    } else el("tools").append(button("新建模板",()=>templateForm(null)));
+  }
+  if(owned.length)el("tools").append(button("解除模板",()=>{
     const keys=new Set(owned.map(v=>v.key)),revision=state.revision;
     dialog("解除设备模板",[node("p","将删除此设备的 "+keys.size+" 条模板变量。")],
       ()=>configureRows("variables",state.config.variables.filter(v=>!keys.has(v.key)),revision),"确认解除");
   }));
-  panel.append(
+  const byId=new Map(state.config.devices.map(d=>[d.id,d]));
+  const onlineIds=new Set(state.devices.filter(d=>d.online).map(d=>d.id));
+  const readings=new Map(state.readings.map(r=>[r.key,r]));
+  body.append(
     table(
-      ["变量", "设备 / 地址", "类型 / 字节", "当前值", "刷新 / 轮询", "操作"],
+      ["名称", "设备 / 地址", "类型 / 字节", "当前值", "刷新 / 轮询", "写入", "操作"],
       shown.map((v) => {
-        const d = state.config.devices.find((x) => x.id === v.deviceId),
-          r = getRead(v.key),
-          ops = [];
-        if (v.kind === "自由协议") {
-          ops.push(button("收发", () => openRaw(v)));
-        } else {
-          if (v.access !== "WO")
-            ops.push(button("读", () => act("read", { id: v.key })));
-          if (v.access !== "RO")
-            ops.push(
-              button("写", () => {
-                const [l, i] = field("写入值", "");
-                const rev = state.revision;
-                dialog(
-                  (d?.name || "") + " · " + v.name + " · " + v.address,
-                  [l],
-                  () =>
-                    act(
-                      "write",
-                      { id: v.key, value: i.value, confirmed: true },
-                      rev,
-                    ),
-                  "确认写入",
-                );
-              }),
-            );
+        const d=byId.get(v.deviceId),r=readings.get(v.key),ops=[];
+        if(v.kind!=="自由协议" && v.access!=="WO"){
+          const read=button("读",()=>act("read",{id:v.key}));
+          read.disabled=!onlineIds.has(v.deviceId);
+          ops.push(read);
         }
         ops.push(button("编辑", () => editVariable(v)));
         if (!v.templateId)
@@ -719,22 +778,19 @@ function variablePage() {
             }),
           );
         return [
-          v.name,
-          (d?.name || v.deviceId) + " · " + v.address,
+          node("strong",v.name),
+          node("span",(d?.name||v.deviceId)+" · "+(v.address||"—"),"mono"),
           v.kind+(v.kind==="自由协议"?"":" · "+v.byteLength),
-          r?.error
-            ? "异常 " + r.value
-            : r?.stale
-              ? "陈旧 " + r.value
-              : (r?.value ?? "—"),
+          node("strong",(r?.error?"异常 ":r?.stale?"陈旧 ":"")+(r?.value==null||r.value===""?"—":r.value)+(v.unit?" "+v.unit:""),"reading mono "+(r?.error?"alarm":r?.stale?"stop":"")),
           v.kind==="自由协议"||v.access==="WO"?"—":actions(node("span",r?.age||"—"),button((v.poll?"● ":"○ ")+v.period+" ms",()=>configureRows("variables",state.config.variables.map(x=>x.key===v.key?{...x,poll:!x.poll}:x),state.revision))),
+          writeCell(v,d,!!d&&onlineIds.has(v.deviceId)),
           actions(...ops),
         ];
       }),
     ),
   );
   if (state.receipts.length) {
-    panel.append(
+    body.append(
       node("h2", "本会话读写回执"),
       table(
         ["请求", "状态", "时间", "详情"],
@@ -880,24 +936,7 @@ function alarmItem(a) {
 function lineMonitorExtras(article, line) {
   const mes = state.mes;
   if (!mes) return;
-  const holds = (mes.holds || []).filter((h) => h.lineId === line.id);
   const dt = mes.downtime?.[line.id];
-  if (holds.length)
-    article.append(
-      node(
-        "p",
-        "指令保持 · " +
-          holds
-            .map(
-              (h) =>
-                (line.stations.find((s) => s.id === h.stationId)?.name ||
-                  h.stationId) +
-                " " +
-                ({ start: "启动", stop: "停止" }[h.command] || h.command),
-            )
-            .join("、"),
-      ),
-    );
   if (dt)
     article.append(
       node(
@@ -910,47 +949,41 @@ function lineMonitorExtras(article, line) {
       ),
     );
 }
-function monitorSummary(mes) {
-  if (!mes) return;
-  const alarms = mes.activeAlarms || [];
-  panel.append(
-    title(
-      "活动报警",
-      button("全部确认", () => act("ack", { occurrences: alarms.map(a=>JSON.stringify([a.key,a.raisedAt])) })),
-      ...(alarms.length && !alarms.some(a=>!a.ackedAt || a.lineId!==alarms[0].lineId)?[button("整线复位",()=>confirmReset(alarms[0].lineId,"",{occurrence:""}))]:[]),
-    ),
-    table(["位置", "报警", "级别", "发生时间", "处置"], alarms.map(alarmItem)),
-  );
-  if (mes.history?.length)
-    panel.append(
-      node("h3", "恢复记录"),
-      table(
-        ["位置", "报警", "发生时间", "恢复时间", "持续", "原因"],
-        mes.history.map((h) => [
-          h.lineName+" / "+h.stationName,
-          h.name,
-          new Date(h.raisedAt).toLocaleString(),
-          new Date(h.endedAt).toLocaleString(),
-          duration(h.endedAt-h.raisedAt),
-          h.reason,
-        ]),
-      ),
-    );
-  const o = mes.lastOutcome;
-  if (o?.title)
-    panel.append(
-      node(
-        "p",
-        o.title +
-          " · " +
-          o.success +
-          " / " +
-          o.total +
-          " 已确认 · " +
-          (o.details || []).join("；"),
-      ),
-    );
+function renderAlarms() {
+  const drawer=el("alarms"),mes=state.mes||{},alarms=mes.activeAlarms||[];
+  const pending=alarms.filter(a=>!a.ackedAt);
+  const ack=button("全部确认",()=>act("ack",{occurrences:pending.map(a=>JSON.stringify([a.key,a.raisedAt]))}));
+  ack.disabled=!pending.length;
+  const header=title("活动报警 · "+alarms.length,ack,button("关闭",()=>drawer.close()));
+  const content=node("div",null,"alarm-content");
+  if(alarms.length&&alarms.every(a=>a.ackedAt&&a.lineId===alarms[0].lineId))
+    content.append(button("整线复位",()=>confirmReset(alarms[0].lineId,"",{occurrence:""})));
+  for(const alarm of alarms){
+    const [place,name,level,time,ops]=alarmItem(alarm);
+    const card=node("article",null,"alarm-card");
+    card.dataset.severity=alarm.severity;
+    card.append(actions(badge(level,alarm.severity==="alarm"?"alarm":alarm.severity==="warning"?"stop":""),
+      node("strong",name)),node("p",place+" · "+time,"muted"));
+    if(alarm.variable)card.append(node("p",alarm.variable+" · "+(alarm.value??"—")+"  "+(alarm.condition||"")));
+    if(alarm.advice)card.append(node("p",alarm.advice));
+    card.append(ops);content.append(card);
+  }
+  if(!alarms.length)content.append(node("p","暂无活动报警","muted"));
+  const history=mes.history||[];
+  content.append(node("h3","恢复记录 · "+history.length));
+  for(const h of history){
+    const card=node("article");
+    card.append(node("strong",h.name),node("p",[h.lineName,h.stationName,h.reason].filter(Boolean).join(" · ")),
+      node("small",new Date(h.raisedAt).toLocaleString()+" → "+new Date(h.endedAt).toLocaleString()+" · "+duration(h.endedAt-h.raisedAt)));
+    content.append(card);
+  }
+  drawer.replaceChildren(header,node("div",el("notice").textContent,"drawer-message"),content);
 }
+function openAlarms(){
+  renderAlarms();
+  if(!el("alarms").open)el("alarms").showModal();
+}
+let monitorLine="";
 function lineParameterRow(line, param, readback) {
   const key = JSON.stringify([line.id, param.id]);
   const row = node("div", null, "line-param");
@@ -1000,28 +1033,49 @@ function lineParameterRow(line, param, readback) {
 function mesPage() {
   if(frozenMes && frozenMes.revision!==state.revision)frozenMes=null;
   const snap=frozenMes||state;
-  panel.append(title(tabs.mes,button("配置产线",()=>navigatePage("lines",true)),button(frozenMes?"恢复实时显示":"冻结读数",()=>{frozenMes=frozenMes?null:structuredClone(state);render()}),
-    button(allSolosOpen?"收起离散设备":"展开离散设备",()=>{allSolosOpen=!allSolosOpen;soloVisibility.clear();render()})));
-  const overview = snap.mes?.overview;
-  if (overview)
-    panel.append(
-      node(
-        "p",
-        "工站 " +
-          overview.stations +
-          " · 离散设备 " +
-          overview.solos +
-          " · 运行中 " +
-          overview.running +
-          " · 离线 " +
-          overview.offline +
-          " · "+(frozenMes?"读数已冻结":overview.live?"采集中":overview.period?"采集超时":"未开启轮询")+" · 最近采集 " +
-          (overview.latest
-            ? new Date(overview.latest).toLocaleTimeString()
-            : "—"),
-        "muted",
-      ),
-    );
+  const lines=state.config.lines,mes=state.mes||{},alarms=mes.activeAlarms||[];
+  const overview=snap.mes?.overview;
+  const alarmButton=styledButton(alarms.length?"活动报警 "+alarms.length:"报警记录 "+(mes.history||[]).length,openAlarms,alarms.length?"alarm-trigger":"");
+  alarmButton.prepend(icon("alarm"));
+  const toolbar=title(tabs.mes);
+  const controls=toolbar.lastChild;
+  if(!lines.some(l=>l.id===monitorLine))monitorLine="";
+  if(lines.length){
+    const [,pick]=field("",monitorLine,[["","全部产线"],...lines.map(l=>[l.id,l.name])]);
+    pick.setAttribute("aria-label","选择产线");
+    pick.onchange=()=>{monitorLine=pick.value;render()};
+    controls.append(pick);
+    const feed=frozenMes?"读数已冻结":overview?.live?"采集中":overview?.period?"采集超时":"未开启轮询";
+    controls.append(node("span",feed+(overview?.latest?" · "+new Date(overview.latest).toLocaleTimeString():""),feed==="采集中"?"run":"stop"),
+      styledButton(frozenMes?"恢复实时显示":"冻结读数",()=>{frozenMes=frozenMes?null:structuredClone(state);render()},frozenMes?"primary":""),
+      button(allSolosOpen?"收起离散设备":"展开离散设备",()=>{allSolosOpen=!allSolosOpen;soloVisibility.clear();render()}));
+  }
+  controls.append(alarmButton,button("配置产线",()=>navigatePage("lines",true)));
+  panel.append(toolbar);
+  if(el("alarms").open && !D.open)renderAlarms();
+  if(!lines.length){
+    panel.append(emptyPage("lines","还没有产线","在产线配置中编排工站、绑定设备和变量，保存后即可在这里监控。",
+      styledButton("配置产线",()=>navigatePage("lines",true)),button("设备管理",()=>navigatePage("devices",true))));
+    return;
+  }
+  if(overview){
+    const summary=node("div",null,"summary");
+    for(const [label,value,tone] of [["产线",lines.length],["离散设备",overview.solos],["设备合计",overview.stations+overview.solos],
+        ["运行中",overview.running,"run"],["离线 / 陈旧",overview.offline,overview.offline?"stop":""],["活动报警",alarms.length,alarms.length?"alarm":"run"]]){
+      const stat=node("div");
+      stat.append(node("small",label),node("strong",value,tone));summary.append(stat);
+    }
+    panel.append(summary);
+  }
+  for(const line of lines){
+    if(!mes.holds?.some(h=>h.lineId===line.id))continue;
+    const strip=actions(node("strong",line.name+" · 指令保持中"),
+      node("span",mes.holds.filter(h=>h.lineId===line.id).map(h=> (line.stations.find(s=>s.id===h.stationId)?.name||h.stationId)+" "+({start:"启动",stop:"停止"}[h.command]||h.command)).join("、")),
+      button("撤销保持",()=>act("cancelHold",{line:line.id})));
+    strip.classList.add("hold");panel.append(strip);
+  }
+  const outcome=mes.lastOutcome;
+  if(outcome?.title)panel.append(node("p",outcome.title+" · "+outcome.success+" / "+outcome.total+" 已确认 "+(outcome.details||[]).join("；"),"outcome"));
   const labels = {
     run: "运行",
     stop: "停止",
@@ -1029,44 +1083,47 @@ function mesPage() {
     offline: "离线",
     unknown: "待确认",
   };
-  for (const line of state.config.lines) {
-    const observations = snap.mes?.lines?.[line.id];
-    const a = node("article");
-    a.append(
-      node(
-        "h2",
-        line.name +
-          (observations
-            ? " · " + (observations.badge || labels[observations.state] || "待确认")
-            : ""),
-      ),
-    );
-    lineMonitorExtras(a, line);
-    const guide=state.mes?.lines?.[line.id]?.guide;
-    if(guide)a.append(button(guide.message,()=>navigatePage(guide.page,true)));
+  for(const line of lines){
+    if(monitorLine&&line.id!==monitorLine)continue;
+    const observations=snap.mes?.lines?.[line.id];
+    const hits=alarms.filter(a=>a.lineId===line.id);
+    const a=node("article",null,"line-box"+(hits.length?" has-alarm":""));
+    const guide=mes.lines?.[line.id]?.guide;
     const stations = line.stations || [];
-    const cmds = (station) =>
-      actions(
-        ...["start", "stop", "reset"].map((c, i) =>
-          button(["启动", "停止", "复位"][i], () =>
-            c==="stop"?act("command",{line:line.id,station:station?.id||"",command:"stop"}):c==="reset"?confirmReset(line.id,station?.id||""):confirmAction(
-              line.name + " · " + (station?.name || "整线"),
-              ["启动", "停止", "复位"][i] +
-                " · " +
-                (station?.name || stations.map((s) => s.name).join("、"))+(c==="start"?" · 每 5 秒核对已绑定的工站状态，可撤销保持。":""),
-              "command",
-              { line: line.id, station: station?.id || "", command: c },
-            ),
-          ),
-        ),
-      );
-    a.append(
-      cmds(null),
-      button("撤销保持", () => act("cancelHold", { line: line.id })),
-    );
-    a.append(actions(node("h3","整线参数下发"),button("配置参数",()=>lineForm(line,"params"))));
-    if(!line.params?.length)a.append(node("p","尚未配置参数","muted"));
-    for (const p of line.params || []) a.append(lineParameterRow(line, p, observations?.parameters[p.id]));
+    function cmds(station) {
+      const live = mes.lines?.[line.id];
+      const target = station ? live?.stations?.[station.id] : live;
+      const id = station?.id || "";
+      const group = actions();
+      for (const [command, label] of Object.entries({start:"启动",stop:"停止",reset:"复位"})) {
+        const b = button(label, () => {
+          if (command === "reset") return confirmReset(line.id,id);
+          const args = {line:line.id, station:id, command};
+          if (command === "stop") return act("command",args);
+          confirmAction(line.name+" · "+(target?.name || "整线"),
+            "启动 · "+(target?.name || stations.map(s=>s.name).join("、"))+" · 每 5 秒核对已绑定的工站状态，可撤销保持。",
+            "command",args);
+        });
+        b.title = target?.commandHints?.[command] || "";
+        b.disabled = !!b.title;
+        group.append(b);
+      }
+      return group;
+    }
+    const status=observations?.state||"unknown";
+    const controller=snap.config.devices.find(d=>d.id===line.masterDeviceId);
+    const head=actions(node("h2",line.name),node("small",controller?"线主控 "+controller.name+" · "+controller.endpoint:
+      stations.length+" 站 · "+stations.filter(s=>snap.devices.some(d=>d.id===s.deviceId&&d.online)).length+" 在线"),
+      badge(observations?.badge||labels[status],hits.length?"alarm":status));
+    if(hits.length)head.append(styledButton(hits.length+" 条报警",openAlarms,"alarm-trigger"));
+    const group=cmds(null);group.className="actions commands";
+    head.className="line-header actions";head.append(group);a.append(head);
+    const strip=actions();strip.classList.add("line-info");
+    lineMonitorExtras(strip,line);
+    if(guide)strip.append(button(guide.message,()=>navigatePage(guide.page,true)));
+    strip.append(button("配置参数",()=>lineForm(line,"params")));
+    a.append(strip);
+    for (const p of line.params || []) a.append(lineParameterRow(line, p, observations?.parameters?.[p.id]));
     const kpis = node("div", null, "grid");
     for (const k of line.kpis || [])
       kpis.append(
@@ -1080,31 +1137,30 @@ function mesPage() {
           "card metric",
         ),
       );
-    a.append(kpis);
-    const grid = node("div", null, "grid");
-    for (const s of stations) {
-      const c = node("div", null, "card");
-      c.append(
-        node("h3", observations?.stations[s.id]?.name||s.name),
-        node(
-          "p",
-          "状态 " + (labels[observations?.stations[s.id]?.state] || "待确认"),
-        ),
-      );
-      if (observations?.stations[s.id]?.hint)
-        c.append(node("small", observations.stations[s.id].hint));
-      else if(s.valueKey){
-        const point=state.config.variables.find(v=>v.key===s.valueKey && v.deviceId===s.deviceId);
-        c.append(node("small",(point?.name||"点位已失效")+" · "+mesReading(snap,s.valueKey,s.deviceId)+" "+(point?.unit||"")));
-      }
-      const alarms=(state.mes?.activeAlarms||[]).filter(a=>a.lineId===line.id && a.stationId===s.id);
-      if(alarms.length)c.append(node("p",alarms.length+" 警 · "+alarms.map(a=>a.name).join("、")));
-      c.append(cmds(s));
+    if(kpis.childElementCount)a.append(kpis);
+    const grid=node("div",null,"flow-strip");
+    for(const [index,s] of stations.entries()){
+      const view=observations?.stations?.[s.id],status=view?.state||"unknown";
+      const device=snap.config.devices.find(d=>d.id===s.deviceId);
+      const c=node("div",null,"station");
+      c.dataset.state=status;
+      const faults=hits.filter(h=>h.stationId===s.id);
+      const title=actions(node("span",String(index+1).padStart(2,"0"),"mono"),node("strong",view?.name||s.name));
+      if(faults.length)title.append(styledButton(faults.length+" 警",openAlarms,"alarm-trigger"));
+      const reading=s.valueKey?mesReading(snap,s.valueKey,s.deviceId):"";
+      const point=snap.config.variables.find(v=>v.key===s.valueKey && v.deviceId===s.deviceId);
+      const data=actions(badge(labels[status],status),node("small",view?.hint||faults[0]?.name||(reading?reading+" "+(point?.unit||""):"")));
+      const group=cmds(s);group.className="actions commands";
+      const info=node("small",device?[device.name===s.name?"":device.name,device.protocol].filter(Boolean).join(" · "):"未绑定设备","mono");
+      info.title=device?.endpoint||"";
+      c.append(title,info,data,group);
       grid.append(c);
     }
-    a.append(grid);
-    const solo = node("div", null, "grid"),open=soloVisibility.get(line.id)??allSolosOpen;
-    a.append(actions(button((open?"▾ ":"▸ ")+"离散设备 "+(line.solos||[]).length,()=>{soloVisibility.set(line.id,!open);render()}),button("添加离散设备",()=>soloMonitorForm(line,null))));
+    a.append(node("h3","工艺流 · "+stations.length+" 站"),grid);
+    if(!stations.length)grid.append(button("＋ 添加工站",()=>lineForm(line)));
+    const solo = node("div", null, "grid solo-grid"),open=soloVisibility.get(line.id)??allSolosOpen;
+    const soloHead=actions(button((open?"▾ ":"▸ ")+"离散设备 "+(line.solos||[]).length,()=>{soloVisibility.set(line.id,!open);render()}),button("添加离散设备",()=>soloMonitorForm(line,null)));
+    soloHead.classList.add("solo-heading");a.append(soloHead);
     if(open)
     for (const s of line.solos || []) {
       const c = node("div", null, "card");
@@ -1117,7 +1173,9 @@ function mesPage() {
         ),
       );
       const device=state.config.devices.find(d=>d.id===s.deviceId);
-      c.append(node("small",device?device.protocol+" · "+device.endpoint+" · "+(observations?.solos?.[s.id]?.stale?"未更新":"在线"):"设备已移除"),button("编辑",()=>soloMonitorForm(line,s)));
+      const online=snap.devices.some(d=>d.id===s.deviceId&&d.online);
+      const status=!online?"离线":observations?.solos?.[s.id]?.stale?"未更新":"在线";
+      c.append(node("small",device?device.protocol+" · "+device.endpoint+" · "+status:"设备已移除"),button("编辑",()=>soloMonitorForm(line,s)));
       for (const m of s.metrics || []) {
         const v = state.config.variables.find((v) => v.key === m.variableKey && v.deviceId===s.deviceId);
         c.append(
@@ -1138,7 +1196,7 @@ function mesPage() {
     }
     panel.append(a);
   }
-  monitorSummary(state.mes);
+
 }
 function rewriteAddresses(rows) {
   const revision=state.revision, records=state.config.variables.slice();
@@ -1201,7 +1259,7 @@ function logPage(){
     if(day!==lastDay){lines.append(node("h3",day,"log-day"));lastDay=day}
     const time=full?stamp.slice(stamp.indexOf(" ")+1):stamp;
     const line=node("div",null,"log-row"),level=node("span",r[1],"log-level "+(r[1]==="ERR"?"bad":r[1]==="WRN"?"warn":"muted"));
-    line.append(node("time",logMs?time:time.split(".")[0]),level,marked(r[2],term),marked(r[3],term));lines.append(line);
+    line.dataset.level=r[1];line.append(node("time",logMs?time:time.split(".")[0]),level,marked(r[2],term),marked(r[3],term));lines.append(line);
   }
   if(!rows.length)lines.append(node("p",all.length?"暂无记录符合当前筛选":"暂无记录","muted"));
   pane.append(lines);
@@ -1217,16 +1275,17 @@ function logPage(){
       await act("clearLogs",{confirmed:true},revision);frozenLog=null;logScroll=0;logLastSequence=-1;
     },"确认清空")});clear.disabled=!all.length;
   const saveView=button("导出筛选结果",()=>download("通讯日志-筛选.txt",(frozenLog?rows:hits).map(r=>r.join("\t")).join("\n")));saveView.disabled=!rows.length;
-  panel.append(title("通讯日志",downloadAll,saveView,copy,clear),actions(levelButtons,category),actions(
+  panel.append(title("通讯日志",downloadAll,saveView,copy,clear),pane);
+  el("tools").append(levelButtons,category,actions(
     toggle("毫秒",logMs,()=>{logMs=!logMs;render()}),
-    toggle("自动滚动",logFollow,()=>{logFollow=!logFollow;if(logFollow)logLastSequence=-1;render()}),freeze),pane,
-    node("p","显示 "+rows.length+(matchCount>rows.length?" / 命中 "+matchCount:"")+" · 缓冲 "+all.length+" / 2000 · "+(frozenLog?"冻结期间新增 "+since+" 条":logFollow?"跟随中":"手动滚动"),"muted"));
+    toggle("自动滚动",logFollow,()=>{logFollow=!logFollow;if(logFollow)logLastSequence=-1;render()}),freeze));
+  panel.append(node("p","显示 "+rows.length+(matchCount>rows.length?" / 命中 "+matchCount:"")+" · 缓冲 "+all.length+" / 2000 · "+(frozenLog?"冻结期间新增 "+since+" 条":logFollow?"跟随中":"手动滚动"),"muted"));
   pane.scrollTop=logFollow&&!frozenLog&&logLastSequence!==state.logSequence?pane.scrollHeight:logScroll;
   logLastSequence=state.logSequence;
 }
 function render() {
   if (!state) return;
-  const editing = page === "mes" && document.activeElement?.matches(".line-param-input") ? document.activeElement : null;
+  const editing = document.activeElement?.matches(".line-param-input,.write-cell input") ? document.activeElement : null;
   if (editing?.dataset.composing) return;
   const selection = editing ? [editing.selectionStart, editing.selectionEnd, editing.selectionDirection] : null;
   const previousLog=panel.querySelector(".log-viewport");
@@ -1235,21 +1294,22 @@ function render() {
     ["devices", "variables", "log"].includes(page) && !rawVar
   );
   el("search").value = search;
+  const scrollables=".table,.route-list,.flow-strip,.table-body,.line-index";
+  const samePage=panel.dataset.page===page;
+  const positions=samePage?[...panel.querySelectorAll(scrollables)].map(n=>[n.scrollLeft,n.scrollTop]):[];
+  const toolScroll=samePage?el("pageHead").querySelector(".actions")?.scrollLeft:0;
+  el("tools").replaceChildren();
   panel.replaceChildren();
-  for (const b of el("tabs").children)
-    b.setAttribute("aria-current", String(b.dataset.page === page));
-  const alarmCount = state?.mes?.activeAlarms?.length || 0;
-  for (const b of el("mobileTabs").children) {
-    b.setAttribute("aria-current", String(b.dataset.page === page));
-    const badge = b.querySelector(".tab-badge");
-    if (badge) { badge.textContent = alarmCount > 0 ? String(alarmCount) : ""; badge.hidden = alarmCount === 0; }
-  }
+  panel.dataset.page=page;
   if (page === "devices") devicePage();
   else if (page === "variables") rawVar ? rawPanel() : variablePage();
   else if (page === "mes") mesPage();
   else if (page === "lines" || page === "templates") linePage();
   else if (page==="log") logPage();
   else settingsPage();
+  updateShell();
+  if(toolScroll)el("pageHead").querySelector(".actions").scrollLeft=toolScroll;
+  panel.querySelectorAll(scrollables).forEach((n,i)=>{if(positions[i])n.scrollTo(...positions[i])});
   if (editing) {
     const field = document.getElementById(editing.id);
     if (field) {field.focus({preventScroll:true});field.setSelectionRange(...selection)}
@@ -1269,7 +1329,10 @@ async function navigatePage(key, record) {
     history.pushState(null,"",target);
   }
   const previousPage = page;
+  showNav(false);
+  if(el("alarms").open)el("alarms").close();
   page=key;
+  if(previousPage!==key){panel.scrollTop=0;say("")}
   render();
   if (key !== previousPage && !reducedMotion.matches && pageArrival?.playState !== "running") {
     const order = Object.keys(tabs);
@@ -1285,21 +1348,7 @@ window.addEventListener("hashchange",()=>{
   incomingTemplate=new URLSearchParams(location.search).get("template");
   navigatePage(location.hash.slice(1),false).catch(error=>say(error.message));
 });
-for (const [k, v] of Object.entries(tabs)) {
-  const b = button(v, () => navigatePage(k,true));
-  b.dataset.page = k;
-  el("tabs").append(b);
-}
-for (const [k, label] of mobileTabKeys) {
-  const b = button(label, () => navigatePage(k, true));
-  b.dataset.page = k;
-  if (k === "mes") {
-    const badge = node("span", "", "tab-badge");
-    badge.hidden = true;
-    b.append(badge);
-  }
-  el("mobileTabs").append(b);
-}
+setupShell();
 if (el("reconnectNow")) el("reconnectNow").onclick = () => refresh(true);
 el("search").oninput = (e) => {
   search = e.target.value;
