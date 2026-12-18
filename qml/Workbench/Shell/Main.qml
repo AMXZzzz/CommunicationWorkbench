@@ -1,5 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtCore as Core
+import Workbench.Editor
 import Workbench.Theme
 import Workbench.Primitives
 import Workbench.Domain
@@ -37,7 +39,7 @@ ApplicationWindow {
             showFullScreen()
         }
     }
-    property string section: "devices"
+    property string section: transientPreview ? "devices" : "mes"
     readonly property bool narrowNavigation: width < 1100
     property bool compactNavigation: narrowNavigation
     onNarrowNavigationChanged: compactNavigation = narrowNavigation
@@ -66,6 +68,92 @@ ApplicationWindow {
         }
     }
     property var projectStore: null
+    property Window studioWindow: null
+    Core.Settings {
+        id: studioSettings
+        location: Core.StandardPaths.writableLocation(Core.StandardPaths.AppLocalDataLocation) + "/studio-drafts.ini"
+        category: Qt.md5(win.projectStore?.filePath || "")
+    }
+    // The default viewer is never a saved account or a remembered login.
+    readonly property bool signedIn: accessGate.user!==""
+    readonly property bool canConfigure: transientPreview || accessGate.canConfigure
+    readonly property bool canOperate: transientPreview || accessGate.canOperate
+    property AccountSession accessGate:AccountSession {}
+    Connections {
+        target:win.accessGate
+        function onAudit(actor,action){win.workspace.journal.record({name:"本机 · "+actor},"账号",action)}
+    }
+    AccountLogin {
+        id:loginDialog;objectName:"loginDialog";theme:t;access:accessGate
+        onAuthenticated:forStudio=>{if(forStudio)win.openStudio()}
+    }
+    AccountPanel {
+        id:accountPanel;objectName:"accountPanel";theme:t;access:accessGate
+        onOpenTasks:{win.showStudio(true);tasks.open()}
+        onOpenStudio:win.openStudio()
+        onSignOut:{
+            if(win.studioWindow)win.studioWindow.close()
+            win.previousPages=[];win.nextPages=[]
+            win.section="mes"
+            win.returningToSolo=false;win.returnContextPage="";win.returnContextLabel=""
+            fieldMonitor.resetView()
+            vars.clearUserInput()
+            win.feedback=""
+            accessGate.logout()
+        }
+    }
+    TaskCenter {
+        id:tasks;theme:t;studio:win.studioWindow;journal:win.workspace.journal;canOperate:win.canOperate
+    }
+    function openStudio() {
+        if(!signedIn && !transientPreview){loginDialog.requestLogin(true);return}
+        if(!canConfigure){showNotice("需要工程师或管理员权限","WRN","账号");return}
+        showStudio(false)
+    }
+    function showStudio(background) {
+        if(!background && !canConfigure)return
+        if (!studioWindow) {
+            const component = Qt.createComponent(Qt.resolvedUrl("../Studio/StudioWindow.qml"))
+            if (component.status === Component.Ready)
+                studioWindow = component.createObject(win, {workspace:workspace,access:accessGate})
+            if (!studioWindow) {
+                console.warn(component.errorString())
+                showNotice("扩展开发窗口加载失败", "ERR", "开发者工具")
+                return
+            }
+        }
+        if (background) return
+        if (studioWindow.visibility === Window.Minimized) studioWindow.showNormal()
+        else studioWindow.show()
+        studioWindow.raise()
+        studioWindow.requestActivate()
+    }
+    Shortcut { sequence: "Ctrl+Alt+D"; autoRepeat: false; onActivated: win.openStudio() }
+    Connections {
+        target:win.studioWindow
+        function onLocateBinding(deviceId,pointKey) {
+            if(!win.canConfigure || !win.studioWindow.visible)return
+            const index=win.devicesData.findIndex(d=>d.id===deviceId)
+            if(index<0 || (pointKey && vars.rowFor(pointKey)?.device!==index)) {
+                win.studioWindow.navigation.notice("设备或变量已变化，请重新定位。")
+                return
+            }
+            win.returningToSolo=false
+            win.returnContextPage=""
+            win.returnContextLabel=""
+            if(pointKey) {
+                win.openDevice(index)
+                vars.locatePoint(pointKey)
+            } else {
+                win.showPage("devices")
+                secondary.locateDevice(deviceId)
+            }
+            if(win.visibility===Window.Minimized)win.showNormal()
+            else if(!win.visible)win.show()
+            win.raise()
+            win.requestActivate()
+        }
+    }
     property bool transientPreview: false
     property bool openManualOnStart: false
     property bool explicitTheme: false
@@ -155,6 +243,7 @@ ApplicationWindow {
         }
     }
     function updateSolo(lineId, originalId, binding) {
+        if(!canConfigure)return
         const line=secondary.lineRecords.find(l=>l.id===lineId)
         if(!line) { showNotice("这条产线已移除，请重新选择产线"); return }
         const solos=(line.solos || []).slice()
@@ -177,6 +266,7 @@ ApplicationWindow {
         if(secondary.updateSolos(lineId,solos))showNotice(binding ? "已保存离散设备配置" : "已从产线移除离散设备")
     }
     Component.onCompleted: {
+        if (!allowedPage(section)) section="mes"
         if (projectStore) {
             const saved = projectStore.preferences
             t.wallpaperDarkLocked = saved.wallpaperDarkLocked === true
@@ -186,6 +276,12 @@ ApplicationWindow {
                 preferredTheme = saved.theme
         }
         workspace.openProject()
+        if (!transientPreview) accessGate.restoreLoginHistory(workspace.journal.previousLogins())
+        // Restore the operator's list even when all authorized tasks are stopped.
+        if (!transientPreview && workspace.readableProject && projectStore
+                && (String(studioSettings.value("runAtStartup",false))==="true"
+                    || String(studioSettings.value("hasDelegatedTasks",false))==="true"))
+            showStudio(true)
         if (openManualOnStart) Qt.callLater(() => manualDialog.openForSection(win.section))
     }
     function chooseTheme(key) {
@@ -242,6 +338,7 @@ ApplicationWindow {
             showNotice(busy,"WRN","退出")
             return
         }
+        if (studioWindow) studioWindow.close()
         workspace.beginShutdown()
         if (trayAvailable && !transientPreview) Qt.quit()
     }
@@ -261,7 +358,11 @@ ApplicationWindow {
             win.showNotice("发现新版本 v" + version + "，可在「系统设置 → 关于与更新」一键下载升级", "INF", "在线更新")
         }
     }
+    function allowedPage(page) {
+        return !!names[page] && (canConfigure || ["mes","devices","variables","log"].includes(page))
+    }
     function goToPage(page, direction) {
+        if(!allowedPage(page))return
         if(page!=="variables"){ returningToSolo=false; returnContextPage=""; returnContextLabel="" }
         section=page
         // Keep a transition already in flight when navigation keys are repeated.
@@ -271,7 +372,7 @@ ApplicationWindow {
         }
     }
     function showPage(page) {
-        if (!names[page] || page === section)
+        if (!allowedPage(page) || page === section)
             return
         previousPages=previousPages.concat(section).slice(-60)
         nextPages=[]
@@ -393,6 +494,9 @@ ApplicationWindow {
         theme: t
         pageName: win.names[win.section] || ""
         onlineCount:win.onlineCount
+        taskCount:tasks.active
+        taskErrors:tasks.errors
+        onOpenTasks:tasks.open()
         captionButtonsWidth: win.fullScreenActive ? 0 : win.captionButtonsWidth
         fullScreen: win.fullScreenActive
         onToggleFullScreen: win.toggleFullScreen()
@@ -412,7 +516,15 @@ ApplicationWindow {
         }
     }
     WorkbenchNavigation {
-        id: rail; objectName: "navigationRail"
+        id: rail; canConfigure:win.canConfigure; objectName: "navigationRail"
+        defaultViewer: !win.signedIn && !win.transientPreview
+        account:defaultViewer ? "默认用户" : accessGate.user
+        avatarSource:accessGate.avatar
+        role:defaultViewer ? accessGate.roleNames[0] : accessGate.role
+        onOpenAccount: {
+            if (defaultViewer) loginDialog.requestLogin(false)
+            else accountPanel.open()
+        }
         anchors { left:parent.left; top:head.bottom; bottom:foot.top }
         theme:t; names:win.names; countFor:key=>win.countFor(key)
         section:win.section; compact:win.compactNavigation; expandedWidth:win.width>=1140 ? 204 : 156
@@ -477,18 +589,19 @@ ApplicationWindow {
 
                 FieldMonitor {
                     workflow:win.workspace.workflow
-                    id:fieldMonitor;anchors.fill:parent;visible:win.section==="mes";theme:t
+                    id:fieldMonitor;actor:accessGate.user;canConfigure:win.canConfigure;canOperate:win.canOperate;anchors.fill:parent;visible:win.section==="mes";theme:t
                     lines:secondary.lineRecords;devices:win.devicesData;rows:vars.variableRows;readingRevision:vars.readingRevision;configuredRows:vars.configuredRows;rowPositions:vars.rowPositions
                     onNavigate:page=>win.showPage(page)
-                    onConfigureLineParameters:lineId=>{win.showPage("lines");secondary.openLineParameters(lineId)}
+                    onConfigureLineParameters:lineId=>{if(!win.canConfigure)return;win.showPage("lines");secondary.openLineParameters(lineId)}
                     onGuideJump:guide=>win.handleGuideJump(guide)
                     onConfigureVariables:deviceId=>win.configureSoloVariables(deviceId)
                     onSoloEdited:(lineId,soloId,binding)=>win.updateSolo(lineId,soloId,binding)
                     onSoloRemoved:(lineId,soloId)=>win.updateSolo(lineId,soloId,null)
                 }
                 VariablesView {
+                    objectName:"variablesView"
                     workspace:win.workspace.variables
-                    id:vars; anchors.fill:parent; visible:win.section==="variables";theme:t;devices:win.devicesData;deviceIndex:win.selectedDevice
+                    id:vars;canConfigure:win.canConfigure;canOperate:win.canOperate;actor:accessGate.user; anchors.fill:parent; visible:win.section==="variables";theme:t;devices:win.devicesData;deviceIndex:win.selectedDevice
                     onDeviceChosen:index=>win.selectedDevice=index
                     canReturnToSolo:win.returningToSolo
                     returnContextLabel:win.returnContextLabel
@@ -503,7 +616,7 @@ ApplicationWindow {
                 Pages {
                     runtime:win.runtime
                     workspace:win.workspace
-                    id:secondary; anchors.fill:parent; visible:win.section!=="variables" && win.section!=="mes"
+                    id:secondary;canConfigure:win.canConfigure;canOperate:win.canOperate; anchors.fill:parent; visible:win.section!=="variables" && win.section!=="mes"
                     theme:t;devices:win.devicesData;section:win.section
                     activeAlarms:fieldMonitor.workflow.activeAlarms
                     remoteAccess:win.remoteAccess
@@ -515,6 +628,7 @@ ApplicationWindow {
                     onImportWeb:webFolder.open()
                     onQuarantineProject:win.quarantineCorruptProject()
                     onChooseCloseAction:action=>win.updateCloseAction(action)
+                    onOpenTasks:{win.showStudio(true);tasks.open()}
                     onApplyTemplate:templateId=>{win.showPage("variables");vars.openTemplate(templateId)}
                     onSelectDevice:index=>win.openDevice(index)
                     onNavigate:page=>win.showPage(page)
@@ -611,6 +725,6 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+5"; onActivated: win.showPage("templates") }
     Shortcut { sequence: "Ctrl+6"; onActivated: win.showPage("log") }
     Shortcut { sequence: "Ctrl+7"; onActivated: win.showPage("settings") }
-    Shortcut { sequence: "Ctrl+S"; onActivated: { if (win.section === "lines" && secondary.hasLineDraft) secondary.saveLineDrafts(); else if (!win.workspace.commit({})) win.showNotice("工程配置已保存", "INF", "保存") } }
+    Shortcut { sequence: "Ctrl+S";enabled:win.canConfigure; onActivated: { if (win.section === "lines" && secondary.hasLineDraft) secondary.saveLineDrafts(); else if (!win.workspace.commit({})) win.showNotice("工程配置已保存", "INF", "保存") } }
     Shortcut { sequence: "Ctrl+F"; onActivated: { if (win.section === "variables") vars.focusSearch(); else secondary.focusSearch() } }
 }

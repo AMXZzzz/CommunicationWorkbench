@@ -9,6 +9,7 @@ import "../Domain/MesObservations.js" as Observations
 
 Rectangle {
     id: card
+    property bool canOperate:true
     required property var theme
     required property var alarm
     required property bool historyEntry
@@ -77,8 +78,8 @@ Rectangle {
             Layout.fillWidth: true
             Btn { objectName: "alarmDetails"; text: card.expanded ? "收起详情" : "详情"; onClicked: card.toggleDetail() }
             Item { Layout.fillWidth: true }
-            Btn { objectName: "alarmAck"; visible: !card.historyEntry && !card.alarm.ackedAt; text: "确认报警"; onClicked: card.acknowledge() }
-            Btn { objectName: "alarmReset"; visible: !card.historyEntry; enabled: !card.resetHint
+            Btn { objectName: "alarmAck"; visible: card.canOperate && !card.historyEntry && !card.alarm.ackedAt; text: "确认报警"; onClicked: card.acknowledge() }
+            Btn { objectName: "alarmReset"; visible: card.canOperate && !card.historyEntry; enabled: !card.resetHint
                 text: card.alarm.stationId ? "工站复位" : "整线复位"; onClicked: card.requestReset() }
         }
         Label { visible: !card.historyEntry && card.expanded && !!card.resetHint; secondary: true; text: card.resetHint }

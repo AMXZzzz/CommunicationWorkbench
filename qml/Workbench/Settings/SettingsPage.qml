@@ -21,6 +21,7 @@ Item {
     signal importWeb()
     signal quarantineProject()
     signal chooseCloseAction(string action)
+    signal openTasks()
     signal chooseTheme(string key)
     signal navigate(string page)
     signal notify(string message, string level)
@@ -29,7 +30,7 @@ Item {
         {name:"通讯引擎",sub:"工程文件与连接状态",tone:saveProblem?"err":onlineCount>0?"ok":""},
         {name:"界面外观",sub:theme.colors.name,tone:"info"},
         {name:"点表配置",sub:"变量定义 · JSON 交换",tone:""},
-        {name:"关于与更新",sub:appUpdater?.updateAvailable ? ("发现新版 v"+appUpdater.latestVersion) : ("v"+(appUpdater?.currentVersion||"1.0.5")),tone:appUpdater?.updateAvailable?"info":appUpdater?.state==="upToDate"?"ok":""},
+        {name:"关于与更新",sub:appUpdater?.updateAvailable ? ("发现新版 v"+appUpdater.latestVersion) : ("v"+(appUpdater?.currentVersion||"1.0.8")),tone:appUpdater?.updateAvailable?"info":appUpdater?.state==="upToDate"?"ok":""},
         {name:"浏览器访问",sub:remoteAccess?.status||"未启用",tone:remoteAccess?.status==="监听中"?"ok":(remoteAccess?.status&&remoteAccess?.status!=="未启用"?"err":"")},
         {name:"访问口令",sub:remoteAccess?.settings.localOnly?"仅本机免登录":remoteAccess?.settings.hasPassword?"已设置":"未设置",tone:remoteAccess?.settings.localOnly?"info":remoteAccess?.settings.hasPassword?"ok":""},
         {name:"反向代理",sub:remoteAccess?.settings.proxyEnabled?"已启用":"已关闭",tone:remoteAccess?.settings.proxyEnabled?"ok":""},
@@ -97,6 +98,15 @@ Item {
                                 }
                                 BenchText {Layout.fillWidth:true;theme:root.theme;secondary:true;font.pixelSize:11;text:"托盘驻留期间设备连接与手机浏览器访问保持运行"}
                             }
+                        }
+                        RowLayout {
+                            visible: root.selected === 0
+                            Layout.fillWidth: true
+                            Layout.margins: 16
+                            spacing: 10
+                            BenchText { theme: root.theme; secondary: true; Layout.preferredWidth: 110; text: "后台任务" }
+                            ShellButton {theme:root.theme;text:"运行中心";onClicked:root.openTasks()}
+                            BenchText { theme: root.theme; secondary: true; Layout.fillWidth: true; text: "查看任务状态与执行记录" }
                         }
                         UpdatePanel {
                             visible:root.selected===3

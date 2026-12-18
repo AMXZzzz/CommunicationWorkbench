@@ -1,5 +1,7 @@
 #include "projectstore.h"
 #include "singleinstance.h"
+#include "accountsession.h"
+#include <QStandardPaths>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -275,26 +277,128 @@ private slots:
         QCOMPARE(store.load().value("project").toMap(),project());
     }
     void singleInstanceGuardActivatesExisting() {
-        QTemporaryDir dir;
-        const auto pathA=dir.filePath("lineA.json");
-        const auto pathB=dir.filePath("lineB.json");
+        QStandardPaths::setTestModeEnabled(true);
         {
-            SingleInstanceGuard primary(pathA);
+            SingleInstanceGuard primary;
             QSignalSpy activated(&primary,&SingleInstanceGuard::activateRequested);
             QVERIFY(primary.tryAcquire());
             QVERIFY(primary.isPrimary());
-            // A second launch on the same project is rejected and activates the primary.
-            SingleInstanceGuard duplicate(pathA);
+            // All launches share the user lock regardless of the requested project.
+            SingleInstanceGuard duplicate;
             QVERIFY(!duplicate.tryAcquire());
             QVERIFY(!duplicate.isPrimary());
             QTRY_COMPARE_WITH_TIMEOUT(activated.size(),1,2000);
-            // A different project file can still open independently.
-            SingleInstanceGuard other(pathB);
-            QVERIFY(other.tryAcquire());
+            SingleInstanceGuard other;
+            QVERIFY(!other.tryAcquire());
         }
-        // Once primary exits, a new instance on the same project can acquire cleanly.
-        SingleInstanceGuard restarted(pathA);
+        // Exiting releases the lock for the next launch.
+        SingleInstanceGuard restarted;
         QVERIFY(restarted.tryAcquire());
+    }
+    void accountRoles() {
+        QTemporaryDir dir;
+        const auto file=dir.filePath("accounts.json");
+        AccountSession auth(file);
+        QSignalSpy done(&auth,&AccountSession::result);
+        auto result=[&]() -> QString {
+            if(done.isEmpty()&&!done.wait(6000))return "timeout";
+            return done.takeFirst().first().toString();
+        };
+        QVERIFY(!auth.configured());
+        QVERIFY(!auth.resetAvatar().isEmpty());
+        auth.saveAccount("other","管理员","12345678",true,true);
+        QVERIFY(!result().isEmpty());
+        auth.setup("管理员","test-only-pass");
+        QCOMPARE(result(),QString());
+        QVERIFY(auth.administrator() && auth.canConfigure() && auth.canOperate());
+        auth.removeAccount("管理员"); QVERIFY(!result().isEmpty());
+        auth.saveAccount("管理员","员工","",false,false); QVERIFY(!result().isEmpty());
+        auth.saveAccount("Line1","员工","test-only-pass",true,true);
+        QCOMPARE(result(),QString());
+        auth.saveAccount("line1","管理员","test-only-pass",true,true); QVERIFY(!result().isEmpty());
+        QCOMPARE(auth.accounts().size(),2);
+        QCOMPARE(auth.recentUsers(),QStringList{"管理员"});
+        const auto png=QByteArray::fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        QCOMPARE(auth.updateAvatar(png),QString());
+        const QString avatar=auth.avatar();
+        QVERIFY(avatar.startsWith("data:image/png;base64,"));
+        QVERIFY(!auth.accounts().last().toMap().contains("hash"));
+        QFile f(file);QVERIFY(f.open(QIODevice::ReadOnly));
+        auto data=f.readAll();f.close();
+        QVERIFY(!data.contains("test-only-pass"));
+        QVERIFY(data.contains("员工"));
+        auto legacyDoc=QJsonDocument::fromJson(data).object();
+        legacyDoc.remove("recentUsers");
+        const auto oldFile=dir.filePath("legacy.json");
+        QFile legacyFile(oldFile);
+        QVERIFY(legacyFile.open(QIODevice::WriteOnly));
+        legacyFile.write(QJsonDocument(legacyDoc).toJson());
+        legacyFile.close();
+        AccountSession legacy(oldFile);
+        legacy.restoreLoginHistory({"missing","管理员","管理员"});
+        QCOMPARE(legacy.recentUsers(),QStringList{"管理员"});
+        QVERIFY(legacy.user().isEmpty() && !legacy.canOperate());
+        // An existing account file must still load after renaming the read-only role.
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(data.replace("员工","查看员"));f.close();
+        auth.logout();
+        QVERIFY(!auth.canOperate() && auth.accounts().isEmpty());
+        QVERIFY(auth.avatar().isEmpty());
+        AccountSession persisted(file);
+        QVERIFY(persisted.configured() && persisted.user().isEmpty());
+        persisted.login("管理员","test-only-pass");
+        QTRY_VERIFY_WITH_TIMEOUT(persisted.administrator(),10000);
+        QCOMPARE(persisted.avatar(),avatar);
+        QCOMPARE(persisted.recentUsers(),QStringList{"管理员"});
+        QCOMPARE(persisted.accounts().last().toMap()["role"].toString(),QString("员工"));
+        persisted.logout();
+        auth.setup("other","12345678"); QVERIFY(!result().isEmpty());
+        auth.login("line1","not correct"); QVERIFY(!result().isEmpty());
+        QCOMPARE(auth.recentUsers(),QStringList{"管理员"});
+        auth.login("line1","test-only-pass"); QCOMPARE(result(),QString());
+        QCOMPARE(auth.recentUsers(),(QStringList{"Line1","管理员"}));
+        QCOMPARE(AccountSession(file).recentUsers(),auth.recentUsers());
+        QCOMPARE(auth.user(),QString("Line1"));
+        QCOMPARE(auth.role(),QString("员工"));
+        QVERIFY(auth.avatar().isEmpty());
+        QVERIFY(!auth.canOperate() && !auth.canConfigure());
+        auth.saveAccount("Line1","管理员","",true,false); QVERIFY(!result().isEmpty());
+        auth.changePassword("wrong","new-password"); QVERIFY(!result().isEmpty());
+        auth.changePassword("test-only-pass","new-password"); QCOMPARE(result(),QString());
+        auth.logout();
+        auth.login("Line1","test-only-pass"); QVERIFY(!result().isEmpty());
+        for(const auto &role:QStringList{"操作员","工程师","停用"}){
+            auth.login("管理员","test-only-pass"); QCOMPARE(result(),QString());
+            auth.saveAccount("Line1",role=="停用"?QString("工程师"):role,"",role!="停用",false);
+            QCOMPARE(result(),QString());
+            QCOMPARE(auth.recentUsers().first(),QString("管理员"));
+            QCOMPARE(auth.recentUsers().contains("Line1"),role!="停用");
+            auth.logout();
+            auth.login("Line1","new-password");
+            QCOMPARE(result().isEmpty(),role!="停用");
+            QCOMPARE(auth.canOperate(),role!="停用");
+            QCOMPARE(auth.canConfigure(),role=="工程师");
+            QVERIFY(!auth.administrator());
+            auth.removeAccount("管理员"); QVERIFY(!result().isEmpty());
+            auth.logout();
+        }
+        auth.login("管理员","test-only-pass"); QCOMPARE(result(),QString());
+        auth.removeAccount("Line1"); QCOMPARE(result(),QString());
+        QCOMPARE(AccountSession(file).recentUsers(),QStringList{"管理员"});
+        QCOMPARE(auth.avatar(),avatar);
+        QCOMPARE(auth.resetAvatar(),QString());
+        QVERIFY(auth.avatar().isEmpty());
+        QCOMPARE(auth.accounts().size(),1);
+        QVERIFY(f.open(QIODevice::WriteOnly));f.write("broken");f.close();
+        AccountSession broken(file);
+        QVERIFY(broken.configured() && !broken.problem().isEmpty());
+    }
+    void actionLog() {
+        QTemporaryDir dir;
+        ProjectStore a(dir.filePath("field.json")), other(dir.filePath("second.json"));
+        QVERIFY(a.appendActions({QVariantMap{{"message","first"}},QVariantMap{{"message","second"}}}).isEmpty());
+        QCOMPARE(a.recentActions().first().toMap().value("message").toString(),QString("second"));
+        QVERIFY(other.recentActions().isEmpty());
     }
 };
 QTEST_GUILESS_MAIN(ProjectTests)

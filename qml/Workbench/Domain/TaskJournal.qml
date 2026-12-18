@@ -1,0 +1,62 @@
+import QtQml
+import QtQml.Models
+
+QtObject {
+    id: journal
+    property var store:null
+    readonly property ListModel records:ListModel {}
+    property var queue:[]
+    property var latest:new Map()
+    property var writes:new Map()
+    property int revision:0
+    property string error:""
+    function load(){
+        if(!store?.recentActions)return
+        const rows=store.recentActions()
+        for(let i=rows.length-1;i>=0;--i) add(rows[i],false)
+    }
+    // Older desktop builds only recorded sign-ins in this project's audit log.
+    function previousLogins(){
+        const names=[]
+        const seen=new Set()
+        for(let i=0;i<records.count;++i){
+            const row=records.get(i)
+            if(row.kind!=="账号" || row.failed || row.project)continue
+            const [action,name]=row.message.split(" · ")
+            if(!name || seen.has(name))continue
+            if(action==="删除账号" || action==="新建账号"){seen.add(name);continue}
+            if((action==="登录" || action==="创建管理员") && row.source==="本机 · "+name){
+                seen.add(name)
+                names.push(name)
+            }
+        }
+        return names
+    }
+    function record(source,kind,message,failed=false,signature="",input=""){
+        const stamp=Qt.formatDateTime(new Date(),"yyyy-MM-dd HH:mm:ss.zzz")
+        const text=String(message??"").replace(/[\r\n\t]+/g," ").slice(0,1024)
+        const row={stamp,source:String(source.name),project:String(source.id||""),kind,message:text,
+            failed:!!failed,signature,input:String(input).slice(0,128)}
+        add(row,true)
+    }
+    function add(row,persist) {
+        if(row.project)latest.set(row.project,row)
+        if(row.signature&&!row.failed&&row.kind==="写入")writes.set(row.signature,row)
+        records.insert(0,row)
+        if(records.count>300)records.remove(300)
+        ++revision
+        if(!persist||!store?.appendActions)return
+        queue.push(row)
+        if(queue.length>=100)flush()
+        else if(!timer.running)timer.start()
+    }
+    readonly property Timer timer:Timer {interval:300;onTriggered:journal.flush()}
+    function flush(){
+        if(!queue.length||!store)return
+        error=store.appendActions(queue)
+        queue=[]
+    }
+    function lastWrite(signature){const rev=revision;return writes.get(signature)||null}
+    function lastTask(id){const rev=revision;return latest.get(id)||null}
+    Component.onDestruction:flush()
+}

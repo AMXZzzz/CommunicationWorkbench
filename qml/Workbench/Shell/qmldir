@@ -1,4 +1,11 @@
 module Workbench.Shell
+TaskCenter 2.0 TaskCenter.qml
+AccountLogin 2.0 AccountLogin.qml
+LoginNameInput 2.0 LoginNameInput.qml
+AccountInput 2.0 AccountInput.qml
+AccountPanel 2.0 AccountPanel.qml
+AccountAvatar 2.0 AccountAvatar.qml
+AvatarEditor 2.0 AvatarEditor.qml
 WorkbenchSession 2.0 WorkbenchSession.qml
 Main 2.0 Main.qml
 Pages 2.0 Pages.qml

@@ -43,6 +43,13 @@ Canvas {
             ctx.stroke()
         }
         switch (name) {
+        case "person":
+            circ(12,7.5,4)
+            ctx.beginPath()
+            ctx.moveTo(4,21)
+            ctx.bezierCurveTo(4,12,20,12,20,21)
+            ctx.stroke()
+            break
         case "brand":
             ctx.lineWidth = 2.0
             path([2,13,6,13,9,5,14,20,17.5,10,22,10]); break
@@ -106,6 +113,9 @@ Canvas {
         case "edit": path([5,15,15.5,4.5,19.5,8.5,9,19,4,20],true); path([13.5,6.5,17.5,10.5]); break
         case "delete": case "trash": path([5,7,19,7]); path([9,7,9,4,15,4,15,7]); path([7,7,8,20,16,20,17,7]); break
         case "ports": case "plug": path([8,4,8,9]); path([16,4,16,9]); path([6,9,18,9,18,12,15,16,9,16,6,12],true); path([12,16,12,21]); break
+        case "unplug":
+            path([2,2,22,22]); path([3,21,6,18]); path([5,12,4,15,9,20,12,19,14,17])
+            path([13,10,17,6,20,9]); path([17,6,20,3]); path([8,11,6,13]); break
         case "clock": circ(12,12,8); path([12,7,12,12,15,14]); break
         case "info": circ(12,12,8); path([12,11,12,16]); circ(12,8,0.4); break
         case "book": case "help":

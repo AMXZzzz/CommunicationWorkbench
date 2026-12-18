@@ -9,6 +9,7 @@ import "../Domain/MesObservations.js" as Observations
 
 Drawer {
     id: drawer
+    property bool canOperate:true
     required property var theme
     required property Item viewport
     edge: Qt.RightEdge
@@ -103,6 +104,7 @@ Drawer {
             Label { anchors.centerIn: parent; visible: !list.count; secondary: true
                 text: drawer.past ? "暂无恢复记录" : "当前没有活动报警" }
             delegate: MesAlarmCard {
+                canOperate:drawer.canOperate
                 required property string modelData
                 width: list.width - list.leftMargin - list.rightMargin
                 theme: drawer.theme
@@ -112,13 +114,13 @@ Drawer {
                 observedAt: drawer.workflow.downtime[alarm.lineId]?.at || Date.now()
                 resetHint: drawer.past ? "" : drawer.workflow.resetBlockReason(alarm.lineId, alarm.stationId)
                 onToggleDetail: drawer.detail = expanded ? "" : modelData
-                onAcknowledge: drawer.workflow.acknowledge(alarm.key,alarm.raisedAt)
+                onAcknowledge: if(drawer.canOperate)drawer.workflow.acknowledge(alarm.key,alarm.raisedAt)
                 onRequestReset: drawer.resetRequested(alarm.lineId, alarm.stationId, modelData)
             }
         }
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: drawer.theme.line }
         ColumnLayout {
-            visible: !drawer.past
+            visible: drawer.canOperate && !drawer.past
             Layout.fillWidth: true; Layout.margins: 12; spacing: 7
             Label { Layout.fillWidth: true; text: drawer.resetHint; secondary: true }
             RowLayout {

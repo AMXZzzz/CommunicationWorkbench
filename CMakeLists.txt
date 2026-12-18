@@ -1,10 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.5 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.8 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/out/$<CONFIG>")
+if(NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/out/$<CONFIG>")
+endif()
 
 find_package(Qt6 6.10 REQUIRED COMPONENTS Quick QuickControls2 Network SerialPort HttpServer Widgets Concurrent)
 qt_standard_project_setup()
@@ -30,11 +32,12 @@ target_include_directories(workbench_application PUBLIC src/application)
 target_link_libraries(workbench_application PUBLIC workbench_core)
 
 add_library(workbench_storage STATIC
+    src/platform/accountsession.cpp src/platform/accountsession.h
     src/core/projectstore.h src/core/projectstore.cpp
     src/platform/singleinstance.h src/platform/singleinstance.cpp
 )
 target_include_directories(workbench_storage PUBLIC src/core src/platform)
-target_link_libraries(workbench_storage PUBLIC Qt6::Core Qt6::Network)
+target_link_libraries(workbench_storage PUBLIC Qt6::Core Qt6::Network Qt6::Concurrent)
 
 add_library(workbench_models STATIC
     src/models/variabletablemodel.h src/models/variabletablemodel.cpp
@@ -59,13 +62,38 @@ endif()
 # ============================================================================
 # Application Executable
 # ============================================================================
+set(studio_sources
+    src/platform/avatarcrop.cpp src/platform/avatarcrop.h
+    src/studio/extensionprocess.h src/studio/extensionprocess.cpp
+    src/studio/csharphighlighter.h src/studio/csharphighlighter.cpp
+    src/studio/solutionexporter.h src/studio/solutionexporter.cpp
+)
+option(WORKBENCH_CSHARP "Build the optional C# extension host on Windows" ${WIN32})
+if(WORKBENCH_CSHARP)
+    find_program(DOTNET_CLI dotnet REQUIRED)
+    set(host_dir "${CMAKE_CURRENT_BINARY_DIR}/dotnet/$<CONFIG>")
+    add_custom_target(workbench_host
+        COMMAND "${DOTNET_CLI}" publish "${CMAKE_CURRENT_SOURCE_DIR}/extensions/Workbench.Host"
+                --nologo -c Release -o "${host_dir}" -p:NuGetAudit=false
+        VERBATIM)
+endif()
+function(workbench_stage_host target)
+    if(WORKBENCH_CSHARP)
+        add_custom_target(${target}_extensions
+            COMMAND "${CMAKE_COMMAND}" -E copy_directory "${host_dir}" "$<TARGET_FILE_DIR:${target}>/extensions"
+            DEPENDS workbench_host VERBATIM)
+        add_dependencies(${target} ${target}_extensions)
+    endif()
+endfunction()
 qt_add_executable(CommunicationWorkbench WIN32
     src/main.cpp
+    ${studio_sources}
     src/remote/remoteaccess.h
     src/remote/remoteaccess.cpp
     src/platform/workbenchtray.h
     src/platform/workbenchtray.cpp
 )
+workbench_stage_host(CommunicationWorkbench)
 target_include_directories(CommunicationWorkbench PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/remote"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform"
@@ -172,9 +200,10 @@ if(WORKBENCH_BUILD_TESTS)
 
     # QML QuickTest runner uses production models and the field scheduler.
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/qml_test_runner.cpp")
-        qt_add_executable(workbench_qml_tests tests/qml_test_runner.cpp)
+        qt_add_executable(workbench_qml_tests tests/qml_test_runner.cpp ${studio_sources})
+        workbench_stage_host(workbench_qml_tests)
         target_compile_definitions(workbench_qml_tests PRIVATE WORKBENCH_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
-        target_link_libraries(workbench_qml_tests PRIVATE workbench_application workbench_models Qt6::QuickTest Qt6::Quick Qt6::QuickControls2)
+        target_link_libraries(workbench_qml_tests PRIVATE workbench_application workbench_models workbench_storage Qt6::QuickTest Qt6::Quick Qt6::QuickControls2)
         set_target_properties(workbench_qml_tests PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>"
             QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
@@ -183,6 +212,9 @@ if(WORKBENCH_BUILD_TESTS)
         endif()
         file(GLOB qml_test_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_*.qml")
         foreach(tfile IN LISTS qml_test_files)
+            if(NOT WORKBENCH_CSHARP AND tfile MATCHES "/tst_(extensions|navigation).qml$")
+                continue()
+            endif()
             get_filename_component(tname "${tfile}" NAME_WE)
             add_test(NAME "workbench_${tname}" COMMAND workbench_qml_tests -input "${tfile}" -platform offscreen
                 -o "${test_reports}/workbench_${tname}.junit.xml,junitxml")
@@ -226,6 +258,13 @@ if(WIN32)
         DEPENDS CommunicationWorkbench
         VERBATIM
     )
+    if(WORKBENCH_CSHARP)
+        add_custom_command(TARGET deploy POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/docs/CSharp-Extensions.md" "$<TARGET_FILE_DIR:CommunicationWorkbench>"
+            VERBATIM
+        )
+    endif()
     if(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
         add_custom_command(TARGET deploy POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different

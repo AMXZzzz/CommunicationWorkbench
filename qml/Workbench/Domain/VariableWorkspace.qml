@@ -5,6 +5,7 @@ QtObject {
     id: workspace
     property var devices:[]
     property var runtime:null
+    property var journal:null
     property var templateRecords:[]
     property var commitConfig:null
     signal notify(string message)
@@ -20,6 +21,7 @@ QtObject {
         onConfigurationChanged:workspace.live.invalidate()
     }
     readonly property VarLiveSession live:VarLiveSession {
+        journal:workspace.journal
         store:workspace.store;devices:workspace.devices;runtime:workspace.runtime
         onNotice:message=>workspace.notify(message)
         onLogged:(message,level)=>workspace.logged(message,level)
@@ -100,7 +102,7 @@ QtObject {
         return store.commitRows(rows)
     }
 
-    function requestCommand(key,input,pulseMs,receipt){
+    function requestCommand(key,input,pulseMs,receipt,source){
         var target=store.lookup(key)
         if(!target || !isOnline(target.device) || target.access==="RO" || target.kind==="自由协议"){
             notify("设备离线、点位不存在或变量不允许写入");return false
@@ -108,6 +110,6 @@ QtObject {
         var result=store.formatInput(target.kind,String(input),target.decimals)
         if(result.error){validation(key,result.error);notify(result.error);return false}
         validation(key,"")
-        return live.request(target,"write",result.value,!!receipt,Math.max(0,Number(pulseMs)||0),receipt)
+        return live.request(target,"write",result.value,!!receipt,Math.max(0,Number(pulseMs)||0),receipt,source)
     }
 }

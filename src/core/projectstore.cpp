@@ -355,6 +355,41 @@ QString ProjectStore::appendLog(const QString &level, const QString &source, con
     if (file.write(line) != line.size()) return file.errorString();
     return {};
 }
+QString ProjectStore::appendActions(const QVariantList &rows)
+{
+    QDir dir(logDirectory());
+    if(!dir.mkpath("."))return "无法创建运行记录目录";
+    const auto stem=QFileInfo(m_path).fileName()+".tasks-";
+    const auto day=QDate::currentDate().toString(Qt::ISODate);
+    QFile file(dir.filePath(stem+day+".jsonl"));
+    if(!file.open(QIODevice::WriteOnly|QIODevice::Append))return file.errorString();
+    if(day!=m_lastActionDay){
+        m_lastActionDay=day;
+        prune(dir,stem+"????-??-??.jsonl",30);
+    }
+    QByteArray chunk;
+    for(const auto &row:rows)chunk+=QJsonDocument::fromVariant(row).toJson(QJsonDocument::Compact)+'\n';
+    return file.write(chunk)==chunk.size() && file.flush()?QString():file.errorString();
+}
+
+QVariantList ProjectStore::recentActions() const
+{
+    QVariantList result;
+    const QDir dir(logDirectory());
+    const auto files=dir.entryList({QFileInfo(m_path).fileName()+".tasks-????-??-??.jsonl"},QDir::Files,QDir::Name|QDir::Reversed);
+    for(const auto &name:files){
+        QFile file(dir.filePath(name));
+        if(!file.open(QIODevice::ReadOnly))continue;
+        if(file.size()>1024*1024) { file.seek(file.size()-1024*1024);file.readLine(); }
+        const auto lines=file.readAll().split('\n');
+        for(auto i=lines.crbegin();i!=lines.crend();++i){
+            const auto row=QJsonDocument::fromJson(*i);
+            if(row.isObject())result.append(row.toVariant());
+            if(result.size()>=300)return result;
+        }
+    }
+    return result;
+}
 QString ProjectStore::checkConfiguration(const QVariantMap &document) const
 {
     return validate(QJsonObject::fromVariantMap(document));

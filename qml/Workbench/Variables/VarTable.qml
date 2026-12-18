@@ -9,6 +9,7 @@ import QtQuick.Layouts
 
 Rectangle {
     id: table
+    property bool canConfigure:true
     required property var theme
     property var rows: []
     required property var pointStore
@@ -29,6 +30,12 @@ Rectangle {
     signal changeFilter(string filter)
 
     function focusSearch() { search.forceActiveFocus(); search.selectAll() }
+    function locatePoint(key) {
+        const row=proxyModel.proxyRowForKey(key)
+        if(row<0)return
+        list.forceLayout()
+        list.positionViewAtIndex(row,ListView.Center)
+    }
 
     VariableFilterProxy {
         id: proxyModel
@@ -216,7 +223,7 @@ Rectangle {
                                     width: sheet.widths[5]; height: parent.height
                                     Button {
                                         id: pollBtn; x: 5; anchors.verticalCenter: parent.verticalCenter; width: Math.min(parent.width - 5, contentItem.implicitWidth + 10); height: 27; leftPadding: 5; rightPadding: 5; topPadding: 0; bottomPadding: 0; flat: true; hoverEnabled: true
-                                        enabled: row.access !== "WO"
+                                        enabled: table.canConfigure && row.access !== "WO"
                                         Accessible.name: row.raw ? "收发" : row.name + "轮询"
                                         background: Rectangle { radius: 4; color: pollBtn.hovered ? table.theme.elevated : "transparent"; border.color: pollBtn.visualFocus ? table.theme.accent : "transparent" }
                                         contentItem: Row {
@@ -240,7 +247,7 @@ Rectangle {
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 14; spacing: 8
                 SmallText { Layout.fillWidth: true; text: "点选变量查看详情与读写 · 超过 10s 显示为陈旧数据 · 增量 30Hz 合流刷新"; font.pixelSize: 11 }
-                VarAction { theme: table.theme; primary: true; text: "＋ 添加变量"; onClicked: table.addRequested() }
+                VarAction { theme: table.theme; visible:table.canConfigure;primary: true; text: "＋ 添加变量"; onClicked: table.addRequested() }
             }
         }
     }

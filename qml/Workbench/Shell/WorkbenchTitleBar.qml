@@ -24,6 +24,9 @@ Rectangle {
     signal toggleFullScreen()
     signal openManual()
     property int onlineCount: 0
+    property int taskCount:0
+    property int taskErrors:0
+    signal openTasks()
     signal chooseTheme(string key)
     implicitHeight: 44
     color: theme.titlebar
@@ -43,6 +46,7 @@ Rectangle {
         }
         Text {
             text: "通讯调试工具"
+            visible:bar.width>=705 || !bar.taskCount&&!bar.taskErrors
             color: bar.theme.ink
             font { family: bar.theme.headingFont; pixelSize: 15; weight: Font.DemiBold }
         }
@@ -56,7 +60,7 @@ Rectangle {
             elide: Text.ElideRight
         }
         RowLayout {
-            visible: bar.width - bar.captionButtonsWidth >= 540
+            visible: bar.width - bar.captionButtonsWidth >= (bar.taskCount+bar.taskErrors>0?690:540)
             spacing: 6
             Rectangle { implicitWidth: 6; implicitHeight: 6; radius: 3; color: bar.onlineCount ? bar.theme.green : bar.theme.dim }
             Text {
@@ -66,7 +70,7 @@ Rectangle {
             }
         }
         Rectangle {
-            visible: bar.width - bar.captionButtonsWidth >= 540
+            visible: bar.width - bar.captionButtonsWidth >= (bar.taskCount+bar.taskErrors>0?690:540)
             Layout.leftMargin: 3
             implicitWidth: 1
             implicitHeight: 15
@@ -75,6 +79,15 @@ Rectangle {
         RowLayout {
             objectName: "titleActionArea"
             spacing: 4
+            ShellButton {
+                objectName:"taskCenterButton"
+                theme:bar.theme
+                visible:bar.taskCount+bar.taskErrors>0
+                danger:bar.taskErrors>0
+                glyph:danger?"alert":"start"
+                text:(bar.width<790?"任务 ":"后台任务 ")+bar.taskCount+(danger?" · "+bar.taskErrors+" 异常":"")
+                onClicked:bar.openTasks()
+            }
             AbstractButton {
                 id: appearanceButton
                 objectName: "titleBarActions"

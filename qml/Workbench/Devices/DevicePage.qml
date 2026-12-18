@@ -11,6 +11,8 @@ import "../../../remote/endpoints.js" as Endpoints
 
 Item {
     id: page
+    property bool canConfigure:true
+    property bool canOperate:true
     required property var theme
     property var devices: []
     property var protocols: runtime?.supportedProtocols||[]
@@ -43,6 +45,22 @@ Item {
     signal updateDevices(var records)
     signal notify(string message)
     function focusSearch() { query.forceActiveFocus(); query.selectAll() }
+    property string locatedId:""
+    Timer {id:clearLocation;interval:4500;onTriggered:page.locatedId=""}
+    function locateDevice(deviceId) {
+        statusFilter="all"
+        query.text=""
+        locatedId=deviceId
+        clearLocation.restart()
+        Qt.callLater(function(){
+            grid.forceLayout()
+            const index=page.matching.findIndex(i=>page.devices[i]?.id===deviceId)
+            if(index<0 || page.locatedId!==deviceId)return
+            const y=content.y+grid.y+Math.floor(index/grid.columns)*(grid.cardHeight+grid.rowSpacing)
+            body.cancelFlick()
+            body.contentY=Math.max(0,Math.min(body.contentHeight-body.height,y-(body.height-grid.cardHeight)/2))
+        })
+    }
     property string statusFilter: "all"
     property string editorMode: ""
     property int editIndex: -1
@@ -76,9 +94,11 @@ Item {
         return indices
     }
     function changeConnection(indices,online) {
+        if(!canOperate)return
         if(indices.length)connectionRequested(indices,online)
     }
     function edit(index) {
+        if(!canConfigure)return
         editIndex=index; editorMode="edit"; problem=""
         const d=index>=0 ? devices[index] : {name:"",protocol:"modbus-tcp",endpoint:"",station:"1",order:"ABCD"}
         draftSource=Status.configKey(d)
@@ -113,6 +133,7 @@ Item {
         return profiles[protocol]?.order || "ABCD"
     }
     function transfer(mode) {
+        if(!canConfigure)return
         editorMode=mode; problem=""
         jsonField.text=mode==="export" ? JSON.stringify(devices.map(Status.configuration),null,2) : ""
         editor.open()
@@ -122,6 +143,7 @@ Item {
         catch(e){problem=e.message}
     }
     function save(connectNow=false) {
+        if(!canConfigure)return
         if(editorMode==="edit" && !checkDraft())return
         let records=devices.slice()
         if (editorMode==="import") {
@@ -217,13 +239,13 @@ Item {
                     Small {text:"设备 "+page.devices.length}
                     Small {text:"在线 "+page.onlineCount;color:page.theme.okInk}
                     Item {Layout.fillWidth:true}
-                    Action {text:"导出 JSON";onClicked:page.transfer("export")}
-                    Action {text:"导入 JSON";onClicked:page.transfer("import")}
+                    Action {visible:page.canConfigure;text:"导出 JSON";onClicked:page.transfer("export")}
+                    Action {visible:page.canConfigure;text:"导入 JSON";onClicked:page.transfer("import")}
                     Action {text:"变量配置";onClicked:page.selectDevice(-1)}
-                    Action {objectName:"devConnectMatching";text:(page.filtered?"连接筛选设备":"连接设备")+"（"+page.toConnect.length+"）";enabled:page.toConnect.length>0;onClicked:page.changeConnection(page.toConnect.slice(),true)}
-                    Action {objectName:"devDisconnectMatching";text:(page.filtered?"断开筛选设备":"断开设备")+"（"+page.toDisconnect.length+"）";enabled:page.toDisconnect.length>0;onClicked:page.changeConnection(page.toDisconnect.slice(),false)}
+                    Action {objectName:"devConnectMatching";text:(page.filtered?"连接筛选设备":"连接设备")+"（"+page.toConnect.length+"）";enabled:page.canOperate && page.toConnect.length>0;onClicked:page.changeConnection(page.toConnect.slice(),true)}
+                    Action {objectName:"devDisconnectMatching";text:(page.filtered?"断开筛选设备":"断开设备")+"（"+page.toDisconnect.length+"）";enabled:page.canOperate && page.toDisconnect.length>0;onClicked:page.changeConnection(page.toDisconnect.slice(),false)}
                 }
-                Action {objectName:"devAdd";text:"＋ 添加设备";primary:true;onClicked:page.edit(-1)}
+                Action {objectName:"devAdd";visible:page.canConfigure;text:"＋ 添加设备";primary:true;onClicked:page.edit(-1)}
             }
         }
         Flickable {
@@ -294,8 +316,9 @@ Item {
                             readonly property string statusCode:Status.code(record)
                             readonly property color statusInk:record.online?page.theme.okInk:statusCode==="error"?page.theme.red:statusCode==="offline"?page.theme.muted:page.theme.amber
                             width:grid.cardWidth;height:grid.cardHeight;radius:page.theme.panelRadius;color:page.theme.surface;clip:true
-                            border.color:cardHover.hovered ? page.theme.accentInk : page.theme.line
-                            border.width:page.theme.frameWidth
+                            readonly property bool located:!!page.locatedId && record?.id===page.locatedId
+                            border.color:located || cardHover.hovered ? page.theme.accentInk : page.theme.line
+                            border.width:located ? 2 : page.theme.frameWidth
                             HoverHandler { id:cardHover; blocking:false }
                             Behavior on border.color {enabled:page.theme.motionEnabled;ColorAnimation {duration:page.theme.feedbackDuration}}
                             Column {
@@ -346,18 +369,18 @@ Item {
                             }
                             RowLayout {
                                 x:10;y:card.height-40;width:card.width-20;height:32;spacing:6
-                                Action {objectName:"devConnection"+card.modelData;Layout.fillWidth:true;Layout.preferredWidth:1;text:card.statusCode==="connecting"?"取消":card.statusCode==="reconnecting"?"停止重连":card.record.online?"断开":"连接";primary:Status.canConnect(card.record);onClicked:page.changeConnection([card.modelData],Status.canConnect(card.record))}
-                                Action {objectName:"devEdit"+card.modelData;Layout.fillWidth:true;Layout.preferredWidth:1;text:"编辑";onClicked:page.edit(card.modelData)}
+                                Action {objectName:"devConnection"+card.modelData;enabled:page.canOperate;Layout.fillWidth:true;Layout.preferredWidth:1;text:card.statusCode==="connecting"?"取消":card.statusCode==="reconnecting"?"停止重连":card.record.online?"断开":"连接";primary:Status.canConnect(card.record);onClicked:page.changeConnection([card.modelData],Status.canConnect(card.record))}
+                                Action {objectName:"devEdit"+card.modelData;visible:page.canConfigure;Layout.fillWidth:true;Layout.preferredWidth:1;text:"编辑";onClicked:page.edit(card.modelData)}
                                 Action {objectName:"devVars"+card.modelData;text:"变量";onClicked:page.selectDevice(card.modelData)}
                             }
                         }
                     }
                     Action {
-                        objectName:"devAddTile";visible:!page.filtered;width:grid.cardWidth;height:grid.cardHeight
+                        objectName:"devAddTile";visible:page.canConfigure && !page.filtered;width:grid.cardWidth;height:grid.cardHeight
                         text:"＋  添加设备路由";Accessible.name:"添加设备路由";onClicked:page.edit(-1)
                     }
                 }
-                Small {visible:page.filtered && page.matching.length===0;text:"当前筛选下没有设备"}
+                Small {visible:(page.filtered || !page.canConfigure) && page.matching.length===0;text:page.filtered?"当前筛选下没有设备":"尚未配置设备"}
             }
         }
     }

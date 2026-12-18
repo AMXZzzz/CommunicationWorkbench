@@ -25,6 +25,7 @@
 #include <memory>
 
 #include "appupdater.h"
+#include "studio/csharphighlighter.h"
 #include "logbuffermodel.h"
 #include "projectstore.h"
 #include "remoteaccess.h"
@@ -78,9 +79,13 @@ int main(int argc, char *argv[])
     }
     QCoreApplication::setApplicationName(QStringLiteral("CommunicationWorkbench"));
     registerWorkbenchModels();
+    if (!serving) registerStudioTypes();
 
     QCommandLineParser parser;
     parser.addHelpOption();
+    const QCommandLineOption studioOption(QStringLiteral("studio"),
+        QStringLiteral("Open the C# workspace in a separate window."));
+    parser.addOption(studioOption);
     const QCommandLineOption screenshotOption(QStringLiteral("screenshot"),
         QStringLiteral("Save the rendered window as a PNG, then exit."), QStringLiteral("file"));
     const QCommandLineOption sizeOption(QStringLiteral("size"),
@@ -103,13 +108,13 @@ int main(int argc, char *argv[])
     ProjectStore projectStore(parser.value(projectOption));
     const bool preview = parser.isSet(screenshotOption);
 
-    // Prevent two desktop/serve instances from concurrently polling or writing to the same PLCs.
+    // Only offline screenshot rendering skips the user-wide field runtime lock.
     std::unique_ptr<SingleInstanceGuard> instanceGuard;
     if (!preview) {
-        instanceGuard = std::make_unique<SingleInstanceGuard>(projectStore.filePath());
+        instanceGuard = std::make_unique<SingleInstanceGuard>();
         if (!instanceGuard->tryAcquire()) {
             if (serving)
-                reportFatalStartup(projectStore.logDirectory(), QStringLiteral("同一工程已有运行中的实例，已拒绝重复启动。"), true);
+                reportFatalStartup(projectStore.logDirectory(), QStringLiteral("当前用户已有运行实例或无法取得运行锁，未启动第二个服务。"), true);
             return EXIT_SUCCESS;
         }
     }
@@ -264,6 +269,15 @@ int main(int argc, char *argv[])
     }
     if (!(haveTray && parser.isSet(trayOption))) window->show();
 
+    if (parser.isSet(studioOption)) {
+        QMetaObject::invokeMethod(window, "openStudio");
+        auto *studio = qobject_cast<QQuickWindow *>(window->property("studioWindow").value<QObject *>());
+        if (preview) {
+            if (!studio) return EXIT_FAILURE;
+            if (parser.isSet(sizeOption)) studio->resize(window->size());
+            window = studio;
+        }
+    }
     if (parser.isSet(screenshotOption)) {
         const QString output = parser.value(screenshotOption);
         QObject::connect(window, &QQuickWindow::frameSwapped, window, [window, output] {

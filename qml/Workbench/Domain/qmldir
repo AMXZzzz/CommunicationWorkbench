@@ -1,4 +1,5 @@
 module Workbench.Domain
+TaskJournal 2.0 TaskJournal.qml
 VariableWorkspace 2.0 VariableWorkspace.qml
 TemplatePlan 2.0 TemplatePlan.qml
 LineSchema 2.0 LineSchema.qml

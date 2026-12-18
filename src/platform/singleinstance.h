@@ -1,17 +1,17 @@
 #pragma once
 
 #include <QLocalServer>
+#include <QLockFile>
+#include <memory>
 #include <QObject>
 #include <QString>
 
-// Per-project single-instance guard backed by QLocalServer.
-// Launching a second instance on the same project activates the existing window and exits cleanly,
-// preventing two processes from concurrently polling or writing to the same PLCs.
+// One desktop or headless field runtime per OS user, independent of the project and binary paths.
 class SingleInstanceGuard final : public QObject
 {
     Q_OBJECT
 public:
-    explicit SingleInstanceGuard(const QString &scopeKey, QObject *parent = nullptr);
+    explicit SingleInstanceGuard(QObject *parent = nullptr);
     ~SingleInstanceGuard() override;
 
     bool tryAcquire();
@@ -23,6 +23,7 @@ signals:
 
 private:
     QString m_serverName;
+    std::unique_ptr<QLockFile> m_launchLock;
     QLocalServer m_server;
     bool m_primary = false;
 };

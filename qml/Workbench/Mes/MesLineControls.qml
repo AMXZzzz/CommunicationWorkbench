@@ -57,7 +57,7 @@ GridLayout {
         Layout.fillWidth:strip.columns===1;Layout.preferredWidth:Math.min(strip.width,(config.visible?config.width+6:0)+3*82+12)
         Layout.preferredHeight:implicitHeight;Layout.minimumWidth:0;Layout.alignment:Qt.AlignRight;spacing:6
         AbstractButton {
-            id:config;objectName:"fieldControlGuide";visible:!!strip.guide;hoverEnabled:true
+            id:config;objectName:"fieldControlGuide";visible:strip.monitor.canConfigure && !!strip.guide;hoverEnabled:true
             text:strip.guide?.message||"";Accessible.name:text
             implicitWidth:hint.implicitWidth+30;width:Math.min(implicitWidth,strip.width,225);height:30
             background:Rectangle {radius:strip.theme.buttonRadius;color:Qt.alpha(strip.theme.amber,config.hovered ? .13 : .07)
@@ -82,7 +82,7 @@ GridLayout {
                     theme:strip.theme;objectName:"fieldLine_"+command;command:lineCmdSlot.modelData
                     scopeName:strip.line.name;text:"整线"+strip.workflow.labels[command]
                     held:strip.holds.some(h=>h.command===command)
-                    enabled:(strip.line.stations||[]).some(s=>strip.workflow.canIssue(s,command))
+                    enabled:strip.monitor.canOperate && (strip.line.stations||[]).some(s=>strip.workflow.canIssue(s,command))
                         && (command==="stop" || !strip.workflow.pendingGroups)
                     disabledReason:strip.workflow.lineDisabledReason(strip.line,command)
                     onClicked:strip.monitor.perform(strip.line,null,command,null,"")

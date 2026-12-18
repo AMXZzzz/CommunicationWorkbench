@@ -6,6 +6,7 @@ QtObject {
     id: session
     required property var store
     property var runtime: null
+    property var journal:null
     property var devices: []
     readonly property var onlineDevices: devices.filter(d=>d.online && d.id)
     property int serial: 0
@@ -22,6 +23,7 @@ QtObject {
     signal terminalBytes(double count)
     signal terminalPreview(string text,string hex)
     signal terminalSent(int count, string error)
+    signal readingApplied(string key,string value,bool failed)
 
     function device(row) {
         if(!row || row.device<0)return null
@@ -40,13 +42,18 @@ QtObject {
     }
     function report(job,error) {
         if(!job)return
+        if(job.op==="write" && journal) {
+            const value=job.pulseMs?"脉冲 "+job.pulseMs+" ms，复位 0":String(job.input)
+            const result=error?"失败 · "+error:"已确认"
+            journal.record(job.source,"写入",job.deviceName+" · "+job.label+" ← "+value+" · "+result,!!error,job.signature,value)
+        }
         if(job.receipt) {const cb=job.receipt;job.receipt=null;cb(error||"")}
         if(job.waiters?.length) {
             const list=job.waiters;job.waiters=[]
             for(const cb of list) if(cb) cb(error||"")
         }
     }
-    function request(row, op, value, quiet, pulseMs, receipt) {
+    function request(row, op, value, quiet, pulseMs, receipt, source) {
         if(stopping)return false
         const d=device(row)
         if(row.kind!=="自由协议" && !String(row.address||"").trim()){if(!quiet)notice("请先在变量配置中填写设备地址");return false}
@@ -75,6 +82,10 @@ QtObject {
             return false
         }
         const job={key:row.key,label:row.name+" / "+row.address,signature:signature,op:op,input:value,quiet:quiet,pulseMs:pulseMs||0,receipt:receipt}
+        if(op==="write"){
+            job.source=source||{name:"本机手动"}
+            job.deviceName=d.name
+        }
         l.queue.push(job)
         dispatch(d,l)
         return true
@@ -220,6 +231,7 @@ QtObject {
             value:String(error||value),error:!!error,stale:awaitingRead,awaitingRead:awaitingRead,lastReadAt:error?0:now}
         if(!error)patch.lastReadValue=String(value)
         store.update(row.key,patch)
+        readingApplied(row.key,String(value),!!error)
     }
     function syncPolling(){
         ++pollGeneration

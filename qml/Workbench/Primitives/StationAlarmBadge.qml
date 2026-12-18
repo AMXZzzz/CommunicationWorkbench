@@ -7,6 +7,7 @@ Rectangle {
     required property var alarms
     property bool animate: true
     property bool interactive: false
+    property bool countOnly: false
     signal activated()
     readonly property color ink: alarms[0]?.severity === "warning" ? theme.amber
                                : alarms[0]?.severity === "info" ? theme.accentInk : theme.red
@@ -37,7 +38,7 @@ Rectangle {
         }
     }
     BenchText { id:label; anchors {left:parent.left;right:parent.right;leftMargin:18;rightMargin:5;verticalCenter:parent.verticalCenter}
-        theme:badge.theme; text:badge.summary; color:badge.ink; font.pixelSize:11; font.weight:Font.DemiBold }
+        theme:badge.theme; text:badge.countOnly ? badge.alarms.length+" 条" : badge.summary; color:badge.ink; font.pixelSize:11; font.weight:Font.DemiBold }
     HoverHandler {id:hover; blocking:false}
     TapHandler {enabled:badge.interactive; cursorShape:Qt.PointingHandCursor; onTapped:badge.activated()}
     ToolTip.visible: hover.hovered && badge.visible

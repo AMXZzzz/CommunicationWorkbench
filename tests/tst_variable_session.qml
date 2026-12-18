@@ -45,6 +45,7 @@ TestCase {
     }
     VarWorkingSet {id: points; devices:test.routes; onConfigurationChanged: session.invalidate()}
     VarLiveSession {id:session;store:points;runtime:transport;devices:test.routes}
+    TaskJournal {id:audit}
     SignalSpy {id:notices;target:session;signalName:"notice"}
     Component {
         id:fieldWindow
@@ -85,6 +86,26 @@ TestCase {
         verify(session.transitionProblem().includes("复位"))
         acknowledge(1,"0")
         compare(session.transitionProblem(),"")
+    }
+    function test_two_writers_and_failed_receipt() {
+        session.journal=audit
+        const speed=points.lookup("speed"), key=session.wireSignature(speed)
+        verify(session.request(speed,"write","13",true,0,null,{id:"A",name:"扩展 A"}))
+        verify(session.request(speed,"write","14",true,0,null,{id:"B",name:"扩展 B"}))
+        compare(transport.calls.length,1)
+        transport.variableResult("line",transport.calls[0].token,"write","13","")
+        compare(audit.lastWrite(key).project,"A")
+        tryVerify(()=>transport.calls.length===2)
+        transport.variableResult("line",transport.calls[1].token,"write","","timeout")
+        compare(audit.lastWrite(key).project,"A")
+        verify(audit.lastTask("B").failed)
+        verify(session.request(speed,"write","15",true))
+        transport.variableResult("line",transport.calls[2].token,"write","15","")
+        compare(audit.lastWrite(key).source,"本机手动")
+        compare(audit.lastWrite(key).input,"15")
+        points.updateConfig("speed",{address:"40033"})
+        verify(!audit.lastWrite(session.wireSignature(points.lookup("speed"))))
+        session.journal=null
     }
     function test_fifo_pulse_and_pending_terminal() {
         verify(session.request(points.lookup("start"),"write","1",false,100))

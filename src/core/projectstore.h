@@ -23,6 +23,8 @@ public:
     Q_INVOKABLE QVariantMap quarantineCurrent();
     // Field-project log, one file per day next to the project, kept for 30 days.
     Q_INVOKABLE QString appendLog(const QString &level, const QString &source, const QString &message);
+    Q_INVOKABLE QString appendActions(const QVariantList &rows);
+    Q_INVOKABLE QVariantList recentActions() const;
     QVariantMap preferences() const;
     Q_INVOKABLE void setPreferences(bool light, const QString &theme = {});
     Q_INVOKABLE void setWallpaperDarkLocked(bool locked);
@@ -52,4 +54,5 @@ private:
     bool m_readable = false;
     QString m_preferencesPath;
     QString m_lastLogDay;
+    QString m_lastActionDay;
 };

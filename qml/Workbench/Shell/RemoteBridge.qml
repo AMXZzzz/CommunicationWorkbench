@@ -245,7 +245,7 @@ QtObject {
             const row=variables.rowFor(args.id)
             if(!row || (kind==="write" && args.confirmed!==true))return denied("请确认变量及写入值")
             const receipt=beginReceipt(owner,row.name+" · "+(kind==="read"?"读取":"写入"))
-            const ok=kind==="write"?variables.requestCommand(args.id,String(args.value),0,receipt.finish):variables.remoteRead(args.id,receipt.finish)
+            const ok=kind==="write"?variables.requestCommand(args.id,String(args.value),0,receipt.finish,{name:"浏览器操作"}):variables.remoteRead(args.id,receipt.finish)
             if(!ok){receipt.finish("设备离线、值无效或点位不允许此操作");return denied("设备离线、值无效或点位不允许此操作")}
             return result("请求已受理 · "+receipt.ticket)
         }

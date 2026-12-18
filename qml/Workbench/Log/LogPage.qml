@@ -9,6 +9,7 @@ import QtQuick.Dialogs as Dialogs
 // Backed by C++ LogBufferModel (O(1) 2000-entry ring buffer) + LogFilterProxy.
 Item {
     id: root
+    property bool canConfigure:true
     required property var theme
     property var fileStore: null
     property string category: ""
@@ -53,7 +54,7 @@ Item {
     function record(message, severity, source) {
         logModel.record(message, severity || "INF", source || "现场工程")
     }
-    function clearLogs() { logModel.clear() }
+    function clearLogs() { if(canConfigure)logModel.clear() }
     function resetFilters(){level = "ALL"; category = ""; query.text = ""}
     function reset(initial) {
         resetFilters()
@@ -115,9 +116,9 @@ Item {
                     clipboard.selectAll(); clipboard.copy(); root.notify("已复制筛选日志")
                 }
             }
-            ShellButton { theme: root.theme; text: "导出筛选"; enabled: logProxy.count > 0 && !!root.fileStore; onClicked: root.exportText(false) }
-            ShellButton { theme: root.theme; text: "导出全部"; enabled: logModel.totalCount > 0 && !!root.fileStore; onClicked: root.exportText(true) }
-            ShellButton { theme: root.theme; text: "清空日志"; danger: true; enabled: logModel.totalCount > 0; onClicked: confirmClear.open() }
+            ShellButton { theme: root.theme; visible:root.canConfigure;text: "导出筛选"; enabled: logProxy.count > 0 && !!root.fileStore; onClicked: root.exportText(false) }
+            ShellButton { theme: root.theme; visible:root.canConfigure;text: "导出全部"; enabled: logModel.totalCount > 0 && !!root.fileStore; onClicked: root.exportText(true) }
+            ShellButton { theme: root.theme; visible:root.canConfigure;text: "清空日志"; danger: true; enabled: logModel.totalCount > 0; onClicked: confirmClear.open() }
         }
         BenchPanel {
             theme: root.theme

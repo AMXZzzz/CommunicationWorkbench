@@ -22,7 +22,7 @@ ColumnLayout {
             glyph:section.expanded?"down":"right";onClicked:section.monitor.toggleSolos(section.line.id)}
         Item {Layout.fillWidth:true}
         ShellButton {objectName:"fieldAddSolo";theme:section.theme;glyph:"plus";text:"添加离散设备"
-            onClicked:section.monitor.openSolo(section.line.id,"",null)}
+            visible:section.monitor.canConfigure;onClicked:section.monitor.openSolo(section.line.id,"",null)}
     }
     CollapsibleSection {
         objectName:"fieldSoloReveal_"+section.line.id; Layout.fillWidth:true
@@ -86,7 +86,7 @@ ColumnLayout {
                                     code:true;font.pixelSize:10;text:card.periodLabel;color:section.theme.muted}
                             }
                             ShellButton {objectName:"fieldEditSolo"+card.index;implicitHeight:25;theme:section.theme;text:"编辑"
-                                onClicked:section.monitor.openSolo(section.line.id,card.modelData.id || ("legacy-solo:"+section.line.id+":"+card.index),card.modelData)}
+                                visible:section.monitor.canConfigure;onClicked:section.monitor.openSolo(section.line.id,card.modelData.id || ("legacy-solo:"+section.line.id+":"+card.index),card.modelData)}
                         }
                         BenchText {
                             objectName:"fieldSoloAddress"+card.index;Layout.fillWidth:true;Layout.minimumWidth:0;theme:section.theme;secondary:true;code:true;text:card.address

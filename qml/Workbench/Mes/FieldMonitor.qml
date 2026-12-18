@@ -11,6 +11,9 @@ import "../Domain/MesObservations.js" as Observations
 
 Item {
     id: monitor
+    property bool canConfigure:true
+    property bool canOperate:true
+    property string actor:""
     required property var theme
     property var lines: []
     property var devices: []
@@ -80,7 +83,7 @@ Item {
     readonly property int alarmCount: controller.activeAlarms.length
     function showAlarm(alarm){alarms.showAlarm(alarm)}
     onVisibleChanged:if(!visible && alarms?.visible)alarms.close()
-    function openSolo(lineId,soloId,record){soloDialog.showFor(lineId,soloId,record)}
+    function openSolo(lineId,soloId,record){if(!canConfigure)return;soloDialog.showFor(lineId,soloId,record)}
     function stateColor(state){
         return ({offline:theme.muted,unknown:theme.muted,run:theme.okInk,stop:theme.amber,alarm:theme.red})[state]
     }
@@ -92,6 +95,7 @@ Item {
     property bool confirmingReset: false
     property var confirmAction: null
     function perform(line,station,command,param,value,alarmScope){
+        if(!canOperate)return
         const lineId=line.id, stationId=station?.id||""
         const list=()=>controller.targets(lineId,stationId,command,value,param?.id)
         const preview=list(), expected=JSON.stringify(preview)
@@ -100,10 +104,11 @@ Item {
             if(group.success!==group.total || monitor.parameterDrafts[key]!==value)return
             const drafts=Object.assign({},monitor.parameterDrafts)
             delete drafts[key];monitor.parameterDrafts=drafts
-        })
+        },actor)
         const run=()=>{
+            if(!monitor.canOperate)return
             if(JSON.stringify(list())!==expected){notify("目标配置已改变，请重新核对","WRN");return}
-            const error=param?writeParameter(true):controller.execute(lineId,stationId,command,true,alarmScope)
+            const error=param?writeParameter(true):controller.execute(lineId,stationId,command,true,alarmScope,actor)
             if(error)notify(error,"WRN")
         }
         if(command==="stop"){run();return}
@@ -128,7 +133,7 @@ Item {
         confirmAction=run
         confirmDialog.open()
     }
-    MesAlarmDialog{id:alarms;objectName:"mesAlarmDrawer";viewport:monitor;theme:monitor.theme;workflow:controller
+    MesAlarmDialog{id:alarms;canOperate:monitor.canOperate;objectName:"mesAlarmDrawer";viewport:monitor;theme:monitor.theme;workflow:controller
         onResetRequested:(lineId,stationId,occurrence)=>{
             const line=controller.lineBy(lineId),station=controller.stationBy(line,stationId)
             if(!line || (stationId && !station)){monitor.notify("复位对象已移除","WRN");return}
@@ -195,7 +200,7 @@ Item {
             ShellButton {objectName:"fieldFreeze";theme:monitor.theme;warn:!!monitor.frozen;selected:!!monitor.frozen;text:monitor.frozen?"恢复显示":"冻结读数";onClicked:monitor.toggleFreeze()}
             ShellButton {objectName:"fieldToggleSolos";theme:monitor.theme;text:monitor.showSolos?"收起离散设备":"展开离散设备";onClicked:{monitor.showSolos=!monitor.showSolos;monitor.collapsedSolos={}}}
             ShellButton {theme:monitor.theme;objectName:"fieldAlarmHistory";danger:monitor.alarmCount>0;selected:monitor.alarmCount>0;text:monitor.alarmCount?"活动报警 "+monitor.alarmCount:"报警记录 "+controller.history.length;onClicked:monitor.showAlarm(null)}
-            ShellButton {theme:monitor.theme;text:"配置产线";onClicked:monitor.navigate("lines")}
+            ShellButton {theme:monitor.theme;visible:monitor.canConfigure;text:"配置产线";onClicked:monitor.navigate("lines")}
         }
         // Anti-mistake freeze guard: impossible to confuse frozen snapshot with live plant state.
         Rectangle {
@@ -235,7 +240,7 @@ Item {
                 Label {Layout.fillWidth:true;color:monitor.theme.amber
                     text:modelData.name+" · 保持 "+Observations.duration(Math.max(0,now-Math.min(...held.map(h=>h.since))))+"   "+held.map(h=>controller.holdStatus(h,now)).join("、")
                     ToolTip.visible:holdHover.hovered;ToolTip.text:text;HoverHandler{id:holdHover}}
-                ShellButton {theme:monitor.theme;text:"撤销保持";onClicked:controller.cancelHold(modelData.id)}
+                ShellButton {theme:monitor.theme;enabled:monitor.canOperate;text:"撤销保持";onClicked:controller.cancelHold(modelData.id)}
             }
         }
         Label {visible:!!controller.lastOutcome.title;Layout.fillWidth:true;Layout.leftMargin:16;Layout.rightMargin:16
@@ -251,7 +256,7 @@ Item {
                     visible:!monitor.selectedLine;Layout.fillWidth:true;implicitHeight:126
                     ColumnLayout {anchors.centerIn:parent;spacing:10
                         Label {Layout.alignment:Qt.AlignHCenter;text:"还没有配置现场产线";font.bold:true;font.pixelSize:16}
-                        ShellButton {Layout.alignment:Qt.AlignHCenter;theme:monitor.theme;text:"新建或导入产线";onClicked:monitor.navigate("lines")}
+                        ShellButton {Layout.alignment:Qt.AlignHCenter;theme:monitor.theme;visible:monitor.canConfigure;text:"新建或导入产线";onClicked:monitor.navigate("lines")}
                     }
                 }
                 ColumnLayout {

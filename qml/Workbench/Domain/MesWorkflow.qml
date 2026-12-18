@@ -194,7 +194,7 @@ QtObject {
     function scopeName(line,station){
         return station ? line.name+" / "+Observations.stationName(catalog,station) : line.name+" · 整线"
     }
-    function execute(lineId,stationId,command,confirmed,alarmScope){
+    function execute(lineId,stationId,command,confirmed,alarmScope,actor){
         if(!activeWorkspace || !Object.hasOwnProperty.call(labels,command))return "现场工程或指令无效"
         if(command!=="stop" && !confirmed)return "请确认现场下发"
         if(command==="reset"){
@@ -205,7 +205,7 @@ QtObject {
         if(!list.length)return "没有可下发的工站"
         const scope=new Set(list.map(t=>t.identity)),next=holds.filter(h=>!scope.has(h.identity))
         for(const t of list){
-            t.intent=serial;intents.set(t.identity,serial)
+            t.actor=actor;t.intent=serial;intents.set(t.identity,serial)
             if(command==="reset" || !t.wire || !t.stateWire)continue
             const l=lineBy(lineId),state=Observations.stationState(catalog,l,stationBy(l,t.stationId),Date.now())
             if(command==="start" && state==="alarm")continue
@@ -215,7 +215,7 @@ QtObject {
         runGroup(list,(lineBy(lineId).name+" · "+labels[command]),serial)
         return ""
     }
-    function parameter(lineId,paramId,value,confirmed,onComplete){
+    function parameter(lineId,paramId,value,confirmed,onComplete,actor){
         value=String(value??"").trim()
         if(!activeWorkspace || !value)return "请填写参数值"
         if(!confirmed && lineBy(lineId)?.stations?.some(s=>Observations.stationState(catalog,lineBy(lineId),s,Date.now())==="run"))return "请确认向运行中的产线下发参数"
@@ -223,6 +223,7 @@ QtObject {
         if(!p)return "参数不存在"
         const list=targets(lineId,"","",value,paramId)
         if(!list.some(t=>t.wire))return "没有为此参数绑定可写变量"
+        for(const t of list)t.actor=actor
         runGroup(list.filter(t=>t.key),p.name+" = "+value,++sequence,onComplete)
         return ""
     }
@@ -265,7 +266,7 @@ QtObject {
         }
         receipt.valid=valid
         if(t.command)inFlight.set(t.identity,receipt)
-        if(!submitWrite || !submitWrite(t.key,t.value,t.pulseMs,receipt))receipt("写入未受理")
+        if(!submitWrite || !submitWrite(t.key,t.value,t.pulseMs,receipt,t.actor))receipt("写入未受理")
     }
     function retryDue(t,now){
         const l=lineBy(t.lineId),s=stationBy(l,t.stationId)

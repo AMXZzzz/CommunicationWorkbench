@@ -25,8 +25,12 @@ QtObject {
 
     readonly property LineSchema lineSchema:LineSchema {}
     readonly property LogBufferModel logs:LogBufferModel {}
+    readonly property TaskJournal journal:TaskJournal {
+        store:session.transientPreview?null:session.projectStore
+    }
     readonly property int logSequence:logs.sequence
     readonly property VariableWorkspace variables:VariableWorkspace {
+        journal:session.journal
         devices:session.devicesData
         runtime:session.transientPreview?null:session.runtime
         templateRecords:session.templateRecords
@@ -40,7 +44,7 @@ QtObject {
         readingRevision:session.variables.readingRevision;rowPositions:session.variables.rowPositions
         historySeed:session.importedAlarmHistory
         historyStore:session.transientPreview?null:session.projectStore
-        submitWrite:(key,value,pulseMs,receipt)=>session.variables.requestCommand(key,value,pulseMs,receipt)
+        submitWrite:(key,value,pulseMs,receipt,actor)=>session.variables.requestCommand(key,value,pulseMs,receipt,{name:actor?"MES · "+actor:"MES 控制"})
         requestConnection:id=>session.connection(session.devicesData.findIndex(d=>d.id===id),true)
         onNotify:(message,level)=>session.showNotice(message,level,"MES 控制")
     }
@@ -63,6 +67,7 @@ QtObject {
     function beginShutdown(){
         variables.live.stopping=true
         stopping=true
+        journal.flush()
     }
     function deviceConfig(d) {return Status.configuration(d)}
     function document() {
@@ -208,6 +213,7 @@ QtObject {
         showNotice("已导入现场工程，并按设备配置连接")
     }
     function openProject(){
+        journal.load()
         if (projectStore) {
             const loaded = projectStore.load()
             readableProject = !loaded.error

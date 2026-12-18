@@ -154,6 +154,13 @@ Item {
         monitor.visible = true
         wait(40)
         const btn = findChild(monitor, "fieldStation_s1_start")
+        compare(findChild(monitor,"fieldState_s1").text, "离线")
+        compare(findChild(monitor,"fieldProtocol_s1").text, "Modbus TCP")
+        compare(findChild(monitor,"fieldEndpoint_s1").text, "127.0.0.1:502")
+        compare(findChild(monitor,"fieldReadout_s1").text, "设备未连接")
+        compare(findChild(monitor,"fieldState_s2").text, "状态未知")
+        compare(findChild(monitor,"fieldReadout_s2").text, "未绑定状态点位")
+        compare(findChild(monitor,"fieldStation_s1").height, findChild(monitor,"fieldStation_s2").height)
         verify(btn !== null)
         compare(btn.enabled, false)
         verify(btn.disabledReason.includes("离线"))
@@ -162,6 +169,35 @@ Item {
         compare(lineStart.enabled, false)
         verify(lineStart.disabledReason.length > 0)
         monitor.visible = false
+    }
+
+    function test_station_alarm_and_reading() {
+        const originalRows = monitor.rows
+        const originalLines = monitor.lines
+        try {
+            monitor.rows = [Object.assign({},originalRows[0],{name:"班次产量",unit:"pcs",lastReadAt:Date.now(),lastReadValue:0})]
+            const station = Object.assign({},originalLines[0].stations[1],{valueKey:"r_ro",bindings:{state:"r_ro"}})
+            monitor.lines = [Object.assign({},originalLines[0],{stations:[station]})]
+            monitor.visible = true
+            wait(40)
+            const flow = findChild(monitor,"fieldStationFlow_L1")
+            compare(flow.endpointLabel({endpoint:"COM4 · 9600 8N1",station:"3",protocol:"modbus-rtu"}),"COM4 · 站 3")
+            compare(findChild(flow,"fieldState_s2").text, "已停止")
+            compare(findChild(flow,"fieldValue_s2").text, "0")
+            compare(findChild(flow,"fieldReadout_s2").text, "班次产量")
+            const alarms = [{name:"低料位",severity:"warning",lineId:"L1",stationId:"s2"},
+                            {name:"飞达缺料",severity:"alarm",lineId:"L1",stationId:"s2"}]
+            flow.alarmsByStation = Observations.stationAlarms(alarms,"L1")
+            compare(findChild(flow,"fieldReadout_s2").text, "飞达缺料")
+            compare(findChild(flow,"fieldStationAlarms_s2").alarms.length, 2)
+            compare(findChild(flow,"fieldValue_s2").visible, false)
+            flow.alarmsByStation = new Map()
+            compare(findChild(flow,"fieldValue_s2").visible, true)
+        } finally {
+            monitor.visible = false
+            monitor.rows = originalRows
+            monitor.lines = originalLines
+        }
     }
 
     function test_freeze_mode_anti_mistake_banner() {

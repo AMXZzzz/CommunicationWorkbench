@@ -15,6 +15,8 @@ import Workbench.Settings
 Item {
     id: root
     property var remoteAccess: null
+    property bool canConfigure:true
+    property bool canOperate:true
     property var appUpdater: null
     required property var theme
     property var devices: []
@@ -50,10 +52,12 @@ Item {
     signal importWeb()
     signal quarantineProject()
     signal chooseCloseAction(string action)
+    signal openTasks()
     signal applyTemplate(string templateId)
     signal openDeviceVariables(string deviceId)
     function updateSolos(lineId, bindings) { return lines.updateSolos(lineId, bindings) }
     function focusLineMissingPoint(lineId, stationId, role) { lines.focusMissingPoint(lineId, stationId, role) }
+    function locateDevice(id) { devicePage.locateDevice(id) }
     function saveLineDrafts() { if (hasLineDraft) lines.save() }
     function focusSearch() {
         if (section === "log") logs.focusSearch()
@@ -68,17 +72,17 @@ Item {
         logs.resetFilters()
     }
     DevicePage {
-        id:devicePage; anchors.fill:parent; visible:root.section==="devices"; theme:root.theme; devices:root.devices
+        id:devicePage;canConfigure:root.canConfigure;canOperate:root.canOperate; anchors.fill:parent; visible:root.section==="devices"; theme:root.theme; devices:root.devices
         protocols:root.protocols;runtime:root.runtime;fileStore:root.fileStore
-        onConnectionRequested:(indices,online)=>root.workspace.connections(indices,online)
+        onConnectionRequested:(indices,online)=>{if(root.canOperate)root.workspace.connections(indices,online)}
         onRemoveRequested:index=>root.removeRequested(index)
         onSelectDevice:index=>root.selectDevice(index)
-        commitRecords:records=>root.workspace.updateDevices(records)
+        commitRecords:records=>root.canConfigure?root.workspace.updateDevices(records):"需要工程师权限"
         onNotify:message=>root.notify(message)
     }
     LinePage {
-        id:lines; anchors.fill:parent; visible:root.section==="lines"; theme:root.theme
-        commitRecords:records=>root.workspace.saveLineRecords(records)
+        id:lines; anchors.fill:parent; visible:root.canConfigure && root.section==="lines"; theme:root.theme
+        commitRecords:records=>root.canConfigure?root.workspace.saveLineRecords(records):"需要工程师权限"
         activeAlarms:root.activeAlarms
         devices:root.devices;variableRows:root.variableRows;fileStore:root.fileStore
         onNavigate:page=>root.navigate(page)
@@ -86,17 +90,17 @@ Item {
         onOpenDeviceVariables:deviceId=>root.openDeviceVariables(deviceId)
     }
     TemplatePage {
-        records:root.workspace.templateRecords;commitRecords:records=>root.workspace.saveTemplates(records)
-        id:templates; anchors.fill:parent; visible:root.section==="templates"; theme:root.theme;fileStore:root.fileStore
+        records:root.workspace.templateRecords;commitRecords:records=>root.canConfigure?root.workspace.saveTemplates(records):"需要工程师权限"
+        id:templates; anchors.fill:parent; visible:root.canConfigure && root.section==="templates"; theme:root.theme;fileStore:root.fileStore
         variableRows:root.variableRows;projectPath:root.fileStore?root.fileStore.filePath:""
         onApplyTemplate:templateId=>root.applyTemplate(templateId)
         onNotify:message=>root.notify(message)
     }
-    LogPage {id:logs;logModel:root.workspace.logs; anchors.fill:parent; visible:root.section==="log"; theme:root.theme;fileStore:root.fileStore;onNotify:message=>root.notify(message)}
+    LogPage {id:logs;canConfigure:root.canConfigure;logModel:root.workspace.logs; anchors.fill:parent; visible:root.section==="log"; theme:root.theme;fileStore:root.fileStore;onNotify:message=>root.notify(message)}
     SettingsPage {
         remoteAccess:root.remoteAccess
         appUpdater:root.appUpdater
-        anchors.fill:parent; visible:root.section==="settings"; theme:root.theme
+        anchors.fill:parent; visible:root.canConfigure && root.section==="settings"; theme:root.theme
         pluginProblems:root.runtime?.pluginProblems||[]
         onlineCount:root.devices.filter(d=>d.online).length
         projectPath:root.fileStore ? root.fileStore.filePath : ""
@@ -109,6 +113,7 @@ Item {
         onImportWeb:root.importWeb()
         onQuarantineProject:root.quarantineProject()
         onChooseCloseAction:action=>root.chooseCloseAction(action)
+        onOpenTasks:root.openTasks()
         onChooseTheme:key=>root.chooseTheme(key)
         onNavigate:page=>root.navigate(page)
         onNotify:(msg,lvl)=>root.notify(msg)
