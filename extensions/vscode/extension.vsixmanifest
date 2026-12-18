@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
+  <Metadata>
+    <Identity Language="zh-CN" Id="workbench-qt" Version="1.0.1" Publisher="communication-workbench"/>
+    <DisplayName>通讯调试工具 · Workbench</DisplayName>
+    <Description xml:space="preserve">管理本机 Qt 扩展工程，查看设备、变量与事件，编译和调试 C# 扩展。</Description>
+    <Categories>Programming Languages,Debuggers</Categories>
+    <Properties><Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.90.0"/></Properties>
+  </Metadata>
+  <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation>
+  <Dependencies/>
+  <Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/></Assets>
+</PackageManifest>

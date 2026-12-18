@@ -132,10 +132,10 @@ ApplicationWindow {
     Connections {
         target:win.studioWindow
         function onLocateBinding(deviceId,pointKey) {
-            if(!win.canConfigure || !win.studioWindow.visible)return
+            if(!win.canConfigure)return
             const index=win.devicesData.findIndex(d=>d.id===deviceId)
             if(index<0 || (pointKey && vars.rowFor(pointKey)?.device!==index)) {
-                win.studioWindow.navigation.notice("设备或变量已变化，请重新定位。")
+                win.showNotice("设备或变量已变化，请重新定位。","WRN","扩展开发")
                 return
             }
             win.returningToSolo=false

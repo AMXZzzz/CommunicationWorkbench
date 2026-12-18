@@ -14,10 +14,10 @@ Popup {
     readonly property var engine:studio?.engine||null
     readonly property var tasks:studio && engine ? studio.projects.map((p,index)=>({
         id:p.id,index,info:studio.info(index),phase:engine.status(p.id)
-    })).filter(t=>t.phase!=="未启用" || t.info.approved || engine.states[t.id]==="未启用") : []
+    })).filter(t=>t.phase!=="未编译" && (t.phase!=="已停止" || t.info.approved || engine.states[t.id]==="已停止")) : []
     readonly property int running:tasks.filter(t=>t.phase==="运行中").length
     readonly property int errors:tasks.filter(t=>t.phase==="失败" || (t.phase==="运行中" && journal.lastTask(t.id)?.failed)).length
-    readonly property int active:tasks.filter(t=>t.phase!=="未启用" && t.phase!=="失败").length
+    readonly property int active:tasks.filter(t=>t.phase!=="已停止" && t.phase!=="失败").length
     property string selection:""
     property string pending:""
     property string pendingPhase:""
@@ -56,11 +56,11 @@ Popup {
                 readonly property var dataRow:modelData
                 readonly property var info:dataRow.info
                 readonly property string phase:dataRow.phase
-                readonly property bool started:phase==="运行中"||phase==="编译中"
+                readonly property bool started:phase==="运行中"||phase==="启动中"
                 readonly property bool selected:center.selection===dataRow.id
                 readonly property var last:center.journal.lastTask(dataRow.id)
                 readonly property var worker:phase==="运行中"?center.engine?.workers.get(dataRow.id):null
-                readonly property color tone:phase==="失败"?center.theme.red:phase==="运行中"?center.theme.okInk:phase==="未启用"?center.theme.dim:center.theme.amber
+                readonly property color tone:phase==="失败"?center.theme.red:phase==="运行中"?center.theme.okInk:phase==="已停止"?center.theme.dim:center.theme.amber
                 width:list.width-10;height:column.implicitHeight+22
                 radius:7;border.color:selected?center.theme.accent:center.theme.line
                 color:selected?center.theme.accentSoft:center.theme.recessed
@@ -75,8 +75,8 @@ Popup {
                         Sub {Layout.fillWidth:true;text:[task.info.author,task.info.version,task.worker?.actor,task.worker?.since].filter(Boolean).join("  ·  ")}
                         ShellButton {text:task.selected?"全部记录":"查看记录";theme:center.theme;onClicked:center.selection=task.selected?"":task.dataRow.id}
                         ShellButton {
-                            visible:center.canOperate && !!task.info.approved;enabled:task.phase!=="停止中"
-                            text:task.started?"停用":"启用";danger:task.started;theme:center.theme
+                            visible:center.canOperate && !!task.info.approved;enabled:!["停止中","编译中","等待调试"].includes(task.phase) && !task.worker?.debug
+                            text:task.started?"停止":"启动";danger:task.started;theme:center.theme
                             onClicked:{
                                 center.pending=task.dataRow.id
                                 center.pendingPhase=task.phase

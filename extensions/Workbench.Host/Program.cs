@@ -118,8 +118,8 @@ internal static class Program
         Console.SetOut(Console.Error);
         try
         {
-            if (args.Contains("--complete")) { Compiler.Complete().GetAwaiter().GetResult(); return 0; }
             var input=JsonSerializer.Deserialize<JsonElement>(Console.ReadLine()!);
+            if (args.Contains("--build")) return Deployment.Build(input).GetAwaiter().GetResult();
             Session.Send=Send;
             Session.Request=Request;
             Project.Name=input.Text("id");
@@ -128,7 +128,27 @@ internal static class Program
             Session.Running=input.GetProperty("running").Deserialize<string[]>()!;
             dispatcher=Dispatcher.CurrentDispatcher;
             _=Task.Run(Receive);
-            var entry=Compiler.Build(input);
+            if (input.TryGetProperty("debug",out var debug) && debug.GetBoolean())
+            {
+                Send(new {op="attach",pid=Environment.ProcessId});
+                var deadline=Environment.TickCount64+60000;
+                while (!System.Diagnostics.Debugger.IsAttached)
+                {
+                    if (stopping!=0) return 0;
+                    if (Environment.TickCount64>deadline) throw new TimeoutException("等待 VS Code 调试器超时");
+                    Thread.Sleep(50);
+                }
+                _=Task.Run(async () => {
+                    while (System.Diagnostics.Debugger.IsAttached && stopping==0) await Task.Delay(250);
+                    if(Interlocked.Exchange(ref stopping,1)==0)
+                    {
+                        await Session.Stop.CancelAsync();
+                        await dispatcher.InvokeAsync(Stop,DispatcherPriority.Send);
+                    }
+                });
+            }
+            var entry=Deployment.Load(input);
+            if (stopping!=0) return 0;
             dispatcher.InvokeAsync(()=>Start(entry));
             Dispatcher.Run();
             Environment.Exit(Environment.ExitCode);

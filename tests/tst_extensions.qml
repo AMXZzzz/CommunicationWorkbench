@@ -48,7 +48,7 @@ TestCase {
         return false
     }
     function phase(id,value) {
-        tryVerify(()=>ui.engine.status(id)===value || ui.engine.status(id)==="失败",15000)
+        tryVerify(()=>ui.engine.status(id)===value || ui.engine.status(id)==="失败",45000)
         if(ui.engine.status(id)!==value) {
             for(let n=0;n<ui.outputModel.count;n++)console.log(ui.outputModel.get(n).body)
         }
@@ -64,42 +64,69 @@ TestCase {
         ui.requestActivate()
         wait(100)
     }
-    function test_01_semantic(){
-        const pane=ui.codePane
-        pane.editor.text="class A { void B() { var text=\"x\"; text.Sub"
-        pane.editor.cursorPosition=pane.editor.length
-        pane.suggest()
-        tryVerify(()=>pane.matches.some(m=>m.name==="Substring"),15000)
-        pane.editor.text="namespace Workshop; class A { void B(){ SampleFormatter.For"
-        pane.editor.cursorPosition=pane.editor.length
-        pane.suggest()
-        tryVerify(()=>pane.matches.some(m=>m.name==="Format"),5000)
-        pane.editor.text=ui.projects[0].source
-        pane.dismiss()
+    function source(text) {
+        verify(testDisk.write(ui.disk.root()+"/Collector/Collector/Collector.cs",text))
+    }
+    function toggle(i){ui.toggleProject(i)}
+    function test_01_workspace(){
+        verify(ui.prepare())
+        verify(testDisk.read(ui.disk.root()+"/Collector/Workbench.g.cs").includes("Variable<decimal> @温度"))
     }
     function test_02_parallel(){
-        ui.toggleProject(0)
-        ui.toggleProject(1)
+        compare(ui.engine.status("Collector"),"未编译")
+        toggle(0)
+        toggle(1)
         phase("Traceability","运行中")
         phase("Collector","运行中")
-        ui.toggleProject(0)
-        phase("Collector","未启用")
+        const before=ui.engine.workers.get("Collector")
+        const base=ui.engine.deployments.Collector.version
+        const approved=ui.engine.hashFor(0)
+        ui.updateInfo(0,Object.assign({},ui.info(0),{purpose:"只改工程说明",approved}))
+        ui.engine.restart(0)
+        tryVerify(()=>ui.engine.workers.get("Collector")!==before,45000)
+        phase("Collector","运行中")
+        verify(seen("源码未变，复用版本 "+base.slice(0,12)))
+        compare(ui.info(0).approved,approved)
+        const running=ui.engine.workers.get("Collector")
+        source("class Broken { public }")
+        ui.engine.restart(0)
+        tryVerify(()=>!ui.engine.builds.size,45000)
+        verify(ui.engine.workers.get("Collector")===running)
+        compare(ui.engine.deployments.Collector.version,base)
+        compare(ui.engine.plans.Collector,running.hash)
+        compare(ui.info(0).approved,approved)
+        verify(seen("原版本继续运行"))
+        source('using Workbench.SDK; class Updated: Extension {public override void OnStart(){Log.Info("updated-ok");}}')
+        ui.engine.compile(0)
+        tryVerify(()=>!ui.engine.builds.size,45000)
+        verify(ui.engine.workers.get("Collector")===running)
+        compare(ui.engine.deployments.Collector.version,base)
+        ui.engine.restart(0)
+        tryVerify(()=>ui.engine.workers.get("Collector")!==running,45000)
+        phase("Collector","运行中")
+        verify(seen("updated-ok"))
+        verify(ui.engine.deployments.Collector.version!==base)
+        compare(ui.info(0).approved,"")
+        toggle(0)
+        phase("Collector","已停止")
         compare(ui.engine.status("Traceability"),"运行中")
-        ui.toggleProject(2)
+        toggle(2)
         phase("MesReporter","运行中")
-        ui.toggleProject(2)
-        phase("MesReporter","未启用")
-        ui.codePane.editor.text="class Broken { public }"
-        ui.toggleProject(0)
+        toggle(2)
+        phase("MesReporter","已停止")
+        const lastGood=ui.engine.deployments.Collector.version
+        source("class Broken { public }")
+        toggle(0)
         phase("Collector","失败")
         verify(seen("CS"))
+        compare(ui.engine.deployments.Collector.version,lastGood)
         compare(ui.engine.status("Traceability"),"运行中")
-        ui.codePane.editor.text="using Workbench.SDK; class Fault : Extension {public override void OnStart(){Environment.Exit(7);} }"
-        ui.toggleProject(0)
+        source("using Workbench.SDK; class Fault : Extension {public override void OnStart(){Environment.Exit(7);} }")
+        toggle(0)
         phase("Collector","失败")
         verify(seen("退出码 7"))
         compare(ui.engine.status("Traceability"),"运行中")
-        ui.codePane.editor.text=[
+        source([
             "using Workbench.SDK; namespace Workshop; public class Collector: Extension {",
             "public override async Task OnStartAsync(){",
             "Devices.一号线.速度.ValueChanged += n => Log.Info(\"callback=\"+n);",
@@ -108,8 +135,8 @@ TestCase {
             "await Devices.二号线.目标.WriteAsync((short)(n+1));",
             "try { await Devices.一号线.速度.WriteAsync((short)9); } catch(InvalidOperationException){ Log.Info(\"denied\"); }",
             "Events.Publish(\"扫码完成\",\"ABC123\"); }",
-            "public override void OnStop(){Log.Info(\"stopped-hook\");} }"].join("\n")
-        ui.toggleProject(0)
+            "public override void OnStop(){Log.Info(\"stopped-hook\");} }"].join("\n"))
+        toggle(0)
         phase("Collector","运行中")
         tryVerify(()=>seen("收到条码 ABC123"),3000)
         verify(seen("denied"))
@@ -122,25 +149,25 @@ TestCase {
         compare(session.journal.lastWrite(key).project,"Collector")
         compare(session.journal.lastWrite(key).input,"43")
         verify(!session.journal.lastWrite(live.wireSignature(session.variables.rowFor("v1"))))
-        ui.toggleProject(0)
-        phase("Collector","未启用")
+        toggle(0)
+        phase("Collector","已停止")
         verify(seen("stopped-hook"))
-        ui.toggleProject(1)
-        phase("Traceability","未启用")
+        toggle(1)
+        phase("Traceability","已停止")
     }
     function test_03_stop_timeout(){
-        ui.codePane.editor.text="using Workbench.SDK; class Slow : Extension { public override void OnStop(){Thread.Sleep(Timeout.Infinite);} }"
-        ui.toggleProject(0)
+        source("using Workbench.SDK; class Slow : Extension { public override void OnStop(){Thread.Sleep(Timeout.Infinite);} }")
+        toggle(0)
         phase("Collector","运行中")
-        ui.toggleProject(0)
+        toggle(0)
         phase("Collector","失败")
         verify(seen("停止超时"))
         compare(ui.engine.workers.size,0)
     }
     function test_04_config(){
         session.workspaceReady=true
-        ui.codePane.editor.text="using Workbench.SDK; class Setup: Extension {public override async Task OnStartAsync(){var d=await Devices.AddAsync(new DeviceConfig(\"扫码枪\",\"raw-tcp\",\"127.0.0.1:9000\")); Log.Info(d.Name+\"-added\");} }"
-        ui.toggleProject(0)
+        source("using Workbench.SDK; class Setup: Extension {public override async Task OnStartAsync(){var d=await Devices.AddAsync(new DeviceConfig(\"扫码枪\",\"raw-tcp\",\"127.0.0.1:9000\")); Log.Info(d.Name+\"-added\");} }")
+        toggle(0)
         phase("Collector","运行中")
         verify(seen("扫码枪-added"))
         compare(session.devicesData.length,3)
@@ -148,29 +175,63 @@ TestCase {
         const rows=session.variables.exportConfig()
         rows.push({key:"raw",name:"扫码",deviceId:session.devicesData[2].id,kind:"自由协议",access:"RAW"})
         session.variables.loadConfig(rows)
-        phase("Collector","未启用")
+        phase("Collector","已停止")
         session.devicesData=session.devicesData.map(d=>Object.assign({},d,{online:true}))
-        ui.toggleProject(1)
+        toggle(1)
         phase("Traceability","运行中")
-        ui.codePane.editor.text=[
+        source([
             "using Workbench.SDK; class Scanner : Extension { public override async Task OnStartAsync(){",
             "var ch=Devices.扫码枪.扫码; ch.FrameReceived += OnScan;",
             "await ch.StartAsync(); await ch.SendAsync(\"xyz\"); }",
             "private void OnScan(string barcode) => Events.Publish(\"扫码完成\", barcode);",
             "public override void OnStop() => Devices.扫码枪.扫码.FrameReceived -= OnScan; }"
-        ].join("\n")
-        ui.toggleProject(0)
+        ].join("\n"))
+        toggle(0)
         phase("Collector","运行中")
         tryVerify(()=>seen("收到条码 xyz"))
-        ui.toggleProject(0)
-        phase("Collector","未启用")
+        toggle(0)
+        phase("Collector","已停止")
         verify(!session.variables.live.terminal)
         compare(ui.engine.status("Traceability"),"运行中")
-        ui.toggleProject(1)
-        phase("Traceability","未启用")
+        toggle(1)
+        phase("Traceability","已停止")
     }
     function cleanupTestCase(){ui.engine.shutdown()}
-    function test_05_delegated_start() {
+    Timer {
+        id:respond
+        property bool approve:false
+        interval:80
+        onTriggered:{
+            const dialog=findChild(ui,"externalRequest")
+            if(dialog && dialog.visible){
+                if(approve)dialog.accept()
+                else dialog.reject()
+            }
+        }
+    }
+    function external(op,approve) {
+        respond.approve=approve
+        respond.restart()
+        const result=testDisk.ask(ui.disk.root(),JSON.stringify({op,id:"Traceability"}))
+        verify(result.length>0,"未收到 Qt 回复 "+op)
+        return JSON.parse(result)
+    }
+    function test_05_bridge() {
+        verify(external("compile",false).error.includes("取消"))
+        ui.engine.compile(1)
+        phase("Traceability","已停止")
+        verify(!ui.engine.workers.has("Traceability"))
+        verify(external("start",false).error.includes("取消"))
+        compare(ui.engine.status("Traceability"),"已停止")
+        verify(external("start",true).running)
+        phase("Traceability","运行中")
+        const oldWorker=ui.engine.workers.get("Traceability")
+        verify(external("restart",true).running)
+        verify(ui.engine.workers.get("Traceability")!==oldWorker)
+        verify(external("stop",true).ok)
+        phase("Traceability","已停止")
+    }
+    function test_06_delegated_start() {
         field.show()
         const button=findChild(field.contentItem,"taskCenterButton")
         verify(!button.visible)
@@ -178,6 +239,7 @@ TestCase {
         verify(!ui.engine.workers.has("Traceability"))
         const meta=Object.assign({},ui.info(1),{approved:ui.engine.hashFor(1)})
         ui.updateInfo(1,meta)
+        verify(testDisk.write(ui.disk.root()+"/Traceability/Traceability/Traceability.cs","// unbuilt edit"))
         ui.engine.operatorToggle(1)
         phase("Traceability","运行中")
         compare(center.running,1)
@@ -186,13 +248,15 @@ TestCase {
         tryCompare(center,"opened",true)
         center.close()
         ui.engine.operatorToggle(1)
-        phase("Traceability","未启用")
+        phase("Traceability","已停止")
         tryCompare(button,"visible",false)
         verify(center.tasks.some(t=>t.id==="Traceability" && t.info.approved))
         field.hide()
-        ui.book.edit("entry1",ui.book.sources.entry1+"\n// modified")
+        // Editing source doesn't affect a deployed version. Modifying the binary does.
+        const version=ui.engine.deployments.Traceability.version
+        verify(testDisk.write(ui.disk.runtime()+"/"+version+"/Traceability.dll","changed"))
         ui.engine.operatorToggle(1)
-        compare(ui.engine.status("Traceability"),"未启用")
+        phase("Traceability","失败")
         verify(session.journal.lastTask("Traceability").failed)
     }
 }

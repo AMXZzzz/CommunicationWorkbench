@@ -25,7 +25,7 @@
 #include <memory>
 
 #include "appupdater.h"
-#include "studio/csharphighlighter.h"
+#include "studio/studiotypes.h"
 #include "logbuffermodel.h"
 #include "projectstore.h"
 #include "remoteaccess.h"

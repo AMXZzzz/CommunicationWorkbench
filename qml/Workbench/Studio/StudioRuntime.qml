@@ -15,74 +15,16 @@ QtObject {
     property var rawOwner:null
     property var rawPending:null
     readonly property Component factory: Component { ExtensionProcess {} }
-    readonly property ExtensionProcess compiler: ExtensionProcess {
-        onPacket: p=>{
-            if(p.op==="navigation"){
-                engine.navigationReady(p.ticket,p.result || null,p.error || "")
-            } else if(p.op==="completion"){
-                engine.busy=false
-                if(p.error) engine.studio.log("补全",p.error)
-                else if(p.ticket===engine.ticket) engine.completions(p.ticket,p.items)
-                if(engine.waiting) engine.flush()
-            } else if(p.message) engine.studio.log("补全",p.message)
-        }
-        onOutput: text=>engine.studio.log("补全",text)
-        onExited: error=>{
-            engine.busy=false
-            engine.waiting=null
-            engine.disabled=true
-            engine.navigationReady(engine.navigationTicket,null,error || "代码服务已停止")
-            if(error) engine.studio.log("补全",error)
-        }
-    }
-    signal completions(int serial,var items)
-    signal navigationReady(int serial,var result,string error)
-    property int navigationTicket:0
+    readonly property ExtensionProcess compiler: ExtensionProcess {}
     signal plansChangedByUser()
-    property int ticket:0
-    property var waiting:null
-    property bool launched:false
-    property bool disabled:false
-    property bool busy:false
-    // Keep the generated API stable while editing. Live readings never enter the compiler.
-    property string generated:""
-    readonly property Connections projectsChanged:Connections {
-        target:engine.studio
-        function onProjectsChanged(){engine.generated=""}
-    }
-    function prepareEditor(file) {
-        if(disabled || quitting || !file) return false
-        if(!launched) {launched=true;compiler.launch(true,{})}
-        if(!generated)generated=Code.generate(Code.snapshot(studio),studio.projects)
-        return true
-    }
-    function navigate(file,position,action,replacement) {
-        if(!prepareEditor(file))return -1
-        const book=studio.book
-        const sources=Code.files(studio,file.project,generated,true).filter(e=>!e.folder)
-        const request={action,position,replacement,ticket:++navigationTicket,file:Code.filePath(book,file.key),
-            sources}
-        if(action==="events"){
-            request.groups=studio.projects.map(()=>[])
-            for(const n of book.nodes)if(!n.folder)
-                request.groups[n.project].push({key:n.key,path:Code.filePath(book,n.key),source:book.sources[n.key]})
-        }
-        compiler.send(request)
-        return navigationTicket
-    }
-    function complete(file,position,prefix) {
-        if(!prepareEditor(file))return -1
-        waiting={ticket:++ticket,file:Code.filePath(studio.book,file.key),position,prefix,
-            sources:Code.files(studio,file.project,generated).filter(e=>!e.folder)}
-        if(!busy) flush()
-        return ticket
-    }
-    function flush() {
-        busy=true
-        compiler.send(waiting)
-        waiting=null
-    }
-    function status(id) {return Object.prototype.hasOwnProperty.call(states,id)?states[id]:"未启用"}
+    property var deployments: ({})
+    readonly property var builds: new Map()
+    property var busyIds: []
+    readonly property var candidates: new Map()
+    signal completed(int ticket,var result)
+    function reply(ticket,result) { if(ticket) completed(ticket,result) }
+    function idle(id) { return deployments[id]?.version ? "已停止" : "未编译" }
+    function status(id) {return Object.prototype.hasOwnProperty.call(states,id)?states[id]:idle(id)}
     function setStatus(id,state) {
         const next=Object.assign({},states)
         next[id]=state
@@ -94,7 +36,7 @@ QtObject {
     }
     function report(id,text,level="INF") {
         studio.log(level==="ERR"?"错误":id,level==="ERR"?id+" · "+text:text)
-        if(level==="ERR"){studio.showHelp=false;studio.showOutput=true}
+
     }
     function setPlan(id,hash) {
         if(quitting) return
@@ -104,15 +46,92 @@ QtObject {
         plans=next
         plansChangedByUser()
     }
-    function build(index) {
-        const id=studio.projects[index].id
-        const devices=Code.snapshot(studio)
-        const sources=Code.files(studio,index,Code.generate(devices,studio.projects)).filter(e=>!e.folder)
-        const schema=Code.schema(devices)
-        // The last source is regenerated. Creating another extension must not revoke this one.
-        return {devices,sources,schema,hash:compiler.fingerprint({id,sources:sources.slice(0,-1),schema})}
+    function binding() {return compiler.fingerprint({schema:Code.schema(Code.snapshot(studio))})}
+    function hashFor(index) {
+        const d=deployments[studio.projects[index].id]
+        return d && d.binding===binding() ? compiler.fingerprint({version:d.version,binding:d.binding}) : ""
     }
-    function hashFor(index){return build(index).hash}
+    function commitBuild(index,deployment) {
+        const id=studio.projects[index].id
+        candidates.delete(id)
+        deployments=Object.assign({},deployments,{[id]:deployment})
+        const meta=studio.info(index)
+        if(meta.approved && meta.approved!==hashFor(index))
+            studio.updateInfo(index,Object.assign({},meta,{approved:""}))
+        setPlan(id,"")
+    }
+    function canRequest(id,action) {
+        const w=workers.get(id)
+        if(action==="stop")return !!w && !w.stopped
+        if(builds.has(id))return false
+        if(action==="restart" || (action==="compile" && w))
+            return !!w?.since && !w.stopped && !w.debug
+        return !w && ["compile","start","debug"].includes(action)
+    }
+    function compile(index,mode="compile",ticket=0) {
+        const id=studio.projects[index].id, w=workers.get(id)
+        if(!studio.editing || quitting || studio.loadFailed || workspace.transientPreview ||
+           !canRequest(id,mode) || !studio.prepare()) {
+            reply(ticket,{error:"无法编译，请检查工程状态和权限"})
+            return
+        }
+        const stamp=binding(), debug=mode==="debug", owner=studio.access?.user||""
+        const process=factory.createObject(engine)
+        builds.set(id,process)
+        busyIds=Array.from(builds.keys())
+        if(!w)setStatus(id,"编译中")
+        audit(id,"编译",({compile:"手动编译",start:"启动检查",restart:"重启检查",debug:"调试"})[mode]+" · "+owner)
+        let result=null, failure=""
+        process.packet.connect(p=>{
+            if(p.op==="built")result=p
+            else if(p.message)failure=p.message
+        })
+        process.output.connect(text=>report(id,text))
+        process.exited.connect(error=>{
+            builds.delete(id)
+            busyIds=Array.from(builds.keys())
+            process.destroy()
+            if(quitting)return
+            if(!studio.editing || owner!==(studio.access?.user||"") || stamp!==binding())failure="账号或设备配置已变化，请重新编译"
+            if(w && (w.stopped || workers.get(id)!==w))failure="工程已停止，操作已取消"
+            if(!result?.version || error || failure){
+                const reason=failure||error||"未生成编译文件"
+                if(!w)setStatus(id,"失败")
+                audit(id,"编译",reason,true)
+                report(id,reason+(w && !w.stopped && workers.get(id)===w?"，原版本继续运行":""),"ERR")
+                reply(ticket,{error:reason})
+                return
+            }
+            const {version,sourceHash,reused}=result
+            const deployment={version,binding:stamp,sourceHash}
+            const message=(reused?"源码未变，复用版本 ":debug?"调试编译成功 ":"编译成功 ")+version.slice(0,12)
+            audit(id,"编译",message)
+            report(id,message)
+            if(debug)return start(index,"","调试 · "+owner,deployment,ticket)
+            if(w){
+                // A running version keeps its authorization and startup plan until a clean stop.
+                candidates.set(id,deployment)
+                if(mode==="restart"){
+                    w.restart={ticket,owner,deployment}
+                    stop(id,"重启 · "+owner)
+                    return
+                }
+                report(id,"当前版本继续运行，重启后应用新编译的代码")
+            }else{
+                commitBuild(index,deployment)
+                if(mode==="start")return start(index,"",(ticket?"VS Code":"开发者启动")+" · "+owner,null,ticket)
+                setStatus(id,idle(id))
+            }
+            reply(ticket,{version})
+        })
+        const request={id,source:studio.disk.root()+"/"+id,runtime:studio.disk.runtime(),debug}
+        const cached=candidates.get(id)||deployments[id]
+        if((mode==="start" || mode==="restart") && cached?.sourceHash && cached.binding===stamp){
+            request.cachedSource=cached.sourceHash
+            request.cachedVersion=cached.version
+        }
+        process.launch(true,request)
+    }
     function operatorToggle(index){
         if(quitting || workspace.transientPreview || studio.loadFailed || (studio.access && !studio.access.canOperate))return
         const id=studio.projects[index].id, w=workers.get(id)
@@ -122,7 +141,7 @@ QtObject {
             return
         }
         const operator=studio.access?.user?" · "+studio.access.user:""
-        if(w)stop(id,"现场停用"+operator)
+        if(w)stop(id,"现场停止"+operator)
         else start(index,approved,"现场启动"+operator)
     }
     function source(id) {
@@ -132,47 +151,65 @@ QtObject {
     function audit(id,kind,text,failed=false){
         workspace.journal.record(source(id),kind,text,failed)
     }
-    function start(index,expected="",actor="") {
+    function start(index,expected="",actor="",debugBuild=null,ticket=0) {
         const id=studio.projects[index].id
-        if(workers.has(id)||quitting||studio.loadFailed||workspace.transientPreview)return
+        if(workers.has(id)||builds.has(id)||quitting||studio.loadFailed||workspace.transientPreview)return
         if(!expected&&!studio.editing)return
-        const {devices,sources,schema,hash}=build(index)
-        if(expected && expected!==hash) {
+        const devices=Code.snapshot(studio),schema=Code.schema(devices)
+        const deployment=debugBuild||deployments[id]
+        const hash=debugBuild?"":hashFor(index)
+        if(!deployment || (!debugBuild && !hash) || (expected && expected!==hash)) {
             setStatus(id,"失败")
-            audit(id,"启动","源码或设备配置已改变，未自动运行",true)
-            report(id,"源码或设备配置已变化，未自动运行，请检查后重新启用。","WRN")
+            audit(id,"启动","编译版本或绑定已变化，未启动",true)
+            report(id,"请先检查绑定并重新编译。","WRN")
             setPlan(id,"")
+            reply(ticket,{error:"请先检查绑定并重新编译"})
             return
         }
         const process=factory.createObject(engine)
-        const w={id,process,hash,schema,stopped:false,actor:actor||(expected?"自动启动":"开发者启动")}
-        audit(id,"启动",w.actor+" · 编译中")
+        const w={id,process,hash,schema,ticket,debug:!!debugBuild,stopped:false,actor:actor||(expected?"自动启动":"开发者启动")}
+        audit(id,"启动",w.actor+" · "+deployment.version.slice(0,12))
         workers.set(id,w)
-        setStatus(id,"编译中")
-        report(id,"正在编译 "+(sources.length-1)+" 个源文件")
+        setStatus(id,debugBuild?"等待调试":"启动中")
+        report(id,"加载 "+deployment.version.slice(0,12))
         process.packet.connect(p=>receive(w,p))
         process.output.connect(text=>report(id,text))
         process.exited.connect(error=>{
+            if(w.debug && w.since && (error==="宿主已退出，退出码 -1" || error==="宿主已退出，退出码 0")){
+                audit(id,"调试","调试会话结束")
+                error=""
+            }
+            reply(w.ticket,{error:error||"启动已取消"})
             workers.delete(id)
             release(w)
-            setStatus(id,error?"失败":"未启用")
+            setStatus(id,error?"失败":idle(id))
             if(!quitting){
                 audit(id,error?"异常":"停止",error||"工程已停止",!!error)
-                if(error) setPlan(id,"")
-                report(id,error||"已停用",error?"ERR":"INF")
+                if(error && !w.debug) setPlan(id,"")
+                report(id,error||"已停止",error?"ERR":"INF")
                 broadcast({op:"running",ids:running()})
             }
             process.destroy()
+            if(w.restart){
+                const {ticket,owner,deployment}=w.restart
+                if(error || quitting || !studio.editing || (studio.access?.user||"")!==owner || deployment.binding!==binding())
+                    reply(ticket,{error:error||"重启已取消"})
+                else {
+                    commitBuild(index,deployment)
+                    start(index,"","重启 · "+owner,null,ticket)
+                }
+            }
         })
-        process.launch(false,{id,sources,devices,running:running(),directory:studio.path.replace(/[\\/][^\\/]+$/,"")})
+        process.launch(false,{id,version:deployment.version,runtime:studio.disk.runtime(),debug:w.debug,devices,running:running(),directory:studio.path.replace(/[\\/][^\\/]+$/,"")})
     }
-    function stop(id,reason="开发者停用") {
+    function restart(index,ticket=0) { compile(index,"restart",ticket) }
+    function stop(id,reason="开发者停止") {
         const w=workers.get(id)
         if(!w || w.stopped)return
         audit(id,"停止",quitting?"工作台退出":reason)
         w.stopped=true
         setStatus(id,"停止中")
-        setPlan(id,"")
+        if(!w.debug)setPlan(id,"")
         release(w)
         w.process.stop()
         broadcast({op:"running",ids:running()})
@@ -180,7 +217,7 @@ QtObject {
     function shutdown() {
         quitting=true
         workers.forEach(w=>stop(w.id))
-        if(launched)compiler.stop()
+        builds.forEach(p=>p.stop())
     }
     function receive(w,p) {
         if(p.op==="log"){
@@ -189,12 +226,18 @@ QtObject {
             return
         }
         if(w.stopped || quitting || workspace.stopping)return
-        if(p.op==="started"){
+        if(p.op==="attach" && w.debug){
+            w.pid=p.pid
+            reply(w.ticket,{pid:p.pid})
+            w.ticket=0
+        } else if(p.op==="started"){
             w.since=Qt.formatDateTime(new Date(),"MM-dd HH:mm:ss")
             setStatus(w.id,"运行中")
             audit(w.id,"启动",w.actor+" · 已运行")
-            setPlan(w.id,w.hash)
-            report(w.id,"编译成功，工程已启动")
+            if(!w.debug)setPlan(w.id,w.hash)
+            reply(w.ticket,{running:true})
+            w.ticket=0
+            report(w.id,"工程已启动")
             broadcast({op:"running",ids:running()})
         } else if(p.op==="event") {audit(w.id,"事件","发布 "+p.topic);broadcast(p)}
         else if(p.op==="request") {
@@ -263,15 +306,15 @@ QtObject {
         live.sendRaw(b.text,b.hex)
     }
     function syncConfig() {
-        generated=""
+        studio.refreshSoon()
         if(!workers.size || quitting)return
         const devices=Code.snapshot(studio)
         const schema=Code.schema(devices)
         workers.forEach(w=>{
             if(w.stopped)return
             if(w.schema.some((d,i)=>JSON.stringify(d)!==JSON.stringify(schema[i]))) {
-                report(w.id,"绑定已改变，已停用，请重新检查工程。","WRN")
-                stop(w.id,"绑定已改变，自动停用")
+                report(w.id,"绑定已改变，已停止，请重新检查工程。","WRN")
+                stop(w.id,"绑定已改变，自动停止")
             } else {
                 w.schema=schema
                 w.process.send({op:"devices",devices})

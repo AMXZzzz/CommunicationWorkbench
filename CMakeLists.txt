@@ -65,7 +65,7 @@ endif()
 set(studio_sources
     src/platform/avatarcrop.cpp src/platform/avatarcrop.h
     src/studio/extensionprocess.h src/studio/extensionprocess.cpp
-    src/studio/csharphighlighter.h src/studio/csharphighlighter.cpp
+    src/studio/studiotypes.h src/studio/studiotypes.cpp src/studio/extensionworkspace.cpp src/studio/extensionworkspace.h
     src/studio/solutionexporter.h src/studio/solutionexporter.cpp
 )
 option(WORKBENCH_CSHARP "Build the optional C# extension host on Windows" ${WIN32})
@@ -75,11 +75,16 @@ if(WORKBENCH_CSHARP)
     add_custom_target(workbench_host
         COMMAND "${DOTNET_CLI}" publish "${CMAKE_CURRENT_SOURCE_DIR}/extensions/Workbench.Host"
                 --nologo -c Release -o "${host_dir}" -p:NuGetAudit=false
+        COMMAND "${CMAKE_COMMAND}" -E tar cf "${host_dir}/Workbench.vsix" --format=zip
+                "[Content_Types].xml" extension.vsixmanifest extension
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/extensions/vscode"
         VERBATIM)
 endif()
 function(workbench_stage_host target)
     if(WORKBENCH_CSHARP)
         add_custom_target(${target}_extensions
+            COMMAND "${CMAKE_COMMAND}" "-Ddest=$<TARGET_FILE_DIR:${target}>/extensions"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/extensions/cleanup-legacy.cmake"
             COMMAND "${CMAKE_COMMAND}" -E copy_directory "${host_dir}" "$<TARGET_FILE_DIR:${target}>/extensions"
             DEPENDS workbench_host VERBATIM)
         add_dependencies(${target} ${target}_extensions)
@@ -212,7 +217,7 @@ if(WORKBENCH_BUILD_TESTS)
         endif()
         file(GLOB qml_test_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_*.qml")
         foreach(tfile IN LISTS qml_test_files)
-            if(NOT WORKBENCH_CSHARP AND tfile MATCHES "/tst_(extensions|navigation).qml$")
+            if(NOT WORKBENCH_CSHARP AND tfile MATCHES "/tst_(extensions|navigation|studio).qml$")
                 continue()
             endif()
             get_filename_component(tname "${tfile}" NAME_WE)

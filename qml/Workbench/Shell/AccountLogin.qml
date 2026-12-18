@@ -81,7 +81,7 @@ Popup {
                 }
                 Label {Layout.fillWidth:true;wrapMode:Text.Wrap;color:page.theme.muted;Layout.bottomMargin:8
                     text:page.setup?"本机还没有账号。请由管理员完成设置，或取消并继续查看。"
-                         :page.studioRequested?"进入编程工作区需要工程师或管理员账号。":"当前为只读模式。登录后可使用账号对应的权限。"}
+                         :page.studioRequested?"管理扩展工程需要工程师或管理员账号。":"当前为只读模式。登录后可使用账号对应的权限。"}
                 Label {text:"账号"}
                 LoginNameInput {
                     id:name;objectName:"loginName";theme:page.theme;Layout.fillWidth:true

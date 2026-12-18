@@ -1,4 +1,7 @@
 #include <QQmlEngine>
+#include <QLocalSocket>
+#include <QFile>
+#include <QCryptographicHash>
 #include <QQmlContext>
 #include <QTemporaryDir>
 #include "accountsession.h"
@@ -7,7 +10,7 @@
 #include <QtQuickTest>
 
 #include "fieldscheduler.h"
-#include "../src/studio/csharphighlighter.h"
+#include "../src/studio/studiotypes.h"
 #include "logbuffermodel.h"
 #include "variabletablemodel.h"
 
@@ -15,6 +18,26 @@ class QmlTestSetup final : public QObject
 {
     Q_OBJECT
     QTemporaryDir data;
+public:
+    Q_INVOKABLE bool write(const QString &path,const QString &text) {
+        QFile f(path);
+        return f.open(QFile::WriteOnly|QFile::Truncate) && f.write(text.toUtf8())==text.toUtf8().size();
+    }
+    Q_INVOKABLE QString read(const QString &path) {
+        QFile f(path);
+        return f.open(QFile::ReadOnly)?QString::fromUtf8(f.readAll()):QString();
+    }
+    Q_INVOKABLE QString ask(const QString &root,const QString &json) {
+        QLocalSocket socket;
+        socket.connectToServer("CommunicationWorkbench-"+QCryptographicHash::hash(root.toUtf8(),QCryptographicHash::Sha256).toHex().left(24));
+        if(!socket.waitForConnected(1000))return {};
+        socket.write(json.toUtf8()+"\n");
+        socket.flush();
+        QElapsedTimer timer;
+        timer.start();
+        while(!socket.canReadLine() && timer.elapsed()<2000) QCoreApplication::processEvents();
+        return QString::fromUtf8(socket.readAll());
+    }
 public slots:
     void applicationAvailable()
     {
@@ -30,6 +53,7 @@ public slots:
     {
         if(!data.isValid())qFatal("No test directory");
         engine->rootContext()->setContextProperty("isolatedAccounts",new AccountSession(data.filePath("accounts.json"),engine));
+        engine->rootContext()->setContextProperty("testDisk",this);
         engine->addImportPath(QStringLiteral(WORKBENCH_QML_DIR));
     }
 };

@@ -5,431 +5,340 @@ import QtQuick.Layouts
 import QtCore
 import QtQuick.Dialogs as Dialogs
 import Workbench.Editor
-import Workbench.Primitives
 import "StudioCatalog.js" as Catalog
 import "Bindings.js" as Code
 
 ApplicationWindow {
-    id: win
-    objectName: "extensionStudio"
+    id:win
+    objectName:"extensionStudio"
     required property var workspace
-    signal locateBinding(string deviceId,string pointKey)
-    readonly property alias navigation: navigationController
-    StudioNavigation {id:navigationController;studio:win;anchors.fill:parent}
-    function paneFor(key) {
-        const index=book.tabIndex(key)
-        return index>=0 ? pages.itemAt(index) : null
-    }
     property var access:null
-    readonly property bool editing:!persistent || !!access?.canConfigure || workspace.transientPreview
+    property bool persistent:!workspace.transientPreview
+    readonly property bool editing:!persistent || !!access?.canConfigure
+    readonly property string path:workspace.projectStore?.filePath || ""
+    readonly property var devices:Catalog.entries(workspace.devicesData,true)
+    property var projects:Catalog.templates()
     property var metadata:({})
+    property bool loadFailed:false
+    property bool initialized:false
+    property bool materialized:false
+    property var previous:null
+    readonly property alias outputModel:messages
+    readonly property alias disk:files
+    signal locateBinding(string deviceId,string pointKey)
+    transientParent:null
+    width:Math.min(1030,Screen.desktopAvailableWidth-40)
+    height:Math.min(710,Screen.desktopAvailableHeight-64)
+    minimumWidth:750;minimumHeight:480
+    title:"扩展工程  ·  通讯调试工具"
+    color:"#10161f"
+    font.family:"Microsoft YaHei UI"
+    palette.window:"#1d2634";palette.windowText:"#e4ebf5";palette.text:"#e4ebf5"
+    palette.base:"#111722";palette.button:"#26354a";palette.buttonText:"#e4ebf5"
+    palette.highlight:"#245d9c";palette.highlightedText:"white"
+    Settings {
+        id:storage
+        location:StandardPaths.writableLocation(StandardPaths.AppLocalDataLocation)+"/studio-drafts.ini"
+        category:Qt.md5(win.path)
+    }
+    readonly property StudioRuntime engine: StudioRuntime {
+        studio:win
+        onPlansChangedByUser:win.save()
+        onCompleted:(ticket,result)=>files.respond(ticket,result)
+    }
+    ExtensionWorkspace {
+        id:files
+        onRequested:(ticket,data)=>win.request(ticket,data)
+        onMessage:text=>win.log("VS Code",text)
+    }
+    ListModel {id:messages}
+    function log(tag,text) {
+        if(messages.count>=300)messages.remove(0)
+        messages.append({stamp:Qt.formatTime(new Date(),"hh:mm:ss"),tag,body:String(text)})
+        Qt.callLater(output.positionViewAtEnd)
+    }
     function info(index) {
         const p=projects[index]
         const purpose=["读取在线设备的变量缓存","订阅扫码完成事件，记录条码","查看扫码追溯工程信息，不自动上传数据"]
-        return metadata[p.id] || {name:p.name,purpose:purpose[index]||"",author:"",version:"",approved:""}
+        return Object.prototype.hasOwnProperty.call(metadata,p.id)?metadata[p.id]:{name:p.name,purpose:purpose[index]||"",author:"",version:"",approved:""}
     }
     function updateInfo(index,details) {
         if(!editing)return
         const copy=Object.assign({},metadata)
         copy[projects[index].id]=details
         metadata=copy
-        save(true)
+        refreshTimer.restart()
+        save()
         workspace.journal.record(engine.source(projects[index].id),"授权",details.approved?"授权现场启停":"仅开发者可启停")
     }
-    function editInfo(index){if(editing)properties.edit(index)}
-    TaskProperties {id:properties;studio:win}
-    property bool persistent: !workspace.transientPreview
-    transientParent: null
-    minimumWidth: 760
-    minimumHeight: 490
-    width: Math.max(minimumWidth,Math.min(1550,Screen.desktopAvailableWidth-40))
-    height: Math.max(minimumHeight,Math.min(940,Screen.desktopAvailableHeight-74))
-    title: "扩展开发  ·  " + projectName + "  —  通讯调试工具"
-    color: "#1e1f23"
-    font.family: "Microsoft YaHei UI"
-    palette.window: "#202228"
-    palette.windowText: "#d7dce5"
-    palette.base: "#191b1f"
-    palette.button: "#2c3038"
-    palette.buttonText: "#d7dce5"
-    palette.text: "#d7dce5"
-    palette.highlight: "#145e9b"
-    palette.highlightedText: "white"
-    readonly property string path: workspace.projectStore?.filePath || ""
-    readonly property string projectName: path.split(/[\\/]/).pop().replace(/\.json$/i,"") || "现场工程"
-    readonly property var devices: Catalog.entries(workspace.devicesData,true)
-    readonly property var points: pointsFor(deviceIndex)
-    property string deviceKey: ""
-    property string pointKey: ""
-    readonly property int deviceIndex: devices.length ? Math.max(0,devices.findIndex(d=>d.row.id===deviceKey)) : -1
-    readonly property int pointIndex: points.length ? Math.max(0,points.findIndex(p=>p.row.key===pointKey)) : -1
-    property var projects: Catalog.templates()
-    readonly property ProjectFiles book: ProjectFiles {
-        onActivated:key=>{
-
-            win.codePane?.editor.forceActiveFocus()
-        }
-    }
-    readonly property int current: book.project
-    readonly property var dirty: book.dirty
-    property int codeSize:16
-    readonly property StudioRuntime engine: StudioRuntime {
-        studio:win
-        onPlansChangedByUser:win.save(true)
-    }
-    readonly property var enabledIds: projects.map(p=>p.id).filter(id=>["编译中","运行中","停止中"].includes(engine.status(id)))
-    readonly property alias outputModel:messages
-    property bool showExplorer: true
-    property bool showOutput: true
-    property bool showWatch: true
-    property bool showHelp: false
-    readonly property var codePane: {
-        const count=pages.count
-        const index=book.tabIndex(book.active)
-        return index>=0 && index<count ? pages.itemAt(index) : null
-    }
-    Settings {
-        id: storage
-        location: StandardPaths.writableLocation(StandardPaths.AppLocalDataLocation) + "/studio-drafts.ini"
-        category: Qt.md5(win.path)
-    }
     function pointsFor(index) {
-        return index<0 ? [] : Catalog.entries(workspace.variables.store.layout.byDevice.get(index) || [],false)
+        return Catalog.entries(workspace.variables.store.layout.byDevice.get(index)||[],false)
     }
-    function toggleWatch() {
-        if (panes.width < 880 && showExplorer) {
-            showExplorer = false
-            showWatch = true
-        } else showWatch = !showWatch
-    }
-    function selectDevice(index) {
-        if (!devices[index]) return
-        deviceKey = devices[index].row.id
-        pointKey = ""
-    }
-    function insertPoint(index) {
-        if (!points[index] || !codePane) return
-        codePane.insertExpression("Devices." + devices[deviceIndex].name + "." + points[index].name)
-    }
-    function save(quiet=false) {
-        if (!persistent || workspace.transientPreview || loadFailed) return
-        const state={custom:projects.slice(3).map(p=>p.id),metadata,plans:engine.plans,documents:book.snapshot()}
-        storage.setValue("workspaceV2",JSON.stringify(state))
+    function save() {
+        if(!persistent || !materialized || loadFailed)return
+        storage.setValue("workspaceV3",JSON.stringify({custom:projects.slice(3).map(p=>p.id),metadata,plans:engine.plans,deployments:engine.deployments}))
         storage.setValue("runAtStartup",Object.keys(engine.plans).length>0)
         storage.setValue("hasDelegatedTasks",projects.some((p,i)=>!!info(i).approved))
         storage.sync()
-        book.dirty=[]
-        if (!quiet) log("草稿","已保存全部代码与工程设置至本机")
     }
-    function openFile(index) {
-        const file = book.nodes.find(n=>n.project===index && !n.folder)
-        if (file) book.open(file.key)
-        else newFile("p"+index)
+    function restoreWorkspace(state) {
+        const custom=(state?.custom||[]).map(id=>({id,name:id}))
+        projects=Catalog.templates().concat(custom)
+        const names=new Set()
+        for(const p of projects){
+            if(!Catalog.validId(p.id)||names.has(p.id.toLowerCase()))throw Error("无效工程名 "+p.id)
+            names.add(p.id.toLowerCase())
+        }
+        metadata=state?.metadata||{}
+        materialized=!!state?.deployments
+        if(materialized){
+            engine.deployments=state.deployments
+            engine.plans=state.plans||{}
+        }else{
+            previous=state
+            for(const id of Object.keys(metadata))metadata[id].approved=""
+            if(state)log("迁移","已保留旧草稿，请检查源码后重新编译和授权。")
+        }
+    }
+    function prepare() {
+        if(!initialized || loadFailed || !editing)return false
+        try {
+            if(!materialized) {
+                const entries=Catalog.migrate(projects,previous)
+                const error=files.initializeSources(projects.map(p=>p.id),entries)
+                if(error)throw Error(error)
+                materialized=true
+                previous=null
+                save()
+            }
+            const devices=Code.snapshot(win,true)
+            const catalog=devices.map(d=>({id:d.id,name:d.name,alias:d.alias,protocol:d.protocol,
+                    points:d.points.map(p=>({key:p.key,name:p.name,alias:p.alias,kind:p.kind,access:p.access,address:p.address,decimals:p.decimals}))}))
+            const descriptions=projects.map((p,i)=>({id:p.id,name:info(i).name,purpose:info(i).purpose}))
+            const error=files.refresh(projects.map(p=>p.id),Code.generate(devices,descriptions),catalog)
+            if(error)throw Error(error)
+            files.listen(!workspace.transientPreview)
+            return true
+        } catch(e) {log("错误",e);return false}
+    }
+    Timer {id:refreshTimer;interval:350;onTriggered:win.prepare()}
+    property string lastCatalog:""
+    function refreshSoon() {
+        if(!initialized || !editing || !materialized)return
+        // A note change refreshes IntelliSense without changing the authorized binding.
+        const key=engine.binding()+JSON.stringify(workspace.variables.configuredRows.map(r=>r.note||""))
+        if(lastCatalog!==key){lastCatalog=key;refreshTimer.restart()}
     }
     function addDraft(id) {
-        if (!/^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(id) || /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(id) || projects.some(p=>p.id.toLowerCase()===id.toLowerCase())) return false
-        projects = projects.concat([{id, name:id}])
-        const source="using Workbench.SDK;\n\nnamespace Workshop;\n\npublic sealed class "+id+" : Extension\n{\n    public override void OnStart()\n    {\n        Log.Info(\"工程已启动\");\n    }\n\n    public override void OnStop()\n    {\n        Log.Info(\"工程已停止\");\n    }\n}\n"
-        const index=projects.length-1
-        const key=book.appendProject(projects[index],index,source)
-        book.open(key)
-        book.mark(key)
-        revealItem(key)
-        log("草稿","已新建工程 "+id+".sln  ·  默认未启用")
-        return true
+        if(!Catalog.validId(id)||projects.some(p=>p.id.toLowerCase()===id.toLowerCase())||!prepare())return false
+        const error=files.create(id,[{path:"Main.cs",source:Catalog.entry(id)}])
+        if(error){log("错误",error);return false}
+        projects=projects.concat([{id,name:id}])
+        save()
+        return prepare()
     }
-    function revealItem(key) {
-        showExplorer=true
-        explorer.reveal(key)
+    function openCode(install=false) {
+        if(!prepare())return
+        const error=files.openCode(install)
+        log(error?"错误":"VS Code",error||(install?"正在安装 Workbench 插件…":"已打开工作区"))
     }
-    function newProject() { itemDialog.showFor("project") }
-    function newFile(parentKey,folder=false) { itemDialog.showFor(folder?"folder":"file",parentKey) }
-    function renameItem(node) { itemDialog.showFor("rename",node.parentKey,node) }
-    function deleteItem(node) { itemDialog.showFor("delete",node.parentKey,node) }
-    ProjectItemDialog {id:itemDialog;studio:win}
-    Shortcut {sequence:"Ctrl+Shift+N";onActivated:win.newProject()}
-    Shortcut {sequence:"Ctrl+N";onActivated:win.newFile(explorer.parentKey)}
-    Shortcut {sequence:"Ctrl+W";onActivated:book.close(book.active)}
     function toggleProject(index) {
+        if(!editing || workspace.transientPreview || loadFailed)return
         const id=projects[index].id
-        if (!editing || workspace.transientPreview || loadFailed) return
-        const actor=access?.user?" · "+access.user:""
-        if (engine.workers.has(id)) engine.stop(id,"开发者停用"+actor)
-        else {
-            showHelp=false
-            showOutput=true
-            save(true)
-            engine.start(index,"","开发者启动"+actor)
+        if(engine.workers.has(id))engine.stop(id,"开发者停止 · "+(access?.user||""))
+        else engine.compile(index,"start")
+    }
+    function request(ticket,data) {
+        const fail=error=>files.respond(ticket,{error})
+        if(!editing || loadFailed || workspace.stopping)return fail("请先在 Qt 登录工程师账号")
+        if(data.op==="locate"){
+            const device=devices.findIndex(d=>d.row.id===data.device)
+            if(device<0 || (data.key && workspace.variables.rowFor(data.key)?.device!==device))return fail("绑定已变化，请刷新")
+            locateBinding(data.device,data.key||"")
+            return files.respond(ticket,{ok:true})
         }
+        if(data.op==="list")return files.respond(ticket,{projects:projects.map(p=>({id:p.id,state:engine.status(p.id)}))})
+        if(data.op==="new"){
+            win.showNormal();win.raise();win.requestActivate()
+            createDialog.open()
+            return files.respond(ticket,{ok:true})
+        }
+        const i=projects.findIndex(p=>p.id===data.id)
+        if(i<0)return fail("找不到工程")
+        if(data.op==="export"){
+            win.showNormal();win.raise();win.requestActivate()
+            destination.project=data.id
+            destination.open()
+            return files.respond(ticket,{ok:true})
+        }
+        if(data.op==="logs"){
+            const lines=[]
+            for(let j=0;j<messages.count;j++){
+                const m=messages.get(j)
+                if(m.tag===data.id || m.body.startsWith(data.id+" · "))lines.push(m.stamp+" "+m.body)
+            }
+            return files.respond(ticket,{lines})
+        }
+        // Accept the original VS Code plug-in's compile command during upgrades.
+        const action=data.op==="publish"?"compile":data.op
+        if(confirm.visible || !engine.canRequest(data.id,action))
+            return fail("请先检查 Qt 中的运行状态或待确认请求")
+        confirm.ticket=ticket
+        confirm.index=i
+        confirm.action=action
+        win.showNormal();win.raise();win.requestActivate()
+        confirm.open()
     }
-    SolutionExporter { id: exporter }
-    function exportProject(index,folder) {
-        if(!editing)return {error:"需要工程师或管理员权限"}
-        const entries=Code.files(win,index,Code.generate(Code.snapshot(win),projects))
-        const result=exporter.write(folder,projects[index].id,entries)
-        showOutput=true
-        showHelp=false
-        log("导出",result.error || result.solution)
-        return result
+    onEditingChanged:if(initialized && !editing){
+        files.listen(false)
+        confirm.close();properties.close();createDialog.close()
+        engine.workers.forEach(w=>{if(w.debug)engine.stop(w.id,"调试账号退出")})
     }
-    function chooseDestination(index) {
-        destination.index=index
-        destination.open()
+    onVisibleChanged:{
+        if(visible && initialized && editing)prepare()
+        else if(!visible && confirm.visible)confirm.close()
     }
+    Component.onCompleted:{
+        try{
+            const error=files.initialize(path,!persistent)
+            if(error)throw Error(error)
+            const raw=persistent?storage.value("workspaceV3",storage.value("workspaceV2",storage.value("workspace","null"))):"null"
+            restoreWorkspace(JSON.parse(raw))
+            initialized=true
+            if(visible && editing)prepare()
+            if(!workspace.transientPreview && workspace.readableProject)
+                projects.forEach((p,i)=>{
+                    const hash=engine.plans[p.id]
+                    if(typeof hash==="string" && hash)engine.start(i,hash)
+                })
+        }catch(error){loadFailed=true;log("错误",error)}
+    }
+
+    TaskProperties {id:properties;studio:win}
     Dialogs.FolderDialog {
         id:destination
-        property int index:0
-        title:"选择导出位置，将新建 "+win.projects[index].id+" 目录"
-        onAccepted:{
-            const result=win.exportProject(index,selectedFolder)
-            exportResult.detail=result.error || result.solution
-            exportResult.failure=!!result.error
-            exportResult.open()
-        }
+        property string project
+        onAccepted:if(win.editing)win.log("导出",files.exportSource(selectedFolder,project)||"已导出 "+project+".sln")
     }
     Dialog {
-        id:exportResult
-        property bool failure
-        property string detail
-        width:440;anchors.centerIn:parent;modal:true
-        title:failure?"导出失败":"已导出 VS 解决方案"
-        standardButtons:Dialog.Ok
-        contentItem:Ink {text:exportResult.detail + (exportResult.failure?"":"\n\n已附带 SDK 和设备绑定。导出的是当前快照。")
-            wrapMode:Text.Wrap;elide:Text.ElideNone}
-    }
-    ListModel {id: messages}
-    function log(tag, text) {
-        if (messages.count>=150) messages.remove(0)
-        messages.append({stamp:Qt.formatTime(new Date(),"hh:mm:ss"),tag,body:text})
-        Qt.callLater(output.positionViewAtEnd)
-    }
-    property bool loadFailed:false
-    function restoreWorkspace(data) {
-        if (data) {
-            const custom=(data.custom || []).map(id=>({id,name:id}))
-            const count=projects.length+custom.length
-            if (!data.documents && (data.drafts?.length!==count || data.drafts.some(d=>typeof d!=="string")))
-                throw Error("代码草稿无效")
-            projects=projects.concat(custom)
-            engine.plans=data.plans || {}
-            metadata=data.metadata || {}
-            if (data.documents) {
-                if (!book.restore(data.documents,count)) throw Error("文件树无效")
-                return
-            }
+        id:confirm
+        objectName:"externalRequest"
+        property int ticket
+        property int index
+        property string action
+        modal:true;anchors.centerIn:parent;width:440;title:"VS Code 请求"
+        standardButtons:Dialog.Ok|Dialog.Cancel
+        contentItem:Ink {wrapMode:Text.Wrap;elide:Text.ElideNone
+            text:({compile:"编译",start:"启动（按需编译）",stop:"停止",restart:"重启（按需编译）",debug:"编译并调试"})[confirm.action]+"  ·  "+win.projects[confirm.index].id+
+                (confirm.action==="stop"?"\n\n停止后将取消自动启动，已发出的设备操作无法撤回。":
+                "\n\n编译将执行工程构建脚本，运行中的代码可以读写现场设备。请确认工程可信。")}
+        onAccepted:{
+            const t=ticket
+            ticket=0
+            const id=win.projects[index].id
+            if(!win.editing || !engine.canRequest(id,action))
+                return files.respond(t,{error:"权限或状态已变化"})
+            if(action==="stop"){win.toggleProject(index);files.respond(t,{ok:true})}
+            else engine.compile(index,action,t)
         }
-        projects.forEach((p,i)=>book.appendProject(p,i,data?data.drafts[i]:p.source))
-        if (!data) {
-            const folder=book.create("p0","Models",true)
-            const sample=book.create(folder,"Sample.cs",false,
-                "namespace Workshop.Models;\n\npublic record Sample(string Name, string Value, DateTime Timestamp);\n")
-            const formatter=book.create("p0","SampleFormatter.cs",false,
-                "using Workshop.Models;\n\nnamespace Workshop;\n\npublic static class SampleFormatter\n{\n    public static string Format(Sample point)\n        => $\"{point.Timestamp:HH:mm:ss}  {point.Name} = {point.Value}\";\n}\n")
-            book.close(sample)
-            book.close(formatter)
-            book.dirty=[]
-        }
-        book.open("entry0")
+        onRejected:if(ticket){files.respond(ticket,{error:"Qt 已取消请求"});ticket=0}
+        onClosed:Qt.callLater(()=>{
+            if(ticket && !visible){files.respond(ticket,{error:"Qt 已取消请求"});ticket=0}
+        })
     }
-    Component.onCompleted: {
-        try {
-            const raw=!persistent ? "null" : storage.value("workspaceV2",storage.value("workspace","null"))
-            restoreWorkspace(JSON.parse(raw))
-        } catch(error) {
-            loadFailed=true
-            log("草稿","本机草稿读取失败，已停用保存以保留原文件。"+error)
-        }
-        log("工程",projectName+"  ·  "+devices.length+" 台设备，"+workspace.variables.configuredRows.length+" 个变量")
-        log("编辑","Devices. 查看设备 · 右键或 F12 转到定义 · Alt+F12 速览 · Shift+F12 引用 · F2 重命名 · Alt+← 返回")
-        log("提示","启用会编译并执行本机代码，可读写设备。只启用可信源码。修改代码后需停用再启用。")
-        if (!loadFailed && !workspace.transientPreview && workspace.readableProject) {
-            projects.forEach((p,i)=>{
-                const hash=engine.plans[p.id]
-                if (typeof hash==="string" && hash) engine.start(i,hash)
-            })
-        }
-    }
-    onClosing: {
-        if (!workspace.transientPreview)save()
-    }
-    Shortcut {sequence:"Ctrl+S";onActivated:win.save()}
-    Shortcut {sequence:"Ctrl+B";onActivated:win.showExplorer=!win.showExplorer}
-    Shortcut {sequence:"Ctrl+J";onActivated:win.showOutput=!win.showOutput}
-    Shortcut {sequence:"Ctrl+=";onActivated:win.codeSize=Math.min(24,win.codeSize+1)}
-    Shortcut {sequence:"Ctrl+-";onActivated:win.codeSize=Math.max(12,win.codeSize-1)}
-
-    component Divider: Rectangle {
-        implicitWidth:1;implicitHeight:1;color:"#34363d"
-    }
-    component Handle: Rectangle {
-        implicitWidth: 3; implicitHeight:3
-        color: SplitHandle.pressed || SplitHandle.hovered ? "#348ce6" : "#2c2e34"
-    }
-    ColumnLayout {
-        anchors.fill:parent
-        spacing:0
-        Rectangle {
-            Layout.fillWidth:true; implicitHeight:43; color:"#191a1e"
+    Dialog {
+        id:createDialog
+        anchors.centerIn:parent;width:380;modal:true;title:"新建 C# 解决方案"
+        contentItem:ColumnLayout {
+            TextField {id:nameField;Layout.fillWidth:true;placeholderText:"工程标识，例如 Inspection";maximumLength:32}
+            Ink {text:"使用英文字母、数字或下划线，开头不能为数字。";font.pixelSize:12}
             RowLayout {
-                anchors.fill:parent;anchors.leftMargin:13;anchors.rightMargin:10;spacing:8
-                Glyph {name:"terminal";color:"#73b6ff";size:20}
-                Ink {text:"扩展开发";font.bold:true;font.pixelSize:14}
-                Divider {Layout.preferredHeight:17;Layout.leftMargin:5;Layout.rightMargin:5}
-                Tool {glyph:"file";text:"保存草稿";hint:"Ctrl+S";onClicked:win.save()}
-                Tool {visible:!!win.access;glyph:"close";text:"返回现场";hint:"关闭工作区，任务继续运行。交班请退出登录";onClicked:win.close()}
-                Ink {visible:win.width>=930;Layout.leftMargin:10;text:"运行中 "+win.engine.running().length+" / "+win.projects.length;color:"#a2b1c5";font.pixelSize:12}
                 Item {Layout.fillWidth:true}
-                Rectangle {
-                    radius:4;color:"#352d21";border.color:"#59482d";implicitWidth:87;implicitHeight:23
-                    Ink {anchors.centerIn:parent;text:"C# · Roslyn";font.pixelSize:12;color:"#f1c683"}
-                }
-                Divider {Layout.preferredHeight:17;Layout.leftMargin:5;Layout.rightMargin:5}
-                Tool {glyph:"sidebar";hint:"资源管理器 · Ctrl+B";onClicked:win.showExplorer=!win.showExplorer}
-                Tool {glyph:"terminal";hint:"输出 · Ctrl+J";onClicked:win.showOutput=!win.showOutput}
-                Tool {glyph:"monitor";hint:"变量监视";onClicked:win.toggleWatch()}
+                Tool {text:"取消";onClicked:createDialog.close()}
+                Tool {primary:true;text:"创建";enabled:Catalog.validId(nameField.text) && !win.projects.some(p=>p.id.toLowerCase()===nameField.text.toLowerCase())
+                    onClicked:{if(win.addDraft(nameField.text))createDialog.close()}}
             }
         }
-        Divider {Layout.fillWidth:true}
+        onOpened:{nameField.text="";nameField.forceActiveFocus()}
+    }
+    Shortcut {sequence:"Ctrl+Shift+N";onActivated:createDialog.open()}
+    ColumnLayout {
+        anchors.fill:parent;anchors.margins:20;spacing:12
         RowLayout {
-            Layout.fillWidth:true;Layout.fillHeight:true;spacing:0
-            Rectangle {
-                color:"#18191d";implicitWidth:46;Layout.fillHeight:true
-                Column {
-                    anchors.horizontalCenter:parent.horizontalCenter;y:7;spacing:7
-                    Repeater {
-                        model:["folder","search","devices","monitor"]
-                        delegate: Tool {
-                            required property int index
-                            required property string modelData
-                            width:42;height:38;glyph:modelData;iconSize:21
-                            hint:["解决方案","查找设备与变量","设备与变量","变量监视"][index]
-                            tint:marker.visible?"#ffffff":"#a1a6b1"
-                            Rectangle {id:marker;visible:parent.index===0 && win.showExplorer;height:parent.height;width:2;color:"#449ef9"}
-                            onClicked:{
-                                if(index===3) win.toggleWatch()
-                                else {
-                                    win.showExplorer=true
-
-                                    explorer.navigate(index)
-                                }
-                            }
-                        }
-                    }
-                }
-                Tool {anchors.bottom:parent.bottom;anchors.bottomMargin:10;anchors.horizontalCenter:parent.horizontalCenter
-                    glyph:"help";iconSize:20;hint:"快捷键";onClicked:{win.showHelp=true;win.showOutput=true}}
-            }
-            Divider {Layout.fillHeight:true}
-            SplitView {
-                id: panes
-                Layout.fillWidth:true;Layout.fillHeight:true
-                handle: Handle {}
-                StudioExplorer {
-                    id: explorer
-                    studio: win
-                    visible: win.showExplorer
-                    SplitView.minimumWidth:180;SplitView.preferredWidth:Math.min(263,panes.width*0.205)
-                    SplitView.maximumWidth:Math.max(180,panes.width*0.34)
-                }
-                SplitView {
-                    orientation: Qt.Vertical
-                    SplitView.fillWidth:true;SplitView.minimumWidth:335
-                    handle: Handle {}
+            spacing:10
+            Ink {text:"扩展工程";font.pixelSize:21;font.bold:true}
+            Ink {text:win.projects.length+" 个解决方案";color:"#a4b4ca";Layout.fillWidth:true}
+            Tool {text:"新建工程";onClicked:createDialog.open()}
+            Tool {text:"安装 VS Code 插件";onClicked:win.openCode(true)}
+            Tool {primary:true;text:"在 VS Code 中打开";onClicked:win.openCode()}
+        }
+        TextField {
+            Layout.fillWidth:true;readOnly:true;selectByMouse:true;font.pixelSize:12;color:"#acc6eb"
+            text:win.initialized?files.root()+"/Workbench.code-workspace":""
+            background:Rectangle {color:"#172131";radius:5}
+        }
+        Ink {text:"保存代码后，点击启动或重启即可按需编译。运行中的工程可读写设备，工作台下次打开时会自动恢复。"
+            Layout.fillWidth:true;color:"#c3cfe0";wrapMode:Text.Wrap}
+        ListView {
+            id:list
+            Layout.fillWidth:true;Layout.fillHeight:true;clip:true;spacing:7
+            ScrollBar.vertical:ScrollBar {}
+            model:win.projects
+            delegate:Rectangle {
+                id:row
+                required property var modelData
+                required property int index
+                readonly property string key:modelData.id
+                readonly property string state:win.engine.status(key)
+                readonly property var meta:win.info(index)
+                readonly property var release:win.engine.deployments[key]
+                readonly property bool busy:win.engine.busyIds.includes(key)
+                readonly property bool ready:!busy && !win.workspace.transientPreview && win.editing
+                readonly property bool active:["运行中","等待调试","启动中","停止中"].includes(state)
+                width:list.width-12;height:84;radius:7;color:"#192332";border.color:"#2a394d"
+                RowLayout {
+                    anchors.fill:parent;anchors.margins:14;spacing:8
+                    Rectangle {implicitWidth:4;Layout.fillHeight:true;radius:2;color:row.state==="运行中"?"#42d8a0":row.state==="失败"?"#ff717f":"#679ee4"}
                     ColumnLayout {
-                        SplitView.fillHeight:true;SplitView.minimumHeight:160
-                        spacing:0
-                        DocumentTabs {studio:win;Layout.fillWidth:true}
+                        Layout.fillWidth:true;spacing:5
                         RowLayout {
-                            Layout.fillWidth:true;Layout.leftMargin:15;Layout.rightMargin:8;Layout.preferredHeight:33;spacing:8
-                            Glyph { name:"folder";size:15;color:"#e7bd79" }
-                            Ink { text:win.projectName;color:"#b7bed0";font.pixelSize:12;Layout.maximumWidth:130 }
-                            Glyph {name:"chevron";size:11;color:"#868d9d"}
-                            Ink { Layout.fillWidth:true; text:book.file ? win.projects[win.current].id+".sln    ›    "+book.path(book.active).split(" / ").slice(1).join("    ›    ") : "未打开文件";color:"#b7bed0";font.pixelSize:12}
-                            Tool {visible:!!win.codePane;text:"补全   Ctrl+Space";tint:"#94bfe9";onClicked:win.codePane?.suggest()}
+                            Ink {text:row.meta.name;font.pixelSize:15;font.bold:true;Layout.maximumWidth:row.width*0.21}
+                            Ink {text:row.busy&&row.state==="运行中"?"运行中 · 编译中":row.state;color:row.state==="运行中"?"#42d8a0":row.state==="失败"?"#ff8792":"#9fb9db"}
+                            Ink {visible:!!row.meta.approved;text:"已授权";color:"#53d4ac"}
                         }
-                        Divider {Layout.fillWidth:true}
-                        Item {
-                            Layout.fillWidth:true;Layout.fillHeight:true
-                            Repeater {
-                                id:pages
-                                model:book.tabs
-                                delegate:CodePane {
-                                    studio:win
-                                    anchors.fill:parent
-                                    visible:fileKey===book.active
-                                    size:win.codeSize
-                                }
-                            }
-                            Column {
-                                anchors.centerIn:parent
-                                visible:book.tabs.count===0
-                                spacing:16
-                                Ink {text:"从资源管理器打开文件，或新建代码文件";color:"#99a9bf"}
-                                Tool {anchors.horizontalCenter:parent.horizontalCenter;text:"新建代码文件   Ctrl+N";primary:true;onClicked:win.newFile(explorer.parentKey)}
-                            }
-                        }
+                        Ink {mono:true;Layout.fillWidth:true;color:"#adbed4";text:row.key+".sln"+(row.release?"   ·   "+row.release.version.slice(0,12):"")}
                     }
-                    Rectangle {
-                        visible:win.showOutput
-                        SplitView.minimumHeight:90;SplitView.preferredHeight:Math.min(198,win.height*0.215)
-                        color:"#1b1c20"
-                        ColumnLayout {
-                            anchors.fill:parent;spacing:0
-                            RowLayout {
-                                Layout.leftMargin:12;Layout.rightMargin:10;Layout.preferredHeight:36;spacing:7
-                                Tool {text:"输出";tint:win.showHelp?"#a6acb8":"#ffffff";onClicked:win.showHelp=false
-                                    Rectangle {visible:!win.showHelp;width:parent.width;height:2;color:"#419fff";anchors.bottom:parent.bottom}}
-                                Tool {text:"快捷键";tint:win.showHelp?"#ffffff":"#a6acb8";onClicked:win.showHelp=true
-                                    Rectangle {visible:win.showHelp;width:parent.width;height:2;color:"#419fff";anchors.bottom:parent.bottom}}
-                                Item {Layout.fillWidth:true}
-                                Tool {glyph:"trash";hint:"清空输出";onClicked:messages.clear()}
-                                Tool {glyph:"close";hint:"隐藏输出";onClicked:win.showOutput=false}
-                            }
-                            ListView {
-                                id:output
-                                Layout.fillWidth:true;Layout.fillHeight:true;Layout.leftMargin:18;Layout.rightMargin:10
-                                clip:true;visible:!win.showHelp;model:messages;spacing:4
-                                ScrollBar.vertical: ScrollBar {}
-                                delegate: RowLayout {
-                                    required property string stamp
-                                    required property string tag
-                                    required property string body
-                                    width:output.width;spacing:16
-                                    Ink {text:parent.stamp;mono:true;color:"#8d97a8"}
-                                    Ink {text:parent.tag;color:parent.tag==="错误"?"#ffa292":parent.tag==="提示"?"#dfbc81":"#76c3ff";font.pixelSize:12}
-                                    Ink {text:parent.body;Layout.fillWidth:true;font.pixelSize:12;wrapMode:Text.WrapAnywhere;elide:Text.ElideNone}
-                                }
-                            }
-                            Flickable {
-                                visible:win.showHelp;Layout.fillWidth:true;Layout.fillHeight:true;Layout.margins:10
-                                clip:true;contentHeight:shortcutText.implicitHeight
-                                ScrollBar.vertical:ScrollBar{}
-                                Ink {id:shortcutText;width:parent.width-12;wrapMode:Text.Wrap;elide:Text.ElideNone
-                                    text:"F12 / Ctrl+单击   转到定义或定位设备、变量       Alt+F12   速览定义\nShift+F12   查找引用       F2   重命名符号       Alt+←   返回上一代码位置\n右键事件名   查找各工程中的发布和订阅\nCtrl+N   新建代码文件       Ctrl+Shift+N   新建工程       Ctrl+W   关闭标签\nCtrl+Space   工程补全       Tab   插入候选       Esc   关闭候选\nCtrl+S   保存草稿       Ctrl+B   资源管理器       Ctrl+J   输出\nCtrl+= / Ctrl+-   调整字号       右键工程可启用或停用"}
-                            }
-                        }
-                    }
-                }
-                WatchPane {
-                    studio:win
-                    visible:win.showWatch && (panes.width>=880 || !win.showExplorer)
-                    SplitView.minimumWidth:218;SplitView.preferredWidth:Math.min(306,panes.width*0.215)
-                    SplitView.maximumWidth:Math.max(218,panes.width*0.35)
+                    Tool {text:"导出";onClicked:{destination.project=row.key;destination.open()}}
+                    Tool {text:"属性";hint:"工程信息与现场启停授权";onClicked:properties.edit(row.index)}
+                    Tool {text:"编译";hint:"只编译，不启动或中断正在运行的工程";selected:enabled;opacity:enabled?1:0.46
+                        enabled:row.ready && (!row.active || (row.state==="运行中" && !win.engine.workers.get(row.key)?.debug))
+                        onClicked:win.engine.compile(row.index)}
+                    Tool {text:"重启";glyph:"refresh";tint:"#8fcaff";hint:"先检查代码，编译成功后重启"
+                        visible:row.state==="运行中" && !win.engine.workers.get(row.key)?.debug
+                        enabled:row.ready;opacity:enabled?1:0.46;onClicked:win.engine.restart(row.index)}
+                    Tool {text:row.active?"停止":"启动";glyph:row.active?"stop":"start";tint:row.active?"#ff979c":"#9eb4ce"
+                        primary:enabled&&!row.active;opacity:enabled?1:0.46
+                        enabled:row.active ? row.state!=="停止中" : row.ready
+                        onClicked:win.toggleProject(row.index)}
                 }
             }
         }
+        Ink {text:"构建与运行输出";font.bold:true}
         Rectangle {
-            color:"#0869ac";Layout.fillWidth:true;implicitHeight:25
-            RowLayout {
-                anchors.fill:parent;anchors.leftMargin:13;anchors.rightMargin:15;spacing:15
-                Glyph {name:"workspace";color:"white";size:15}
-                Ink {text:win.projectName;color:"white";font.pixelSize:12;Layout.maximumWidth:145}
-                Ink {text:win.devices.length+" 台设备   "+win.workspace.variables.configuredRows.length+" 个变量";color:"white";font.pixelSize:12}
-                Ink {Layout.fillWidth:true;text:"启用后可读写设备，随工作台启动";color:"white";font.pixelSize:12}
-                Ink {text:win.codePane?"行 "+win.codePane.line+"，列 "+win.codePane.column:"";color:"white";font.pixelSize:12}
-                Ink {text:"UTF-8      C#";color:"white";font.pixelSize:12}
+            Layout.fillWidth:true;Layout.preferredHeight:Math.min(180,win.height*0.24)
+            color:"#0b1018";radius:6;border.color:"#273446"
+            ListView {
+                id:output;anchors.fill:parent;anchors.margins:10;clip:true;model:messages;spacing:3
+                ScrollBar.vertical:ScrollBar {}
+                delegate:Ink {
+                    required property string stamp
+                    required property string tag
+                    required property string body
+                    width:output.width-12;text:stamp+"  "+tag+"  "+body;mono:true;font.pixelSize:12
+                    wrapMode:Text.Wrap;elide:Text.ElideNone;color:tag==="错误"?"#ff9e9e":"#b5cce7"
+                }
+                Ink {visible:!output.count;text:"暂无输出";color:"#7f96b5"}
             }
         }
     }
-
 }

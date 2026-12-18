@@ -1,6 +1,5 @@
 .pragma library
 
-const builtins = ["Devices","Extensions","Variables","Log","Events","Project"]
 const access = {RO:"只读", RW:"读写", WO:"只写", RAW:"收发"}
 const keywords = new Set(("abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while").split(" "))
 function identifier(label) {
@@ -18,53 +17,6 @@ function entries(rows, device) {
             [row.address, row.kind, access[row.access] || ""].filter(Boolean).join("  ·  ")}
     })
 }
-function methods(names) {
-    return names.map(name => ({name,info: name.endsWith(")") ? "方法" : "成员"}))
-}
-// Recognize a direct local reference in draft text. Full C# scope analysis belongs to Roslyn.
-function expandAlias(chain, before) {
-    const dot = chain.indexOf(".")
-    if (dot < 1 || builtins.includes(chain.slice(0,dot))) return chain
-    const pattern = /^\s*var\s+([a-zA-Z0-9_\u4e00-\u9fff]+)\s*=\s*((?:Devices|Extensions)\.[a-zA-Z0-9_.\u4e00-\u9fff]+)\s*;/gm
-    let match, target = ""
-    while ((match = pattern.exec(before)) !== null) {
-        if (match[1] === chain.slice(0,dot)) target = match[2]
-    }
-    return target ? target + chain.slice(dot) : chain
-}
-function suggest(chain, devices, variablesFor, projects) {
-    const parts = chain.split(".")
-    const prefix = parts.pop().toLowerCase()
-    const root = parts.join(".")
-    let choices = []
-    if (!root) choices = builtins.map(name => ({name,info:"工程对象"})).concat(
-        "public private protected internal static sealed class record namespace using override async await void return string int bool double var foreach if else new".split(" ").map(name=>({name,info:"关键字"})))
-    else if (root === "Devices") choices = devices.concat(methods(["GetAll()","GetById()","AddAsync()"]))
-    else if (root === "Log") choices = methods(["Info()","Warn()","Error()"])
-    else if (root === "Extensions") choices = projects.map(p=>({name:p.id==="Extensions"?"Extensions_":p.id,info:p.name+" · 扩展工程"}))
-    else if (root === "Events") choices = methods(["Publish()","Subscribe()"])
-    else if (root === "Variables") choices = methods(["GetAll()","GetById()"])
-    else if (root === "Project") choices = methods(["Name","Directory"])
-    else if (parts[0] === "Extensions" && parts.length===2) choices = methods(["Name","IsRunning"])
-    else if (parts[0] === "Devices") {
-        const device = devices.findIndex(d => d.name === parts[1])
-        if (device < 0) return []
-        const variables = variablesFor(device)
-        if (parts.length===2) choices = variables.concat(methods(["IsConnected","Variables","ConnectAsync()","DisconnectAsync()"]))
-        if (parts.length===3) {
-            const v = variables.find(item => item.name === parts[2])?.row
-            if (!v) return []
-            if (v.access === "RAW") choices = methods(["FrameReceived","StartAsync()","SendAsync()","StopAsync()"])
-            else {
-                choices = methods(["Name","Address","DataType","Unit"])
-                if (v.access !== "WO") choices.unshift(...methods(["Value","ReadAsync()","ValueChanged"]))
-                if (v.access === "RW" || v.access === "WO") choices.push(...methods(["WriteAsync()"]))
-            }
-        }
-    }
-    return choices.filter(c => c.name.toLowerCase().startsWith(prefix))
-}
-
 function templates() {
     return [
         {id:"Collector", name:"数据采集", source:[
@@ -94,4 +46,39 @@ function templates() {
             "        var source = Extensions.Traceability;", "        Log.Info(source.Name);", "    }", "}"
         ].join("\n")}
     ]
+}
+
+
+function validId(id) {
+    return typeof id==="string" && /^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(id)
+        && !/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]|__proto__|prototype|constructor|Extensions_)$/i.test(id)
+}
+function entry(id){
+    return "using Workbench.SDK;\n\nnamespace Workshop;\n\npublic sealed class "+id+" : Extension\n{\n    public override void OnStart()\n    {\n        Log.Info(\"工程已启动\");\n    }\n\n    public override void OnStop()\n    {\n        Log.Info(\"工程已停止\");\n    }\n}\n"
+}
+// Read old drafts once. Never write back to the legacy document tree.
+function migrate(projects,previous) {
+    const doc=previous?.documents
+    if(!doc) return projects.map((p,i)=>{
+        const source=previous?previous.drafts[i]:p.source
+        if(typeof source!=="string")throw Error("草稿已损坏")
+        return [{path:p.id+".cs",source}]
+    })
+    const paths=new Map(), entries=projects.map(()=>[])
+    for(const n of doc.nodes){
+        if(!entries[n.project] || paths.has(n.key))throw Error("文件树已损坏")
+        const parent=paths.get(n.parentKey)
+        if(!n.parentKey){
+            if(!n.folder || n.key!=="p"+n.project)throw Error("工程目录已损坏")
+            paths.set(n.key,{path:"",index:n.project})
+            continue
+        }
+        if(!parent || parent.index!==n.project || /[\\/]/.test(n.name))throw Error("文件目录已损坏")
+        const path=parent.path+n.name
+        const source=n.folder?"":doc.sources[n.key]
+        if(typeof source!=="string")throw Error("缺少源码 "+path)
+        entries[n.project].push({path,folder:n.folder,source})
+        paths.set(n.key,n.folder?{path:path+"/",index:n.project}:null)
+    }
+    return entries
 }

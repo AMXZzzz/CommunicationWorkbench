@@ -14,7 +14,7 @@ Dialog {
         projectIndex=index
         const p=studio.info(index)
         titleField.text=p.name;purpose.text=p.purpose;author.text=p.author;version.text=p.version
-        grant.checked=!!p.approved
+        grant.checked=!!p.approved && !!studio.engine.hashFor(index)
         open()
         titleField.forceActiveFocus()
     }
@@ -35,11 +35,12 @@ Dialog {
         }
         CheckBox {
             id:grant
+            enabled:!!dlg.studio.engine.hashFor(dlg.projectIndex)
             text:"允许现场人员启停此版本"
             palette.windowText:"#e4e9f4"
         }
         Ink {Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;color:"#9fb5ce";font.pixelSize:12
-            text:"授权仅对当前源码和设备绑定有效。保存后现场可直接启停，无法打开源码。更改源码或绑定后需重新授权。"}
+            text:"编译后可授权现场启停。授权仅对当前版本和设备绑定有效。"}
         RowLayout {
             Layout.fillWidth:true
             Item {Layout.fillWidth:true}

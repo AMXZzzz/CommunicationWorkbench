@@ -120,10 +120,10 @@ Popup {
                         objectName:"openStudioButton"
                         visible:panel.access.canConfigure
                         glyph:"terminal";text:"扩展开发"
-                        Accessible.description:"打开 C# 工作区，Ctrl+Alt+D"
+                        Accessible.description:"打开 扩展工程与 VS Code，Ctrl+Alt+D"
                         ToolTip.visible:hovered || visualFocus
                         ToolTip.delay:400
-                        ToolTip.text:"C# 工作区  ·  Ctrl+Alt+D"
+                        ToolTip.text:"扩展工程与 VS Code  ·  Ctrl+Alt+D"
                         onClicked:{panel.close();panel.openStudio()}
                     }
                     Item {Layout.fillWidth:true}
