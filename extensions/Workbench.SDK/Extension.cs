@@ -2,35 +2,51 @@ using System.Text.Json;
 
 namespace Workbench.SDK;
 
+/// <summary>扩展工程入口基类。重写启动和停止方法实现工程逻辑。</summary>
 public abstract class Extension
 {
+    /// <summary>工程停止时取消的令牌，可用于结束异步循环和等待。</summary>
     public CancellationToken Stopping => Session.Stop.Token;
+    /// <summary>工程启动时执行的同步初始化逻辑。</summary>
     public virtual void OnStart() { }
+    /// <summary>工程停止时执行的同步清理逻辑。</summary>
     public virtual void OnStop() { }
+    /// <summary>工程启动时执行的异步初始化逻辑。默认调用 OnStart。</summary>
     public virtual Task OnStartAsync() { OnStart(); return Task.CompletedTask; }
+    /// <summary>工程停止时执行的异步清理逻辑。默认调用 OnStop。</summary>
     public virtual Task OnStopAsync() { OnStop(); return Task.CompletedTask; }
 }
 
+/// <summary>当前扩展工程的信息。</summary>
 public static class Project
 {
+    /// <summary>当前扩展工程名称。</summary>
     public static string Name { get; internal set; } = "";
+    /// <summary>当前扩展工程的目录路径。</summary>
     public static string Directory { get; internal set; } = "";
 }
 
+/// <summary>将消息写入工作台工程日志。</summary>
 public static class Log
 {
+    /// <summary>记录普通运行信息。</summary>
     public static void Info(string message) => Write("INF", message);
+    /// <summary>记录警告信息。</summary>
     public static void Warn(string message) => Write("WRN", message);
+    /// <summary>记录错误信息。</summary>
     public static void Error(string message) => Write("ERR", message);
     private static void Write(string level, string message) => Session.Send(new { op="log", level, message, business=true });
 }
 
+/// <summary>在扩展工程之间发布和订阅消息。</summary>
 public static class Events
 {
     private static readonly object Gate = new();
     private static readonly Dictionary<string,List<Action<JsonElement>>> Listeners = new();
+    /// <summary>向指定主题发布消息。消息类型应与订阅端一致。</summary>
     public static void Publish<T>(string topic, T value) =>
         Session.Send(new { op="event", topic, payload=JsonSerializer.Serialize(value) });
+    /// <summary>订阅指定主题。调用返回对象的 Dispose 方法取消订阅。</summary>
     public static IDisposable Subscribe<T>(string topic, Action<T> handler)
     {
         void Deliver(JsonElement data) => handler(data.Deserialize<T>()!);
@@ -53,8 +69,10 @@ public static class Events
     }
 }
 
+/// <summary>按名称查询扩展工程的运行状态。</summary>
 public sealed record ExtensionInfo(string Name)
 {
+    /// <summary>该扩展工程当前是否正在运行。</summary>
     public bool IsRunning => Session.Running.Contains(Name);
 }
 

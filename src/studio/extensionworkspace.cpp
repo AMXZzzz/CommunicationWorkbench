@@ -92,12 +92,16 @@ QString ExtensionWorkspace::refresh(const QStringList &ids,const QString &genera
     QFile sdk(sdkPath()+"Workbench.SDK.dll");
     if(!sdk.open(QIODevice::ReadOnly))return "缺少 Workbench.SDK.dll";
     const auto bytes=sdk.readAll();
+    QFile docs(sdkPath()+"Workbench.SDK.xml");
+    if(!docs.open(QIODevice::ReadOnly))return "缺少 Workbench.SDK.xml";
+    const auto comments=docs.readAll();
     QJsonArray folders;
     for(const auto &id:ids) {
         const auto base=m_root+"/"+id+"/";
         if(!QFileInfo::exists(base+id+".sln"))return "解决方案缺失 "+base+id+".sln";
         if(!updateFile(base+"Workbench.g.cs",generated.toUtf8()) ||
-           !updateFile(base+"Workbench.SDK.dll",bytes)) return "无法更新 SDK 或设备绑定 "+id;
+           !updateFile(base+"Workbench.SDK.dll",bytes) ||
+           !updateFile(base+"Workbench.SDK.xml",comments)) return "无法更新 SDK 或设备绑定 "+id;
         folders.append(QJsonObject{{"path",id}});
     }
     QJsonObject settings{{"folders",folders},

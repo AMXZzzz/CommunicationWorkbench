@@ -78,8 +78,13 @@ TestCase {
         verify(!ui.addDraft("inspection"))
         const path=ui.disk.root()+"/Inspection/Inspection/Main.cs"
         verify(testDisk.read(path).includes(": Extension"))
+        verify(testDisk.read(ui.disk.root()+"/Inspection/Inspection/Inspection.csproj").includes("<RootNamespace>Workshop</RootNamespace>"))
+        const docs=ui.disk.root()+"/Inspection/Workbench.SDK.xml"
+        verify(testDisk.read(docs).includes("M:Workbench.SDK.RawChannel.StartAsync"))
+        verify(testDisk.write(docs,""))
         verify(testDisk.write(path,"// external edit"))
         verify(ui.prepare())
+        verify(testDisk.read(docs).includes("打开自由协议通道"))
         compare(testDisk.read(path),"// external edit")
         compare(JSON.parse(testDisk.read(ui.disk.root()+"/Workbench.code-workspace")).folders.length,4)
     }

@@ -69,6 +69,7 @@ QVariantMap SolutionExporter::write(const QUrl &parent, const QString &id, const
             "  <PropertyGroup>\n"
             "    <TargetFramework>net10.0-windows</TargetFramework>\n"
             "    <UseWPF>true</UseWPF>\n"
+            "    <RootNamespace>Workshop</RootNamespace>\n"
             "    <EnableDynamicLoading>true</EnableDynamicLoading>\n"
             "    <Nullable>enable</Nullable>\n"
             "    <ImplicitUsings>enable</ImplicitUsings>\n"
@@ -78,6 +79,8 @@ QVariantMap SolutionExporter::write(const QUrl &parent, const QString &id, const
             "</Project>\n"))) return fail("无法创建解决方案或项目文件");
     if (!QFile::copy(QCoreApplication::applicationDirPath()+"/extensions/Workbench.SDK.dll",root.filePath("Workbench.SDK.dll")))
         return fail("无法复制 Workbench.SDK.dll，请检查扩展组件");
+    if (!QFile::copy(QCoreApplication::applicationDirPath()+"/extensions/Workbench.SDK.xml",root.filePath("Workbench.SDK.xml")))
+        return fail("无法复制 Workbench.SDK.xml，请检查扩展组件");
     for (const auto &entry : entries) {
         const auto row = entry.toMap();
         const auto path = row.value("path").toString();

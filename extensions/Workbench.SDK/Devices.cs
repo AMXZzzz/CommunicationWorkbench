@@ -3,15 +3,23 @@ using System.Text.Json;
 
 namespace Workbench.SDK;
 
+/// <summary>新增设备时使用的名称、协议、连接地址、站号和字节序配置。</summary>
 public sealed record DeviceConfig(string Name, string Protocol, string Endpoint, int Station = 1, string Order = "ABCD");
 
+/// <summary>工作台中的通信设备，可查询连接状态和变量列表。</summary>
 public class Device
 {
+    /// <summary>设备在工程中的唯一标识。</summary>
     public string Id { get; }
+    /// <summary>设备显示名称。</summary>
     public string Name { get; }
+    /// <summary>设备使用的通信协议。</summary>
     public string Protocol { get; }
+    /// <summary>设备的连接地址。</summary>
     public string Endpoint { get; }
+    /// <summary>设备当前是否在线。</summary>
     public bool IsConnected => DeviceCatalog.GetById(Id).connected;
+    /// <summary>此设备配置的全部变量，包括自由协议通道。</summary>
     public IReadOnlyList<Variable> Variables => DeviceCatalog.GetById(Id).points;
     private volatile bool connected;
     private readonly Variable[] points;
@@ -22,6 +30,7 @@ public class Device
         Endpoint = data.Text("endpoint"); connected = data.GetProperty("online").GetBoolean();
         points = data.GetProperty("points").EnumerateArray().Select(p => Variable.Create(Id, p)).ToArray();
     }
+    /// <summary>按设备标识创建已配置设备的访问入口。</summary>
     protected Device(string id)
     {
         var source = DeviceCatalog.GetById(id);
@@ -32,15 +41,21 @@ public class Device
         connected=value;
         if(!value) foreach(var point in points) point.Invalidate();
     }
+    /// <summary>向工作台请求连接设备。通过 IsConnected 确认在线状态。</summary>
     public Task ConnectAsync() => Session.Request(new { op="connect", id=Id });
+    /// <summary>向工作台请求断开设备连接。</summary>
     public Task DisconnectAsync() => Session.Request(new { op="disconnect", id=Id });
 }
 
+/// <summary>查询工作台设备或添加新设备。</summary>
 public class DeviceCatalog
 {
     private static volatile Dictionary<string, Device> devices = new();
+    /// <summary>枚举工程中的所有设备，包括离线设备。</summary>
     public static IEnumerable<Device> GetAll() => devices.Values;
+    /// <summary>按设备标识查找设备。标识不存在时抛出异常。</summary>
     public static Device GetById(string id) => devices[id];
+    /// <summary>将设备配置添加到工作台并返回新设备。</summary>
     public static async Task<Device> AddAsync(DeviceConfig config)
     {
         var id = await Session.Request(new { op="add", config }).ConfigureAwait(false);
@@ -60,28 +75,44 @@ public class DeviceCatalog
     }
 }
 
+/// <summary>按变量标识查询工程中的变量。</summary>
 public static class Variables
 {
     private static volatile Dictionary<string,Variable> all = new();
     internal static void Load(IEnumerable<Variable> items) => all = items.ToDictionary(p => p.Id);
+    /// <summary>枚举所有设备的变量。</summary>
     public static IEnumerable<Variable> GetAll() => all.Values;
+    /// <summary>按变量标识查找变量。</summary>
     public static Variable GetById(string id) => all[id];
+    /// <summary>按变量标识查找指定类型的变量。类型必须与配置一致。</summary>
     public static Variable<T> GetById<T>(string id) => (Variable<T>)all[id];
 }
 
+/// <summary>设备变量的配置、缓存值和读写操作。</summary>
 public abstract class Variable
 {
+    /// <summary>变量在工程中的唯一标识。</summary>
     public string Id { get; }
+    /// <summary>变量所属设备的唯一标识。</summary>
     public string DeviceId { get; }
+    /// <summary>变量显示名称。</summary>
     public string Name { get; }
+    /// <summary>变量配置的设备地址。</summary>
     public string Address { get; }
+    /// <summary>工作台中配置的数据类型，例如 Bool、Int16 或自由协议。</summary>
     public string DataType { get; }
+    /// <summary>变量配置的小数位数。</summary>
     public int Decimals { get; }
+    /// <summary>变量的工程单位，例如 mm。</summary>
     public string Unit { get; }
+    /// <summary>变量的访问方式，例如 RO、WO、RW 或 RAW。</summary>
     public string Access { get; }
+    /// <summary>读取缓存值，不发起通信。设备离线或没有有效读数时返回 null。</summary>
     public object? Value => DeviceCatalog.GetById(DeviceId).IsConnected ? cached : null;
     private volatile object? cached;
+    /// <summary>当前是否有有效缓存值。读取 Value 前可先检查此属性。</summary>
     public bool HasValue => Value != null;
+    /// <summary>缓存值发生变化时触发，参数为新的缓存值，可能为 null。</summary>
     public event Action<object?>? Changed;
     internal Variable(string device, JsonElement item)
     {
@@ -89,7 +120,9 @@ public abstract class Variable
         DataType=item.Text("kind"); Unit=item.Text("unit"); Access=item.Text("access");
         Decimals=item.GetProperty("decimals").GetInt32();
     }
+    /// <summary>向设备请求读取普通变量。自由协议通道请订阅 FrameReceived。</summary>
     public async Task<object> ReadAsync() => Parse(await Session.Request(new { op="read", key=Id }).ConfigureAwait(false));
+    /// <summary>向设备写入普通变量。自由协议通道请使用 SendAsync。</summary>
     public Task WriteAsync(object value) => Session.Request(new { op="write", key=Id,
         value=value is byte[] b ? Convert.ToHexString(b) : Convert.ToString(value, CultureInfo.InvariantCulture) });
     internal abstract object Parse(string text);
@@ -118,12 +151,17 @@ public abstract class Variable
     }
 }
 
+/// <summary>提供强类型读写和数值变化通知的设备变量。</summary>
 public class Variable<T> : Variable
 {
     internal Variable(string id, JsonElement item) : base(id,item) { Observe(); }
+    /// <summary>读取当前缓存值，不发起通信。HasValue 为 false 时抛出 InvalidOperationException。</summary>
     public new T Value => base.Value is T v ? v : throw new InvalidOperationException(Name+" 没有有效读数，请先读取");
+    /// <summary>向设备读取普通变量并返回指定类型的值。自由协议通道请订阅 FrameReceived。</summary>
     public new async Task<T> ReadAsync() => (T)await base.ReadAsync().ConfigureAwait(false);
+    /// <summary>向设备写入指定类型的值。自由协议通道请使用 SendAsync。</summary>
     public Task WriteAsync(T value) => base.WriteAsync(value!);
+    /// <summary>收到与缓存不同的有效值时触发，回调参数为新值。</summary>
     public event Action<T>? ValueChanged;
     internal override object Parse(string text)
     {
@@ -136,13 +174,20 @@ public class Variable<T> : Variable
     internal void Observe() => Changed += v => { if (v is T data) ValueChanged?.Invoke(data); };
 }
 
+/// <summary>自由协议收发通道。先订阅 FrameReceived，再调用 StartAsync 打开通道。</summary>
 public sealed class RawChannel : Variable<string>
 {
     internal RawChannel(string id, JsonElement item) : base(id,item) { }
+    /// <summary>每收到一帧完整报文时触发，回调参数为报文文本。连续相同的报文也可接收。</summary>
     public event Action<string>? FrameReceived;
     internal void Frame(string text) => FrameReceived?.Invoke(text);
+    /// <summary>打开自由协议通道并开始接收报文。请先连接设备并订阅 FrameReceived。</summary>
     public Task StartAsync() => Session.Request(new { op="rawStart", key=Id });
+    /// <summary>停止收发并释放当前工程占用的自由协议通道。</summary>
     public Task StopAsync() => Session.Request(new { op="rawStop", key=Id });
+    /// <summary>通过已打开的自由协议通道发送文本或十六进制报文。发送前请等待 StartAsync 完成。</summary>
+    /// <param name="text">要发送的文本或十六进制字节串。</param>
+    /// <param name="hex">为 true 时按十六进制解析，例如 02 41 03。默认发送文本。</param>
     public Task SendAsync(string text, bool hex=false) => Session.Request(new { op="rawSend", key=Id, text, hex });
 }
 

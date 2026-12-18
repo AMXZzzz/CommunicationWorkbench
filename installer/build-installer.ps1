@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "1.0.12",
-    [string]$VersionNum = "1.0.12.0",
+    [string]$Version = "1.0.13",
+    [string]$VersionNum = "1.0.13.0",
     [string]$Notes = "例行版本更新与体验优化。",
     [string]$BaseUrl = ""
 )
@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $releaseDir = Join-Path $root "out\Release"
 
-foreach ($req in @("CommunicationWorkbench.exe", "qt.conf", "Qt6Core.dll", "使用说明.md", "sdk\protocolplugin.h")) {
+foreach ($req in @("CommunicationWorkbench.exe", "qt.conf", "Qt6Core.dll", "extensions/Workbench.SDK.dll", "extensions/Workbench.SDK.xml", "使用说明.md", "sdk\protocolplugin.h")) {
     $full = Join-Path $releaseDir $req
     if (-not (Test-Path $full)) {
         throw "缺少发布文件：$req（请先执行 cmake --build --preset release）"
