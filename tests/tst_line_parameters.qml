@@ -58,6 +58,25 @@ TestCase {
         for(const digit of value)keyClick(digit)
         compare(input.text,value)
     }
+    function test_parameter_columns_align() {
+        const line=clone(flow.lines[0])
+        line.params.push({id:"width",name:"开始调宽设定值"})
+        flow.lines=[line]
+        const win=windowType.createObject(null)
+        try {
+            const field=findChild(win.contentItem,"field")
+            for(const width of [1280,480]){
+                win.width=width
+                waitForRendering(field)
+                for(const prefix of ["fieldParamInput_","fieldSendParam_","fieldParamReadback_"]){
+                    const a=findChild(field,prefix+"L_speed"),b=findChild(field,prefix+"L_width")
+                    verify(a.width>0)
+                    compare(a.mapToItem(field,0,0).x,b.mapToItem(field,0,0).x)
+                    compare(a.width,b.width)
+                }
+            }
+        } finally {win.close();win.destroy();wait(20)}
+    }
     function test_line_parameter_button_replies_and_readback() {
         const line=clone(flow.lines[0])
         line.params[0].unit="rpm"

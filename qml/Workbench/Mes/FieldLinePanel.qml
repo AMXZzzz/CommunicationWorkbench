@@ -83,10 +83,12 @@ ColumnLayout {
             implicitHeight:paramGrid.implicitHeight+16
             GridLayout {
                 id:paramGrid;x:9;y:8;width:parent.width-18;columns:width>=520?4:2;columnSpacing:8;rowSpacing:5
-                Label {Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideRight
+                Label {Layout.preferredWidth:paramGrid.columns===4?Math.min(210,Math.round(paramGrid.width*0.3)):110
+                    Layout.fillWidth:true;Layout.maximumWidth:Layout.preferredWidth;Layout.minimumWidth:0;elide:Text.ElideRight
+                    ToolTip.visible:truncated && nameHover.hovered;ToolTip.text:text;HoverHandler{id:nameHover}
                     text:param.modelData.name+(param.modelData.unit?" ("+param.modelData.unit+")":"")}
                 VarInput {id:input;objectName:"fieldParamInput_"+panel.line.id+"_"+param.modelData.id
-                    Layout.fillWidth:true;Layout.minimumWidth:50;Layout.maximumWidth:135
+                    Layout.fillWidth:true;Layout.minimumWidth:50;Layout.preferredWidth:135;Layout.maximumWidth:135
                     enabled:monitor.canOperate;theme:monitor.theme;Accessible.name:param.modelData.name+"设定值";placeholderText:"新值"
                     readonly property string draftKey:JSON.stringify([panel.line.id,param.modelData.id])
                     text:monitor.parameterDrafts[draftKey] || ""
@@ -94,7 +96,7 @@ ColumnLayout {
                 ShellButton {objectName:"fieldSendParam_"+panel.line.id+"_"+param.modelData.id;theme:monitor.theme;text:"整线一键下发"
                     primary:true;enabled:monitor.canOperate && !controller.pendingGroups && input.text.trim()!==""
                     onClicked:monitor.perform(panel.line,null,"",param.modelData,input.text)}
-                Label {objectName:"fieldParamReadback_"+panel.line.id+"_"+param.modelData.id;Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideRight;code:true
+                Label {objectName:"fieldParamReadback_"+panel.line.id+"_"+param.modelData.id;Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:140;elide:Text.ElideRight;code:true
                     readonly property var readback: {
                         void monitor.readingRevision
                         return Observations.parameterReadback(monitor.catalog,panel.line,param.modelData,monitor.sampleAt)

@@ -35,8 +35,8 @@
 
 | Windows x64 | 适用场景 |
 | --- | --- |
-| [下载安装版 v1.0.10](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.10/CommunicationWorkbench-Setup-1.0.10.exe) | 长期部署，可选开机启动和托盘运行 |
-| [下载便携版 v1.0.10](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.10/CommunicationWorkbench-Windows-x64-1.0.10.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
+| [下载安装版 v1.0.11](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.11/CommunicationWorkbench-Setup-1.0.11.exe) | 长期部署，可选开机启动和托盘运行 |
+| [下载便携版 v1.0.11](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.11/CommunicationWorkbench-Windows-x64-1.0.11.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
 | [查看所有版本](https://github.com/AMXZzzz/CommunicationWorkbench/releases) | 查看变更说明、历史安装包和在线更新清单 |
 
 已有客户端可在 **系统设置 → 关于与更新 → 立即检查更新** 中升级。默认更新源为 `github:AMXZzzz/CommunicationWorkbench`。工厂内网可托管安装包和 `latest.json`，将清单中的 `url` 指向同一安装包的内网地址，保留对应的 SHA-256 和文件大小。
@@ -243,5 +243,6 @@ CommunicationWorkbench.exe --page mes --theme starry-town    # 启动直达指�
 - [C# 扩展开发与调试](docs/CSharp-Extensions.md)
 - [Qt 串口仿真对比](docs/Qt串口仿真对比.md)
 - [WebMaster 与 Qt 性能实测及原始数据](docs/WebMaster与Qt性能实测.md)
+- [v1.0.11 更新说明](docs/releases/1.0.11.txt)
 - [v1.0.10 更新说明](docs/releases/1.0.10.txt)
 - [v1.0.9 更新说明](docs/releases/1.0.9.txt)
