@@ -86,11 +86,7 @@ internal static class Program
     {
         try
         {
-            extension=Activator.CreateInstance(type) switch {
-                Extension instance => instance,
-                object legacy => new LegacyEntry(legacy),
-                _ => throw new InvalidOperationException("无法创建工程实例")
-            };
+            extension=(Extension)Activator.CreateInstance(type)!;
             await extension.OnStartAsync();
             if (stopping==0) Send(new {op="started"});
         }
@@ -101,12 +97,6 @@ internal static class Program
             Environment.ExitCode=1;
             dispatcher.InvokeShutdown();
         }
-    }
-
-    private sealed class LegacyEntry(object target) : Extension
-    {
-        public override void OnStart() => target.GetType().GetMethod("OnStart",Type.EmptyTypes)!.Invoke(target,null);
-        public override void OnStop() => target.GetType().GetMethod("OnStop",Type.EmptyTypes)?.Invoke(target,null);
     }
 
     [STAThread]

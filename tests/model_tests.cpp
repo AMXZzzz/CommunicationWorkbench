@@ -269,13 +269,20 @@ private slots:
         QVERIFY(updater.downloadedPath().isEmpty());
 
         // 3. GitHub Releases API JSON format
-        manifestBody = QString(R"({"tag_name":"v1.2.0","published_at":"2026-12-12T00:00:00Z","body":"GH Notes","assets":[{"name":"notes.txt","browser_download_url":"%1/notes.txt"},{"name":"App-Setup-1.2.0.exe","browser_download_url":"%1/App-Setup-1.2.0.exe"}]})")
-                           .arg(base).toUtf8();
+        manifestBody = QString(R"({"tag_name":"v1.2.0","published_at":"2026-12-12T00:00:00Z","body":"GH Notes","assets":[{"name":"notes.txt","browser_download_url":"%1/notes.txt"},{"name":"App-Setup-1.2.0.exe","digest":"sha256:%2","browser_download_url":"%1/App-Setup-1.2.0.exe"}]})")
+                           .arg(base,badSha).toUtf8();
         updater.setFeedUrl(base + "/github.json");
         updater.checkForUpdates(false);
         QTRY_COMPARE_WITH_TIMEOUT(updater.state(), "available", 3000);
         QCOMPARE(updater.latestVersion(), "1.2.0");
         QVERIFY(updater.downloadUrl().endsWith("App-Setup-1.2.0.exe"));
+
+        QCOMPARE(updater.expectedSha256(),badSha);
+        manifestBody = "invalid";
+        updater.checkForUpdates(false);
+        QTRY_COMPARE_WITH_TIMEOUT(updater.state(), "error", 3000);
+        QVERIFY(!updater.updateAvailable() && updater.latestVersion().isEmpty());
+        QVERIFY(updater.downloadUrl().isEmpty() && updater.expectedSha256().isEmpty());
 
         // 4. Already up to date
         manifestBody = R"({"version":"1.0.0","url":"Test-Setup-1.0.0.exe"})";

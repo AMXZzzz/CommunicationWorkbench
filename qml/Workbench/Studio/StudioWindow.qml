@@ -22,7 +22,6 @@ ApplicationWindow {
     property bool loadFailed:false
     property bool initialized:false
     property bool materialized:false
-    property var previous:null
     readonly property alias outputModel:messages
     readonly property alias disk:files
     signal locateBinding(string deviceId,string pointKey)
@@ -94,21 +93,16 @@ ApplicationWindow {
         if(materialized){
             engine.deployments=state.deployments
             engine.plans=state.plans||{}
-        }else{
-            previous=state
-            for(const id of Object.keys(metadata))metadata[id].approved=""
-            if(state)log("迁移","已保留旧草稿，请检查源码后重新编译和授权。")
         }
     }
     function prepare() {
         if(!initialized || loadFailed || !editing)return false
         try {
             if(!materialized) {
-                const entries=Catalog.migrate(projects,previous)
+                const entries=projects.map(p=>[{path:p.id+".cs",source:p.source}])
                 const error=files.initializeSources(projects.map(p=>p.id),entries)
                 if(error)throw Error(error)
                 materialized=true
-                previous=null
                 save()
             }
             const devices=Code.snapshot(win,true)
@@ -202,7 +196,7 @@ ApplicationWindow {
         try{
             const error=files.initialize(path,!persistent)
             if(error)throw Error(error)
-            const raw=persistent?storage.value("workspaceV3",storage.value("workspaceV2",storage.value("workspace","null"))):"null"
+            const raw=persistent?storage.value("workspaceV3","null"):"null"
             restoreWorkspace(JSON.parse(raw))
             initialized=true
             if(visible && editing)prepare()

@@ -10,10 +10,10 @@
 #define SrcDir         "..\out\Release"
 
 #ifndef AppVersion
-  #define AppVersion     "1.0.9"
+  #define AppVersion     "1.0.10"
 #endif
 #ifndef AppVersionNum
-  #define AppVersionNum  "1.0.9.0"
+  #define AppVersionNum  "1.0.10.0"
 #endif
 
 [Setup]
@@ -57,6 +57,12 @@ Name: "chs"; MessagesFile: "Languages\ChineseSimplified.isl"
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式:"
 Name: "autostart";   Description: "开机自动启动并收进系统托盘"; GroupDescription: "启动选项:"; Flags: unchecked
 
+[InstallDelete]
+Type: files; Name: "{app}\extensions\Microsoft.CodeAnalysis*.dll"
+Type: files; Name: "{app}\extensions\Humanizer.dll"
+Type: files; Name: "{app}\extensions\Microsoft.DiaSymReader.dll"
+Type: files; Name: "{app}\extensions\System.Composition.*.dll"
+
 [Files]
 Source: "{#SrcDir}\*"; DestDir: "{app}"; \
     Flags: ignoreversion recursesubdirs createallsubdirs; \
@@ -98,28 +104,6 @@ begin
       Exit;
     end;
   end;
-end;
-
-procedure StopRunningInstance();
-var
-  ResultCode: Integer;
-begin
-  Exec(ExpandConstant('{sys}\taskkill.exe'),
-       '/F /IM {#AppExeName}',
-       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(1000);
-end;
-
-function PrepareToInstall(var NeedsRestart: Boolean): String;
-begin
-  StopRunningInstance();
-  Result := '';
-end;
-
-function InitializeUninstall(): Boolean;
-begin
-  StopRunningInstance();
-  Result := True;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

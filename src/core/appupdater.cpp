@@ -15,7 +15,7 @@
 #include <QVersionNumber>
 
 #ifndef WORKBENCH_APP_VERSION
-#define WORKBENCH_APP_VERSION "1.0.9"
+#define WORKBENCH_APP_VERSION "1.0.10"
 #endif
 
 namespace {
@@ -39,7 +39,8 @@ AppUpdater::AppUpdater(const QString &settingsPath, const QString &currentVersio
     connect(&m_timeout, &QTimer::timeout, this, [this] {
         if (!m_reply) return;
         abortActive();
-        setState(QStringLiteral("error"), QStringLiteral("连接更新服务器超时"));
+        cleanupTempFile();
+        setState(QStringLiteral("error"), QStringLiteral("下载安装包超时，请重试"));
     });
     loadSettings();
 }
@@ -167,6 +168,15 @@ void AppUpdater::cancel()
 
 void AppUpdater::checkForUpdates(bool silent)
 {
+    abortActive();
+    cleanupTempFile();
+    m_latestVersion.clear();
+    m_publishedAt.clear();
+    m_releaseNotes.clear();
+    m_downloadUrl.clear();
+    m_expectedSha256.clear();
+    m_downloadedPath.clear();
+    emit releaseChanged();
     const QUrl url = resolveFeedUrl(m_feedUrl);
     if (!url.isValid()) {
         if (!silent)
@@ -179,8 +189,6 @@ void AppUpdater::checkForUpdates(bool silent)
         const QString repo = raw.mid(7).trimmed();
         fallbackUrl = QUrl(QStringLiteral("https://api.github.com/repos/") + repo + QStringLiteral("/releases/latest"));
     }
-    abortActive();
-    cleanupTempFile();
     setState(QStringLiteral("checking"), QStringLiteral("正在检查更新…"));
     fetchFeed(url, fallbackUrl, silent);
 }
@@ -193,7 +201,9 @@ void AppUpdater::fetchFeed(const QUrl &url, const QUrl &fallbackUrl, bool silent
     req.setRawHeader("Accept", "application/vnd.github+json, application/json");
 
     m_reply = m_nam.get(req);
-    m_timeout.start(15000);
+    QTimer::singleShot(15000, m_reply.data(), [this, reply=m_reply] {
+        if (reply && reply == m_reply) reply->abort();
+    });
     connect(m_reply, &QNetworkReply::finished, this, [this, url, fallbackUrl, silent] {
         m_timeout.stop();
         auto *r = m_reply.data();
@@ -207,12 +217,14 @@ void AppUpdater::fetchFeed(const QUrl &url, const QUrl &fallbackUrl, bool silent
         r->deleteLater();
 
         if (err != QNetworkReply::NoError || (httpStatus >= 400 && httpStatus != 0)) {
-            if (httpStatus == 404 && fallbackUrl.isValid()) {
+            if (fallbackUrl.isValid()) {
                 fetchFeed(fallbackUrl, {}, silent);
                 return;
             }
             if (silent) {
                 setState(QStringLiteral("idle"), {});
+            } else if (err == QNetworkReply::OperationCanceledError || err == QNetworkReply::TimeoutError) {
+                setState(QStringLiteral("error"), QStringLiteral("检查更新超时，请检查网络后重试"));
             } else if (httpStatus == 403) {
                 setState(QStringLiteral("error"), QStringLiteral("更新源拒绝访问或被限流 (HTTP 403)，请稍后重试或改用内网 latest.json 地址"));
             } else if (httpStatus == 404) {
@@ -251,20 +263,20 @@ void AppUpdater::parseManifest(const QByteArray &data, const QUrl &sourceUrl, bo
         notes = obj.value(QStringLiteral("body")).toString().trimmed();
         published = obj.value(QStringLiteral("published_at")).toString().left(10);
         const auto assets = obj.value(QStringLiteral("assets")).toArray();
-        QString fallbackExe;
+
         for (const auto &v : assets) {
             const auto a = v.toObject();
             const QString name = a.value(QStringLiteral("name")).toString();
             const QString dl = a.value(QStringLiteral("browser_download_url")).toString();
             if (name.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)) {
-                if (name.contains(QLatin1String("Setup"), Qt::CaseInsensitive)) {
-                    urlStr = dl;
-                    break;
-                }
-                if (fallbackExe.isEmpty()) fallbackExe = dl;
+                const bool setup = name.contains(QLatin1String("Setup"), Qt::CaseInsensitive);
+                if (!setup && !urlStr.isEmpty()) continue;
+                urlStr = dl;
+                const auto digest = a.value(QStringLiteral("digest")).toString().toLower();
+                sha256 = digest.startsWith(QLatin1String("sha256:")) ? digest.mid(7) : QString();
+                if (setup) break;
             }
         }
-        if (urlStr.isEmpty()) urlStr = fallbackExe;
     } else {
         // Standard latest.json manifest format
         version = cleanVersionString(obj.value(QStringLiteral("version")).toString());

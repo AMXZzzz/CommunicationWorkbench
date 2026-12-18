@@ -16,8 +16,6 @@
 
 现场工程 `project.json` 旁会生成 `project.Extensions/Workbench.code-workspace`。每个解决方案独立存放，包含 `工程名.sln`、`工程名/工程名.csproj`、`Workbench.SDK.dll` 和 `Workbench.g.cs`。开发者可在项目内创建文件夹、多个 .cs 文件、WPF XAML 或添加 NuGet 引用。请保留入口程序集名称和 SDK 引用。使用 Windows Forms 时可在项目中启用 UseWindowsForms。Qt 维护绑定文件、设备目录和工作区的 folders 列表，避免手工修改生成内容。
 
-旧版源码草稿在工程师首次打开时迁移，原始设置保留。已有同名工作区不会被覆盖。旧的自动启动标志和现场授权不会直接执行迁移后的代码，请逐项检查并重新编译、授权。
-
 | 操作 | 效果 |
 | --- | --- |
 | Ctrl+S | 保存到磁盘，正在运行的版本保持不变 |

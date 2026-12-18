@@ -35,14 +35,11 @@
 
 | Windows x64 | 适用场景 |
 | --- | --- |
-| [下载安装版 v1.0.9](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.9/CommunicationWorkbench-Setup-1.0.9.exe) | 长期部署，可选开机启动和托盘运行 |
-| [下载便携版 v1.0.9](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.9/CommunicationWorkbench-Windows-x64-1.0.9.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
+| [下载安装版 v1.0.10](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.10/CommunicationWorkbench-Setup-1.0.10.exe) | 长期部署，可选开机启动和托盘运行 |
+| [下载便携版 v1.0.10](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.10/CommunicationWorkbench-Windows-x64-1.0.10.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
 | [查看所有版本](https://github.com/AMXZzzz/CommunicationWorkbench/releases) | 查看变更说明、历史安装包和在线更新清单 |
 
 已有客户端可在 **系统设置 → 关于与更新 → 立即检查更新** 中升级。默认更新源为 `github:AMXZzzz/CommunicationWorkbench`。工厂内网可托管安装包和 `latest.json`，将清单中的 `url` 指向同一安装包的内网地址，保留对应的 SHA-256 和文件大小。
-
-> [!IMPORTANT]
-> **从 v1.0.8 升级且使用了 C# 扩展的用户**，请由工程师首次打开「扩展开发」迁移旧版源码草稿。核对源码和设备绑定后，重新启动需要的工程，并为操作员重新授权。旧版自动启动计划不会直接运行迁移后的代码。
 
 ## 现场快速上手
 
@@ -77,7 +74,7 @@
 
 ## 扩展开发
 
-v1.0.9 使用原生 VS Code 编辑和调试 C#。Qt 负责设备通讯、工程启停、授权与日志。一个现场工程可以同时运行多个独立的扩展解决方案，每个解决方案可包含多个文件夹和 `.cs` 文件。
+扩展开发使用原生 VS Code 编辑和调试 C#。Qt 负责设备通讯、工程启停、授权与日志。一个现场工程可以同时运行多个独立的扩展解决方案，每个解决方案可包含多个文件夹和 `.cs` 文件。
 
 1. 开发机安装 Windows x64 .NET SDK 10 或 11、桌面版 VS Code 和微软 C# 扩展 `ms-dotnettools.csharp`。运行已编译扩展的电脑需安装与 `extensions/Workbench.Host.runtimeconfig.json` 匹配的 .NET Desktop Runtime。
 2. 在 Qt 以工程师或管理员登录，点击 **头像 → 扩展开发** 或按 `Ctrl+Alt+D`。点击「安装 VS Code 插件」，再点「在 VS Code 中打开」。插件也可从安装目录的 `extensions/Workbench.vsix` 离线安装。
@@ -246,4 +243,5 @@ CommunicationWorkbench.exe --page mes --theme starry-town    # 启动直达指�
 - [C# 扩展开发与调试](docs/CSharp-Extensions.md)
 - [Qt 串口仿真对比](docs/Qt串口仿真对比.md)
 - [WebMaster 与 Qt 性能实测及原始数据](docs/WebMaster与Qt性能实测.md)
+- [v1.0.10 更新说明](docs/releases/1.0.10.txt)
 - [v1.0.9 更新说明](docs/releases/1.0.9.txt)

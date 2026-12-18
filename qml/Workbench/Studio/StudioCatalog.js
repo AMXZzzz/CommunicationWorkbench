@@ -56,29 +56,3 @@ function validId(id) {
 function entry(id){
     return "using Workbench.SDK;\n\nnamespace Workshop;\n\npublic sealed class "+id+" : Extension\n{\n    public override void OnStart()\n    {\n        Log.Info(\"工程已启动\");\n    }\n\n    public override void OnStop()\n    {\n        Log.Info(\"工程已停止\");\n    }\n}\n"
 }
-// Read old drafts once. Never write back to the legacy document tree.
-function migrate(projects,previous) {
-    const doc=previous?.documents
-    if(!doc) return projects.map((p,i)=>{
-        const source=previous?previous.drafts[i]:p.source
-        if(typeof source!=="string")throw Error("草稿已损坏")
-        return [{path:p.id+".cs",source}]
-    })
-    const paths=new Map(), entries=projects.map(()=>[])
-    for(const n of doc.nodes){
-        if(!entries[n.project] || paths.has(n.key))throw Error("文件树已损坏")
-        const parent=paths.get(n.parentKey)
-        if(!n.parentKey){
-            if(!n.folder || n.key!=="p"+n.project)throw Error("工程目录已损坏")
-            paths.set(n.key,{path:"",index:n.project})
-            continue
-        }
-        if(!parent || parent.index!==n.project || /[\\/]/.test(n.name))throw Error("文件目录已损坏")
-        const path=parent.path+n.name
-        const source=n.folder?"":doc.sources[n.key]
-        if(typeof source!=="string")throw Error("缺少源码 "+path)
-        entries[n.project].push({path,folder:n.folder,source})
-        paths.set(n.key,n.folder?{path:path+"/",index:n.project}:null)
-    }
-    return entries
-}

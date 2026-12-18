@@ -279,6 +279,7 @@ ApplicationWindow {
         if (!transientPreview) accessGate.restoreLoginHistory(workspace.journal.previousLogins())
         // Restore the operator's list even when all authorized tasks are stopped.
         if (!transientPreview && workspace.readableProject && projectStore
+                && studioSettings.value("workspaceV3","")!==""
                 && (String(studioSettings.value("runAtStartup",false))==="true"
                     || String(studioSettings.value("hasDelegatedTasks",false))==="true"))
             showStudio(true)

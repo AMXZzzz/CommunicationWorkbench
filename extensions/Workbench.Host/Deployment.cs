@@ -71,8 +71,6 @@ internal sealed class Deployment(string assembly) : AssemblyLoadContext
         var types = new Deployment(dll).LoadFromAssemblyPath(dll).GetTypes();
         var entries = types.Where(t => !t.IsAbstract && typeof(Extension).IsAssignableFrom(t)).ToArray();
         if (entries.Length==1) return entries[0];
-        if (entries.Length==0 && types.FirstOrDefault(t=>t.Name==input.Text("id") &&
-            t.GetMethod("OnStart",Type.EmptyTypes)!=null) is {} legacy) return legacy;
         throw new InvalidOperationException("每个工程需要一个继承 Workbench.SDK.Extension 的非抽象入口类");
     }
 

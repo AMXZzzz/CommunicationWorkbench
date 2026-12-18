@@ -68,12 +68,8 @@ TestCase {
         compare(session.updateDevices(devices),"")
         verifyBindings(false)
     }
-    function test_02_migration(){
-        const doc={nodes:[{key:"p0",folder:true,project:0},{key:"dir",name:"Folder",parentKey:"p0",project:0,folder:true},
-             {key:"src",name:"Entry.cs",parentKey:"dir",project:0,folder:false}],sources:{src:"class Entry{}"}}
-        const entries=Catalog.migrate([{id:"P"}],{documents:doc})
-        compare(entries[0][1].path,"Folder/Entry.cs")
-        compare(entries[0][1].source,"class Entry{}")
+    function test_02_templates(){
+        for(const p of Catalog.templates())verify(p.source.includes("class "+p.id+" : Extension"))
     }
     function test_03_new_project(){
         verify(!ui.addDraft("../invalid"))
