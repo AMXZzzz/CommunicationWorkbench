@@ -75,6 +75,11 @@ function stationHint(catalog,line,station,now) {
     if(current===null)return "状态读值已陈旧"
     return stationState(catalog,line,station,now)==="unknown"?"状态值 "+current+" 不在映射中":""
 }
+function booleanParameter(catalog,line,param){
+    const keys=(line.stations||[]).map(s=>s.paramBindings?.[param.id]).filter(Boolean)
+    if(param.variableKey)keys.push(param.variableKey)
+    return keys.length>0 && keys.every(key=>Bindings.rowFor(catalog,key)?.kind==="Bool")
+}
 function parameterReadback(catalog,line,param,now){
     if(!line)return {details:"",mixed:false,summary:"—"}
     const stations=line.stations||[], readings=[],unique=new Set()

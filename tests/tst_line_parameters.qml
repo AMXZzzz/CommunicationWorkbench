@@ -58,22 +58,43 @@ TestCase {
         for(const digit of value)keyClick(digit)
         compare(input.text,value)
     }
-    function test_parameter_columns_align() {
+    function test_parameter_cards(){
         const line=clone(flow.lines[0])
-        line.params.push({id:"width",name:"开始调宽设定值"})
+        for(let i=1;i<=4;i++)line.params.push({id:"p"+i,name:"调宽设定值"+i})
         flow.lines=[line]
         const win=windowType.createObject(null)
         try {
-            const field=findChild(win.contentItem,"field")
-            for(const width of [1280,480]){
+            const grid=findChild(win.contentItem,"fieldParamGrid_L")
+            for(const [width,count] of [[1280,4],[960,3],[700,2],[480,1]]){
                 win.width=width
-                waitForRendering(field)
-                for(const prefix of ["fieldParamInput_","fieldSendParam_","fieldParamReadback_"]){
-                    const a=findChild(field,prefix+"L_speed"),b=findChild(field,prefix+"L_width")
-                    verify(a.width>0)
-                    compare(a.mapToItem(field,0,0).x,b.mapToItem(field,0,0).x)
-                    compare(a.width,b.width)
+                tryCompare(grid,"columns",count)
+                waitForRendering(grid)
+                const first=grid.children[0]
+                for(let i=0;i<5;i++){
+                    const card=grid.children[i]
+                    compare(card.x,(i%count)*(first.width+grid.spacing))
+                    compare(card.y,Math.floor(i/count)*(first.height+grid.spacing))
+                    verify(card.x+card.width<=grid.width)
                 }
+            }
+        } finally {win.close();win.destroy();wait(20)}
+    }
+    function test_boolean_parameter(){
+        flow.rows=flow.rows.map(r=>r.key.endsWith("p")?Object.assign({},r,{kind:"Bool"}):r)
+        const win=windowType.createObject(null)
+        try {
+            const choice=findChild(win.contentItem,"fieldParamBool_L_speed")
+            const send=findChild(win.contentItem,"fieldSendParam_L_speed")
+            win.requestActivate();waitForRendering(send);tryVerify(()=>choice.visible && !send.enabled)
+            for(const index of [2,1]){
+                choice.activated(index)
+                tryCompare(send,"enabled",true)
+                compare(sent.length,0)
+                mouseClick(send)
+                compare(sent.length,2)
+                verify(sent.every(s=>s.value===String(index-1)))
+                sent.forEach(s=>s.receipt(""));sent=[]
+                tryCompare(choice,"currentIndex",0)
             }
         } finally {win.close();win.destroy();wait(20)}
     }

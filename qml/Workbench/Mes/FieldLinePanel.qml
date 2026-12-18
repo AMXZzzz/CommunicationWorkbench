@@ -75,34 +75,70 @@ ColumnLayout {
         ShellButton {objectName:"fieldConfigureParams_"+panel.line.id;theme:monitor.theme;visible:monitor.canConfigure;text:"配置参数"
             onClicked:monitor.configureLineParameters(panel.line.id)}
     }
-    Repeater {
-        id:paramRows;model:panel.line?.params || []
-        delegate:Card {
-            id:param;required property var modelData
-            Layout.fillWidth:true;Layout.leftMargin:panel.pad;Layout.rightMargin:panel.pad;Layout.topMargin:5;Layout.bottomMargin:5
-            implicitHeight:paramGrid.implicitHeight+16
-            GridLayout {
-                id:paramGrid;x:9;y:8;width:parent.width-18;columns:width>=520?4:2;columnSpacing:8;rowSpacing:5
-                Label {Layout.preferredWidth:paramGrid.columns===4?Math.min(210,Math.round(paramGrid.width*0.3)):110
-                    Layout.fillWidth:true;Layout.maximumWidth:Layout.preferredWidth;Layout.minimumWidth:0;elide:Text.ElideRight
-                    ToolTip.visible:truncated && nameHover.hovered;ToolTip.text:text;HoverHandler{id:nameHover}
-                    text:param.modelData.name+(param.modelData.unit?" ("+param.modelData.unit+")":"")}
-                VarInput {id:input;objectName:"fieldParamInput_"+panel.line.id+"_"+param.modelData.id
-                    Layout.fillWidth:true;Layout.minimumWidth:50;Layout.preferredWidth:135;Layout.maximumWidth:135
-                    enabled:monitor.canOperate;theme:monitor.theme;Accessible.name:param.modelData.name+"设定值";placeholderText:"新值"
-                    readonly property string draftKey:JSON.stringify([panel.line.id,param.modelData.id])
-                    text:monitor.parameterDrafts[draftKey] || ""
-                    onTextEdited:monitor.parameterDrafts=Object.assign({},monitor.parameterDrafts,{[draftKey]:text})}
-                ShellButton {objectName:"fieldSendParam_"+panel.line.id+"_"+param.modelData.id;theme:monitor.theme;text:"整线一键下发"
-                    primary:true;enabled:monitor.canOperate && !controller.pendingGroups && input.text.trim()!==""
-                    onClicked:monitor.perform(panel.line,null,"",param.modelData,input.text)}
-                Label {objectName:"fieldParamReadback_"+panel.line.id+"_"+param.modelData.id;Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:140;elide:Text.ElideRight;code:true
-                    readonly property var readback: {
-                        void monitor.readingRevision
-                        return Observations.parameterReadback(monitor.catalog,panel.line,param.modelData,monitor.sampleAt)
+    Grid {
+        id:cards;objectName:"fieldParamGrid_"+panel.line.id
+        Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:0
+        Layout.leftMargin:panel.pad;Layout.rightMargin:panel.pad;Layout.topMargin:5;Layout.bottomMargin:5
+        visible:paramRows.count>0
+        spacing:10
+        columns:Math.max(1,Math.min(4,paramRows.count,Math.floor((width+spacing)/(270+spacing))))
+        Repeater {
+            id:paramRows;model:panel.line?.params || []
+            delegate:Card {
+                id:param;required property var modelData
+                width:Math.floor((cards.width-(cards.columns-1)*cards.spacing)/cards.columns)
+                height:content.implicitHeight+20
+                readonly property string suffix:panel.line.id+"_"+modelData.id
+                readonly property bool isBool:Observations.booleanParameter(monitor.catalog,panel.line,modelData)
+                readonly property string draftKey:JSON.stringify([panel.line.id,modelData.id])
+                readonly property string draft:monitor.parameterDrafts[draftKey] || ""
+                function setDraft(value){
+                    monitor.parameterDrafts=Object.assign({},monitor.parameterDrafts,{[draftKey]:value})
+                }
+                ColumnLayout {
+                    id:content;x:12;y:10;width:parent.width-24;spacing:8
+                    RowLayout {
+                        Layout.fillWidth:true;spacing:8
+                        Label {
+                            Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideRight;font.bold:true
+                            text:param.modelData.name+(param.modelData.unit?" ("+param.modelData.unit+")":"")
+                            ToolTip.visible:truncated && nameHover.hovered;ToolTip.text:text;HoverHandler{id:nameHover}
+                        }
+                        Label {
+                            objectName:"fieldParamReadback_"+param.suffix
+                            Layout.maximumWidth:content.width*0.55;Layout.minimumWidth:0;elide:Text.ElideRight;code:true
+                            readonly property var readback: {
+                                void monitor.readingRevision
+                                return Observations.parameterReadback(monitor.catalog,panel.line,param.modelData,monitor.sampleAt)
+                            }
+                            text:"回读 "+readback.summary;color:readback.mixed?monitor.theme.amber:monitor.theme.ink
+                            ToolTip.visible:paramsHover.hovered && readback.details.length>0;ToolTip.text:readback.details;HoverHandler{id:paramsHover}
+                        }
                     }
-                    text:"回读 "+readback.summary;color:readback.mixed?monitor.theme.amber:monitor.theme.ink
-                    ToolTip.visible:paramsHover.hovered && readback.details.length>0;ToolTip.text:readback.details;HoverHandler{id:paramsHover}}
+                    RowLayout {
+                        Layout.fillWidth:true;spacing:8
+                        VarInput {
+                            objectName:"fieldParamInput_"+param.suffix;visible:!param.isBool
+                            Layout.fillWidth:true;Layout.minimumWidth:0
+                            enabled:monitor.canOperate;theme:monitor.theme;Accessible.name:param.modelData.name+"设定值"
+                            placeholderText:"新值";text:param.draft;onTextEdited:param.setDraft(text)
+                        }
+                        WorkbenchComboBox {
+                            objectName:"fieldParamBool_"+param.suffix;visible:param.isBool
+                            Layout.fillWidth:true;Layout.minimumWidth:0
+                            enabled:monitor.canOperate;theme:monitor.theme;Accessible.name:param.modelData.name+"设定值"
+                            model:["请选择","OFF","ON"]
+                            currentIndex:param.draft==="1"?2:param.draft==="0"?1:0
+                            onActivated:index=>param.setDraft(["","0","1"][index])
+                        }
+                        ShellButton {
+                            objectName:"fieldSendParam_"+param.suffix;theme:monitor.theme;text:"下发"
+                            Accessible.name:param.modelData.name+"整线下发";primary:true
+                            enabled:monitor.canOperate && !controller.pendingGroups && (param.isBool?["0","1"].includes(param.draft):param.draft.trim()!=="")
+                            onClicked:monitor.perform(panel.line,null,"",param.modelData,param.draft)
+                        }
+                    }
+                }
             }
         }
     }
