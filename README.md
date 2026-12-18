@@ -5,7 +5,7 @@
 <h1>通讯调试工具 · CommunicationWorkbench</h1>
 
 <p>
-  基于 <strong>Qt 6 / QML / C++17</strong> 构建的工业上位机多协议通讯调试与产线 MES 监控工作台
+  Windows 工业通讯与 MES 监控工作台，支持图形化配置和可选的 C# 扩展。
 </p>
 
 <p>
@@ -17,71 +17,103 @@
   </a>
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0ea5e9" alt="Windows x64" />
   <img src="https://img.shields.io/badge/Stack-Qt%206.10%2B%20%C2%B7%20C%2B%2B17-10b981" alt="Qt 6 C++17" />
-  <img src="https://img.shields.io/badge/Themes-33%20%E5%A5%97%E4%B8%BB%E9%A2%98-8b5cf6" alt="33 Themes" />
 </p>
 
 <p>
-  <a href="#-界面预览">界面预览</a> ·
-  <a href="#-核心特性">核心特性</a> ·
-  <a href="#-支持协议与寻址">支持协议</a> ·
-  <a href="#-性能实测">性能实测</a> ·
-  <a href="#-快速下载与在线更新">下载与更新</a> ·
-  <a href="#-本地构建">本地构建</a>
+  <a href="https://github.com/AMXZzzz/CommunicationWorkbench/releases/latest"><strong>下载 Windows x64</strong></a> ·
+  <a href="#现场快速上手">现场快速上手</a> ·
+  <a href="#扩展开发">扩展开发</a> ·
+  <a href="#支持协议与寻址">支持协议</a> ·
+  <a href="#本地构建">本地构建</a> ·
+  <a href="docs/使用说明.md">使用手册</a>
 </p>
 
-<br />
-
-<img src="docs/screenshots/mes-monitor.png" width="100%" alt="MES 产线监控主界面" />
-<sub><strong>MES 产线监控</strong> — 工艺流态势一览、整线参数一键下发、防呆状态提示与离散设备监控</sub>
-
+<img src="docs/screenshots/mes-monitor.png" width="100%" alt="MES 监控界面，按产线查看工站、设备状态和报警" />
 </div>
 
-<br />
+## 下载与更新
 
-## ✨ 核心特性
+| Windows x64 | 适用场景 |
+| --- | --- |
+| [下载安装版 v1.0.9](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.9/CommunicationWorkbench-Setup-1.0.9.exe) | 长期部署，可选开机启动和托盘运行 |
+| [下载便携版 v1.0.9](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.9/CommunicationWorkbench-Windows-x64-1.0.9.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
+| [查看所有版本](https://github.com/AMXZzzz/CommunicationWorkbench/releases) | 查看变更说明、历史安装包和在线更新清单 |
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>🔌 多协议工业内核与插件扩展</strong><br /><br />
-      <ul>
-        <li>内置 <strong>Modbus TCP / RTU / ASCII</strong>、<strong>松下 MEWTOCOL</strong>（兼容 <code>StringFp</code>）、<strong>西门子 S7-1200 / S7-200SMART</strong>、<strong>自由协议 TCP / 串口</strong></li>
-        <li>支持 <code>plugins/</code> 目录加载外部 C++ 动态协议插件（SDK 头文件见 <code>src/protocols/protocolplugin.h</code>）</li>
-        <li>RS-485 同一 COM 口多从站轮询共享与参数冲突拦截</li>
-      </ul>
-    </td>
-    <td width="50%" valign="top">
-      <strong>⚡ 高性能 C++ 增量模型与自愈</strong><br /><br />
-      <ul>
-        <li><code>VariableTableModel</code> 33 ms 帧合流增量刷新 + 变值微闪，内置 4,000 点数据模型和调度测试</li>
-        <li><code>LogBufferModel</code> 2,000 条环形缓冲 + 按天落盘（自动保留 30 天）</li>
-        <li>异常断线 <strong>5 → 10 → 20 → 40 → 60 s</strong> 指数退避重连、同 Key 并发读合并、脉冲复位重试与补发</li>
-      </ul>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>🛡️ ISA-101 工业人机防呆体验</strong><br /><br />
-      <ul>
-        <li>工艺拓扑机柜面板头栏 + 功能语义色点位，平时静默、仅报警时弹出脉冲徽章</li>
-        <li>禁用按钮悬停直出原因、冻结读数强防呆横幅、缺配引导直达目标工站与点位</li>
-        <li>内置 <strong>F1 十章交互式手册</strong>（随页面自动定位 + 全文检索）、关闭防误退托盘保护、单实例防双开与坏文件 <code>quarantine/</code> 一键隔离</li>
-      </ul>
-    </td>
-    <td width="50%" valign="top">
-      <strong>📱 手机浏览器、33 套主题与在线更新</strong><br /><br />
-      <ul>
-        <li>内置 HTTP 工作台，<code>ETag / 304</code> 500 ms 分区增量同步 + 手机底部 5 键导航 + <code>frpc</code> 托管 + <code>--serve</code> 无头后台模式</li>
-        <li>内置 <strong>33 套主题</strong>（20 纯色 + 13 二次元壁纸），支持导入本地图片自动取色并调节毛玻璃遮罩</li>
-        <li>内置 <strong>在线静默更新</strong>，支持 GitHub Releases 与内网 <code>latest.json</code>，下载自动校验 SHA-256 并重启升级</li>
-      </ul>
-    </td>
-  </tr>
-</table>
+已有客户端可在 **系统设置 → 关于与更新 → 立即检查更新** 中升级。默认更新源为 `github:AMXZzzz/CommunicationWorkbench`。工厂内网可托管安装包和 `latest.json`，将清单中的 `url` 指向同一安装包的内网地址，保留对应的 SHA-256 和文件大小。
 
----
+> [!IMPORTANT]
+> **从 v1.0.8 升级且使用了 C# 扩展的用户**，请由工程师首次打开「扩展开发」迁移旧版源码草稿。核对源码和设备绑定后，重新启动需要的工程，并为操作员重新授权。旧版自动启动计划不会直接运行迁移后的代码。
 
-## 🖼️ 界面预览
+## 现场快速上手
+
+启动后直接进入 MES 监控，默认用户拥有只读的员工权限。查看状态、配置设备和监控产线都无需安装 VS Code。首次配置时，点击左下角头像创建本机管理员，再按岗位分配账号。
+
+1. **设备管理** → 选择协议，填写设备地址和连接参数。TCP 的端口与站号分别填写，串口按设备设置选择 COM 口、波特率和校验方式。
+2. **变量配置** → 选择已有设备，录入地址、类型、读写权限和轮询周期。先核对读数、字节序与单位。离线时可预填写入值，重连后不会自动下发。
+3. **产线配置** → 拖动工站卡片排定工艺顺序，从设备管理和变量配置中选择绑定。按需设置控制点、报警规则、整线参数、KPI 和离散设备。
+4. **MES 监控** → 查看工站状态、离散设备和活动报警。冻结读数只暂停画面刷新。确认报警与设备复位是两项独立操作。按 `F1` 打开当前页面的操作说明。
+
+| Qt 本机角色 | 权限逐级增加 |
+| --- | --- |
+| 员工 | 只读查看监控、变量、报警、日志和运行中心 |
+| 操作员 | 连接设备、读写变量、控制产线、下发参数、确认报警、启停已授权扩展 |
+| 工程师 | 修改配置和系统设置、使用自由协议终端、开发扩展并授权 |
+| 管理员 | 创建账号、分配角色、重置密码和停用账号 |
+
+**交班时**，从头像菜单退出账号，并在运行中心核对后台任务。退出账号或关闭 VS Code 后，正式运行的扩展仍会继续执行。
+
+**浏览器访问**与 Qt 共用现场工程，访问口令和免登录设置独立于桌面账号。在「系统设置 → 浏览器访问」中配置监听地址并保存。本机访问可使用 `127.0.0.1`，手机或平板访问需选择可达的局域网地址。开放访问前请核对网页口令和访问范围。详见[浏览器工作台](docs/使用说明.md#浏览器工作台)。
+
+### 常用现场功能
+
+| 场景 | 使用方法 |
+| --- | --- |
+| 整线一键下发 | 为各工站绑定可写变量。下发后可逐站查看回执，部分失败时保留输入值，实际采集结果显示在「回读」中。 |
+| 串口总线与重连 | 同一 COM 口的多个从站轮流通讯，串口参数冲突时会提示。异常断线后会逐步延长重连间隔，人工断开后停止重试。 |
+| 故障追踪 | 在通讯日志中按级别、分类和内容筛选。在运行中心查看扩展任务及其操作记录，在变量详情查看最近一次成功写入的来源。 |
+| 画面与主题 | 在「界面外观」选择纯色或背景主题，也可以添加本地图片、调节透明度。夜班可锁定深色，按 `F11` 进入全屏。 |
+
+同一 Windows 用户只能运行一个工作台，桌面、托盘和 `--serve` 共用运行锁。切换现场工程前请先完全退出工作台。
+
+## 扩展开发
+
+v1.0.9 使用原生 VS Code 编辑和调试 C#。Qt 负责设备通讯、工程启停、授权与日志。一个现场工程可以同时运行多个独立的扩展解决方案，每个解决方案可包含多个文件夹和 `.cs` 文件。
+
+1. 开发机安装 Windows x64 .NET SDK 10 或 11、桌面版 VS Code 和微软 C# 扩展 `ms-dotnettools.csharp`。运行已编译扩展的电脑需安装与 `extensions/Workbench.Host.runtimeconfig.json` 匹配的 .NET Desktop Runtime。
+2. 在 Qt 以工程师或管理员登录，点击 **头像 → 扩展开发** 或按 `Ctrl+Alt+D`。点击「安装 VS Code 插件」，再点「在 VS Code 中打开」。插件也可从安装目录的 `extensions/Workbench.vsix` 离线安装。
+3. 在工作区的 C# 文件中输入 `Devices.` 查看当前设备和强类型变量。右键设备或变量选择「在 Qt 中定位」。Qt 会重新生成 `Workbench.g.cs` 及其注释，业务代码请写在自己的源文件中。
+4. 保存后点击 **启动**，修改运行中的工程后点击 **重启**。从 VS Code 发起操作时，回到 Qt 确认请求。只运行可信代码，扩展能读写实际设备。
+
+| 操作 | 工程行为 |
+| --- | --- |
+| 编译 | 生成 Release 版本，不启动工程，也不中断当前运行版本 |
+| 启动 | 首次运行或工程内源码变化时自动编译，未变化时校验并复用已有版本 |
+| 重启 | 先检查并按需编译，成功后切换版本。编译失败时原进程继续运行 |
+| 停止 | 停止该工程并清除其自动启动计划，其他工程继续运行 |
+
+正式工程启动成功后，工作台下次打开会自动恢复该版本。操作员只能在运行中心启动工程师已授权的版本。仅保存源文件不会改变现场运行版本，切换编译版本或更改设备绑定后需要重新审核。
+
+### 用两个工程验证扫码事件
+
+先启动内置「扫码追溯」工程，它已经订阅了 `扫码完成`。再新建一个扩展工程，用以下代码替换新工程的入口类并启动。这个示例只发送一条工程间事件，无需连接扫码枪。
+
+```csharp
+using Workbench.SDK;
+
+public sealed class SendBarcode : Extension
+{
+    public override void OnStart()
+    {
+        Events.Publish("扫码完成", "ABC123");
+    }
+}
+```
+
+在「扫码追溯」的输出中应看到 `收到条码 ABC123`。事件不保留历史，订阅方需先启动。验证后停止测试工程，避免工作台下次启动时重复发送。
+
+[查看 C# 开发指南](docs/CSharp-Extensions.md) · [变量读取与订阅示例](docs/CSharp-Extensions.md#读取和订阅) · [查看 SDK 源码](extensions/Workbench.SDK)
+
+## 界面预览
 
 <table>
   <tr>
@@ -97,33 +129,33 @@
   <tr>
     <td colspan="2" align="center">
       <img src="docs/screenshots/variables-theme.png" width="100%" alt="变量配置与二次元主题" /><br />
-      <sub><strong>变量配置与主题外观</strong> — 左侧设备树 + 中间 30 Hz 增量点表 + 右侧实时读写详情卡（演示主题：<code>sky-mirror-train</code>）</sub>
+      <sub><strong>变量配置与主题外观</strong> — 左侧设备树 + 中间 30 Hz 增量点表 + 右侧实时读写详情卡</sub>
     </td>
   </tr>
 </table>
 
 ---
 
-## 🔌 支持协议与寻址
+## 支持协议与寻址
 
 | 协议 ID | 传输介质 | 端点示例 | 点表地址示例 | 特性说明 |
 | :--- | :--- | :--- | :--- | :--- |
 | `modbus-tcp` | TCP / IP | `192.168.0.10:502` | `40001`、`holding:0`、`00001` | 事务号校验、ABCD/CDAB 等字节序切换 |
-| `modbus-rtu` / `modbus-ascii` | RS-485 / 串口 | `COM4 · 19200 8N1` | `40001`、`30001`、`00001` | 同串口多从站总线共享、冲突拦截 |
+| `modbus-rtu` / `modbus-ascii` | RS-485 串口或 TCP | `COM4 · 19200 8N1` | `40001`、`30001`、`00001` | 同串口多从站总线共享、冲突拦截 |
 | `panasonic-mewtocol` | TCP / 串口 | `192.168.0.90:9094` | `DT100`、`R100`、`WR0` | 兼容旧工程 `StringFp` 文本格式 |
-| `siemens-s7-1200` / `s7-200smart` | TCP / IP | `192.168.0.12:102` | `DB1.DBX0.0`、`DB1.DBW2`、`MW10` | 原生 ISO-on-TCP / S7 协议栈 |
+| `siemens-s7-1200` / `siemens-s7-200smart` | TCP / IP | `192.168.0.12:102` | `DB1.DBX0.0`、`DB1.DBW2`、`VW2` | 原生 ISO-on-TCP / S7 协议栈 |
 | `raw-tcp` / `raw-serial` | TCP / 串口 | `127.0.0.1:9100` | 自由协议收发 | HEX / ASCII 调试、扫码枪与称重仪表 |
 | 外部协议插件 | 自定义 | 放入 `plugins/` | 由插件定义 | C++ 插件接口见 [protocolplugin.h](src/protocols/protocolplugin.h) |
 
 ---
 
-## 📊 性能实测
+## 性能实测
 
 下表记录通讯调度迁入独立线程前的历史基准。两款程序在同一台 Windows 11 工作站测试，256 个点持续变化，轮询周期 200 ms。详见 [测试条件与原始数据](docs/WebMaster与Qt性能实测.md)。
 
 | 指标（4 台 × 64 点 · 全点持续变化） | Qt 桌面工作台 | .NET WebMaster | 表现对比 |
 | :--- | :---: | :---: | :--- |
-| **实际采集吞吐** | **1,093.7 点/秒** | 658.8 点/秒 | **+66%** 采集达成率 |
+| **实际采集吞吐** | **1,093.7 点/秒** | 658.8 点/秒 | 吞吐提高 **66%** |
 | **端到端刷新延迟（P50 / P95）** | **122 / 221 ms** | 182 / 387 ms | 延迟降低 **33% / 43%** |
 | **同地址两次应答间隔（P50 / P95）** | **230 / 283 ms** | 399 / 419 ms | 更贴近 200 ms 目标节拍 |
 | **应用 CPU 占用（逻辑核）** | **0.74 核** | 2.42 核 | 降低 **69%** |
@@ -133,11 +165,14 @@
 
 ---
 
-## 🏗️ 系统架构
+## 系统架构
 
 ```mermaid
 flowchart LR
     UI["Qt Quick 桌面"] --> S["WorkbenchSession<br/>工程配置 · 变量 · MES"]
+    Code["VS Code + Workbench 插件"] <-->|本机请求| Studio["Qt 扩展工程管理"]
+    Studio <-->|每个工程一个进程| Host["Workbench.Host + C# SDK"]
+    Studio <--> S
     HTTP["浏览器"] --> R["RemoteAccess / RemoteBridge"]
     R --> S
     S <--> M["workbench_models<br/>变量表与日志"]
@@ -159,37 +194,25 @@ flowchart LR
 
 ---
 
-## 🚀 快速下载与在线更新
+## 本地构建
 
-> [!TIP]
-> 前往 [**GitHub Releases**](https://github.com/AMXZzzz/CommunicationWorkbench/releases) 下载最新版本：
-> - **Windows 安装版（推荐）**：`CommunicationWorkbench-Setup-<版本>.exe`，支持一键安装、开机自启托盘与**后续在线静默升级**。
-> - **绿色便携版**：`CommunicationWorkbench-Windows-x64-<版本>.zip`，解压后直接运行 `CommunicationWorkbench.exe`。
+Windows x64 构建需要 MSVC、CMake 3.22+ 和 Qt 6.10+，包含 Quick、QuickControls2、Network、SerialPort、WebSockets、HttpServer、Widgets 和 Concurrent。默认会构建 C# 扩展宿主和 VS Code 插件，请安装 .NET SDK 10 或 11。制作安装包另需 Inno Setup 6。
 
-### 在线自动更新
-软件已默认内置更新源 `github:AMXZzzz/CommunicationWorkbench`，在「**系统设置 → 关于与更新**」点击 **立即检查更新** 即可自动检测、SHA-256 校验并一键静默升级（全程保留现场工程配置与日志）。
-- **无外网工厂内网**：将打包生成的 `Setup.exe` 与 `latest.json` 放至内网静态文件服务，把更新源地址改为 `http://<内网IP>/latest.json` 即可。
-
-### 手机与平板访问
-在「**系统设置 → 访问口令**」设置登录口令，再在「**系统设置 → 浏览器访问**」开启监听并将监听 IP 设为 `0.0.0.0`（默认端口 `64001`），手机连同一 WiFi 打开局域网地址即可实时监控与调试；支持配合同目录 `frpc.exe` 实现外网穿透。
-
----
-
-## 🛠️ 本地构建
-
-**环境要求**：Qt `6.10+`（`Quick`、`QuickControls2`、`Network`、`SerialPort`、`WebSockets`、`HttpServer`、`Widgets`、`Concurrent`）、CMake `3.22+`、Visual Studio（MSVC x64）、Inno Setup 6（仅打安装包需要）。
+仓库预设使用 Visual Studio 2026 和 `D:/Qt/6.11.1/msvc2022_64`。不同环境可使用下列命令，并将 Qt 路径替换为本机安装目录。
 
 ```powershell
 # 1. 配置与编译（含 C++、QML 和 HTTP 集成测试）
-cmake --preset qt-msvc-x64 -DWORKBENCH_BUILD_TESTS=ON
+cmake -S . -B build -A x64 -DQt6_ROOT="D:/Qt/6.11.1/msvc2022_64" -DWORKBENCH_BUILD_TESTS=ON
 cmake --build build --config Release --target deploy workbench_model_tests workbench_runtime_tests workbench_project_tests workbench_qml_tests workbench_remote_tests -- /m
 
 # 2. 运行回归，HTTP 用例会自动启动临时工程及 256 点 Modbus TCP 回环从站
 ctest --test-dir build -C Release --output-on-failure
 
 # 3. 打包 Windows 安装程序与在线更新清单 latest.json
-powershell -ExecutionPolicy Bypass -File .\installer\build-installer.ps1 -Version 1.0.0 -VersionNum 1.0.0.0
+powershell -ExecutionPolicy Bypass -File .\installer\build-installer.ps1
 ```
+
+构建结果位于 `out/Release`，安装包和更新清单位于 `out`。仅需 Qt 现场功能时，可在首次配置时添加 `-DWORKBENCH_CSHARP=OFF`。
 
 <details>
 <summary><strong>⌨️ 常用快捷键与命令行参数（点击展开）</strong></summary>
@@ -201,12 +224,13 @@ powershell -ExecutionPolicy Bypass -File .\installer\build-installer.ps1 -Versio
 | `Ctrl + 1..7` | 快速切换工作台 7 个主页面 |
 | `Ctrl + S` | 产线配置页保存草稿 / 其他页面立即持久化工程 |
 | `Ctrl + F` | 聚焦当前页面搜索框（设备 / 变量 / 日志） |
+| `Ctrl + Alt + D` | 打开扩展工程管理窗口（工程师或管理员） |
 | `F11` | 切换 / 退出全屏监控模式 |
 | `Alt + ← / →` | 页面历史后退 / 前进 |
 
 #### 命令行参数
 ```powershell
-CommunicationWorkbench.exe --project "D:\车间\一号线.json"   # 打开独立工程文件（支持多工程同时运行）
+CommunicationWorkbench.exe --project "D:\车间\一号线.json"   # 打开指定现场工程，同一 Windows 用户只启动一个工作台
 CommunicationWorkbench.exe --tray                            # 启动后直接最小化至系统托盘
 CommunicationWorkbench.exe --serve                           # 无窗口后台宿主模式（仅运行浏览器工作台）
 CommunicationWorkbench.exe --page mes --theme starry-town    # 启动直达指定页面与主题
@@ -216,7 +240,10 @@ CommunicationWorkbench.exe --page mes --theme starry-town    # 启动直达指�
 
 ---
 
-## 📖 文档
+## 文档
 
-- 完整功能与现场操作指南：[docs/使用说明.md](docs/使用说明.md)（软件内按 **`F1`** 随时查阅交互式手册）
-- 实测性能对比与原始数据：[docs/WebMaster与Qt性能实测.md](docs/WebMaster与Qt性能实测.md)
+- [现场操作与账号权限](docs/使用说明.md)
+- [C# 扩展开发与调试](docs/CSharp-Extensions.md)
+- [Qt 串口仿真对比](docs/Qt串口仿真对比.md)
+- [WebMaster 与 Qt 性能实测及原始数据](docs/WebMaster与Qt性能实测.md)
+- [v1.0.9 更新说明](docs/releases/1.0.9.txt)
