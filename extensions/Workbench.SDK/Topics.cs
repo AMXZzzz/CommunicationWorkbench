@@ -4,14 +4,14 @@ using System.Threading.Channels;
 
 namespace Workbench.SDK;
 
-/// <summary>跨工程的强类型事件。输入 Topics. 选择在 Qt「事件定义」中配置的事件。</summary>
+/// <summary>跨工程的强类型事件。输入 Topics. 选择在 Shared/Topics.cs 中声明的事件。</summary>
 /// <typeparam name="T">发布值和订阅回调共用的数据类型。</typeparam>
 public sealed class Topic<T>
 {
     /// <summary>各工程用来传递消息的事件名称。</summary>
     public string Name { get; }
 
-    /// <summary>按名称声明事件。推荐直接使用自动生成的 Topics 成员。</summary>
+    /// <summary>按名称声明事件。建议在 Shared/Topics.cs 中用 nameof 指定事件名。</summary>
     public Topic(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);

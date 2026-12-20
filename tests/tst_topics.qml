@@ -3,7 +3,8 @@ import QtQuick.Controls
 import QtTest
 import Workbench.Shell
 import "../qml/Workbench/Studio"
-import "../qml/Workbench/Studio/StudioCatalog.js" as Catalog
+import "../qml/Workbench/Studio/Bindings.js" as Code
+import Workbench.Editor
 
 TestCase {
     name:"ExtensionTopics"
@@ -21,6 +22,7 @@ TestCase {
         session.applyDocument({devices:[],variables:[],lines:[],templates:[]})
         session.workspaceReady=true
         verify(ui.prepare())
+        shared=ui.disk.root()+"/Shared/Topics.cs"
     }
     function messages(){
         const result=[]
@@ -40,49 +42,75 @@ TestCase {
         ui.engine.stop("Collector")
         tryVerify(()=>!ui.engine.workers.size)
     }
+    property string shared
+    property string original
+    ExtensionWorkspace {id:older}
     function test_01_catalog(){
-        const defaults=Catalog.defaultTopics()
-        compare(ui.topics,defaults)
-        const before=ui.engine.binding()
-        for(const name of ["","1abc","a b","扫码完成","class","Topics","ab;"]){
-            verify(!!ui.updateTopics(defaults.concat([{name,type:"int",note:""}])))
-        }
-        verify(!!ui.updateTopics([{name:"有效",type:"string> x",note:""}]))
-        compare(ui.engine.binding(),before)
-        const open=findChild(ui.contentItem,"editTopics")
-        verify(open.visible && open.enabled)
-        mouseClick(open)
-        const overlay=ui.Overlay.overlay
-        tryVerify(()=>!!findChild(overlay,"saveTopics")?.visible)
-        const save=findChild(overlay,"saveTopics")
-        mouseClick(findChild(overlay,"addTopic"))
-        mouseClick(save)
-        verify(save.visible)
-        tryVerify(()=>!!findChild(overlay,"topicName4"))
-        const field=findChild(overlay,"topicName4")
-        field.text="复检完成"
-        field.textEdited()
-        mouseClick(save)
-        tryVerify(()=>!save.visible)
-        compare(ui.topics[4].name,"复检完成")
-        verify(ui.engine.binding()!==before)
-        const hash=ui.engine.binding()
-        const rows=ui.topics.slice()
-        rows[4]={name:"复检完成",type:"string",note:"扫码 <A> & B\n</summary>\u2028class Injected {}"}
-        compare(ui.updateTopics(rows),"")
-        compare(ui.engine.binding(),hash)
-        for(const id of ["Collector","Traceability"]){
+        verify(!findChild(ui.contentItem,"editTopics"))
+        original=testDisk.read(shared)
+        verify(original.includes("Topic<string> 扫码完成 = new(nameof(扫码完成))"))
+        const source=original.trim().slice(0,-1)+
+            '    /// <summary>第二次检验</summary>\n    public static readonly Topic<string> 复检完成 = new(nameof(复检完成));\n}\n'
+        verify(testDisk.write(shared,source))
+        verify(ui.prepare())
+        compare(testDisk.read(shared),source)
+        for(const id of ["Collector","Traceability","MesReporter"]){
             const root=ui.disk.root()+"/"+id
-            const code=testDisk.read(root+"/Workbench.g.cs")
-            verify(code.includes("Topic<string> @扫码完成"))
-            verify(code.includes("事件「复检完成」 · string · 扫码 &lt;A&gt; &amp; B &lt;/summary&gt; class Injected {}"))
-            verify(code.includes('Topic<string> @复检完成 { get; } = new("复检完成")'))
+            verify(!testDisk.read(root+"/Workbench.g.cs").includes("class Topics"))
+            const project=testDisk.read(root+"/"+id+"/"+id+".csproj")
+            compare(project.split("../../Shared/Topics.cs").length,2)
             const xml=testDisk.read(root+"/Workbench.SDK.xml")
             verify(xml.includes("按接收顺序逐条等待异步回调"))
             verify(xml.includes("每帧触发一次"))
         }
-        ui.restoreWorkspace(JSON.parse(JSON.stringify({topics:rows,deployments:{}})))
-        compare(ui.engine.binding(),hash)
+        ui.openEventMonitor()
+        tryVerify(()=>ui.monitor.topics.includes("复检完成"),10000,messages())
+        const topic=ui.topics.find(t=>t.name==="复检完成")
+        compare(topic.note,"第二次检验")
+        compare(topic.type,"string")
+        verify(testDisk.write(shared,original))
+        tryVerify(()=>!ui.monitor.topics.includes("复检完成") && ui.monitor.topics.includes("扫码完成"),10000)
+        verify(testDisk.write(shared,source))
+        tryVerify(()=>ui.monitor.topics.includes("复检完成"),10000)
+        ui.resetMonitor()
+    }
+    function test_01_existing_definitions(){
+        compare(older.initialize("",true),"")
+        const rows=[{name:"上料完成",type:"byte[]",note:"<A> & B\n</summary>\u2028class Injected {}"}]
+        const path=older.root()+"/Shared/Topics.cs"
+        compare(older.initializeTopics(Code.initialTopics(rows)),"")
+        const code=testDisk.read(path)
+        verify(code.includes("Topic<byte[]> 上料完成 = new(nameof(上料完成))"))
+        verify(code.includes("&lt;A&gt; &amp; B &lt;/summary&gt; class Injected {}"))
+        verify(!code.includes("扫码完成"))
+        compare(older.initializeTopics("replacement"),"")
+        compare(testDisk.read(path),code)
+        verify(!Code.initialTopics([]).includes("Topic<"))
+        const invalid=rows.concat(rows)
+        let rejected=false
+        try{Code.initialTopics(invalid)}catch(e){rejected=true}
+        verify(rejected)
+    }
+    function test_01_export(){
+        const target=ui.disk.root()+"/.."
+        compare(ui.disk.exportSource("file:///"+target,"Collector"),"")
+        compare(testDisk.read(target+"/Collector/Shared/Topics.cs"),testDisk.read(shared))
+        const project=testDisk.read(target+"/Collector/Collector/Collector.csproj")
+        verify(project.includes('Include="../Shared/Topics.cs"'))
+        verify(!project.includes("../../Shared"))
+    }
+    function test_01_preserve_project(){
+        const path=ui.disk.root()+"/Collector/Collector/Collector.csproj"
+        const existing=testDisk.read(path).replace(/.*Shared\/Topics.cs.*\n/,"")
+            .replace("</Project>","  <!-- 自定义引用 -->\n</Project>")
+        verify(!existing.includes("Shared/Topics.cs"))
+        verify(testDisk.write(path,existing))
+        verify(ui.prepare())
+        const linked=testDisk.read(path)
+        verify(linked.includes("<!-- 自定义引用 -->"))
+        compare(linked.split("../../Shared/Topics.cs").length,2)
+        verify(ui.prepare())
+        compare(testDisk.read(path),linked)
     }
     function test_02_compile_time(){
         start('public class Bad:Extension {public override void OnStart(){Topics.扫码完成.Publish(123); Topics.未知.Publish("x");}}',"失败")
@@ -144,20 +172,35 @@ public sealed class Receiver : Extension
             pos=next
         }
         const hash=ui.engine.hashFor(0)
-        const rows=ui.topics.slice()
-        rows[0]=Object.assign({},rows[0],{note:"新说明"})
-        compare(ui.updateTopics(rows),"")
+        // Editing a source file does not alter the running version or its startup plan.
+        verify(testDisk.write(shared,original))
+        verify(ui.prepare())
         compare(ui.engine.hashFor(0),hash)
-        rows[0]=Object.assign({},rows[0],{type:"bool"})
-        verify(ui.updateTopics(rows).includes("停止"))
         stop()
         waitForLog("handler cancelled")
         compare(data().map(r=>r.state),["已中断","已中断","回调返回","回调异常","回调返回"])
         waitForLog("user stopped")
         verify(!messages().includes("begin/5"))
-        compare(ui.updateTopics(rows),"")
-        compare(ui.engine.hashFor(0),"")
-        compare(ui.updateTopics(Catalog.defaultTopics()),"")
+        compare(ui.engine.hashFor(0),hash)
+    }
+    function test_03_shared_rebuild(){
+        start('public sealed class Probe:Extension {public override void OnStart(){Log.Info(Topics.扫码完成.Name);}}')
+        const first=ui.engine.deployments.Collector
+        const worker=ui.engine.workers.get("Collector")
+        verify(testDisk.write(shared,"public class Broken {"))
+        ui.engine.restart(0)
+        tryVerify(()=>!ui.engine.builds.size,45000)
+        verify(ui.engine.workers.get("Collector")===worker)
+        compare(ui.engine.deployments.Collector.version,first.version)
+        verify(messages().includes("原版本继续运行"))
+        verify(testDisk.write(shared,original.replace("new(nameof(扫码完成))",'new("新条码")')))
+        ui.engine.restart(0)
+        tryVerify(()=>ui.engine.workers.get("Collector")!==worker && ui.engine.status("Collector")==="运行中",45000)
+        waitForLog("新条码")
+        verify(ui.engine.deployments.Collector.sourceHash!==first.sourceHash)
+        verify(ui.engine.deployments.Collector.version!==first.version)
+        stop()
+        verify(testDisk.write(shared,original))
     }
     function test_04_capacity(){
         start(`

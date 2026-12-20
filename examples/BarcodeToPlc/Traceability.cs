@@ -10,6 +10,7 @@ public sealed class Traceability : Extension
     /// <summary>订阅「扫码完成」，工程停止时自动解除。</summary>
     public override void OnStart()
     {
+        // 订阅 Shared/Topics.cs 中的事件，收到 Collector 发布的条码后调用 OnBarcode。
         Topics.扫码完成.Subscribe(OnBarcode);
         var plc = Devices.GetAll().SingleOrDefault(d => d.Name == "测试PLC");
         target = plc?.Variables.SingleOrDefault(p => p.Name == "条码") as Variable<string>;
@@ -19,7 +20,7 @@ public sealed class Traceability : Extension
             Log.Warn("仅记录条码。请在测试PLC下配置可读写的 String 变量「条码」，再重启扫码追溯。");
             return;
         }
-        Log.Info($"已订阅「扫码完成」，写入测试PLC.条码 {target.Address} 后回读核对。");
+        Log.Info($"已订阅「{Topics.扫码完成.Name}」，写入测试PLC.条码 {target.Address} 后回读核对。");
     }
 
     /// <summary>SDK 等上一条处理结束后再传入下一条，连续扫码时写入和回读不会交错。</summary>

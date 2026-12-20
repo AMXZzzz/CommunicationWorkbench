@@ -10,15 +10,15 @@ const {Analyzer,buildGraph}=require(path.join(folder,'eventIndex.js'))
 const catalog=`
 global using System;
 global using System.Threading.Tasks;
-global using static Workbench.Generated.Catalog;
-namespace Workbench.Generated;
-public static class Catalog {
-    public static class Topics {
-        /// <summary>一帧 &amp; 一次通知</summary>
-        public static global::Workbench.SDK.Topic<string> @扫码完成 {get;} = new("扫码完成");
-        public static global::Workbench.SDK.Topic<string> @扫码完成2 {get;} = new("扫码完成2");
-    }
+global using Workshop;`
+const shared=`using Workbench.SDK;
+namespace Workshop;
+public static class Topics {
+    /// <summary>一帧 &amp; 一次通知</summary>
+    public static readonly Topic<string> 扫码完成 = new(nameof(扫码完成));
+    public static Topic<string> 扫码完成2 {get;} = new("扫码完成2");
 }`
+let savedShared=shared
 const fixture=id=>fs.readFileSync(path.join(__dirname,'../examples/BarcodeToPlc',id+'.cs'),'utf8')
 const sol=id=>path.join(__dirname,'test-workspace',id)
 const file=fsPath=>({fsPath,scheme:'file'})
@@ -35,9 +35,10 @@ async function analyzerChecks(){
     try{
         const data=await client.analyze({
             'Workbench.g.cs':catalog,
+            'Shared/Topics.cs':shared,
             'Main.cs':`
 using Workbench.SDK;
-using T = Workbench.Generated.Catalog.Topics;
+using T = Workshop.Topics;
 partial class Producer {
     public void Send() {
         // Topics.扫码完成.Publish("ignore");
@@ -88,6 +89,7 @@ async function editorChecks(compact){
         findFiles:async pattern=>sourceUris().filter(u=>u.fsPath.startsWith(pattern.base.uri.fsPath+path.sep)
             && !u.fsPath.endsWith('Workbench.g.cs')),
         fs:{readFile:async uri=>{
+            if(uri.fsPath===sol('Shared/Topics.cs'))return Buffer.from(savedShared)
             const root=[...solutions.keys()].find(dir=>uri.fsPath.startsWith(dir+path.sep))
             return Buffer.from(solutions.get(root)[path.relative(root,uri.fsPath)])
         }},
@@ -110,6 +112,7 @@ async function editorChecks(compact){
     require('node:vm').compileFunction(fs.readFileSync(fileName,'utf8'),['module','require'],{filename:fileName})(
         mod,id=>id==='vscode'?api:extensionRequire(id))
     const context={subscriptions:[]}
+    assert.equal(mod.exports.solutionDir({uri:file(sol('Shared'))}),undefined)
     assert.equal(mod.exports.solutionDir(fakeFolders[0]),sol('Collector'))
     assert.equal(mod.exports.solutionDir({uri:file(path.join(sol('Collector'),'Models'))}),undefined)
     assert.equal(mod.exports.solutionDir({uri:file(path.join(sol('Collector'),'Collector','Models'))}),undefined)
@@ -127,11 +130,25 @@ async function editorChecks(compact){
         if(messages.length)throw messages[0]
         assert.equal(tree.length,2)
         assert(scan().tooltip.includes('一帧 & 一次通知'))
-        const defs=solutions.get(sol('Traceability'))
-        defs['Workbench.g.cs']=catalog.replace('一帧','刷新')
-        callbacks.catalog(file(path.join(sol('Traceability'),'Workbench.g.cs')))
+        const declaration={uri:file(sol('Shared/Topics.cs')),isDirty:false,languageId:'csharp',lineCount:10}
+        savedShared=shared.replace('一帧','刷新')
+        callbacks.disk(declaration.uri)
         await until(()=>scan().tooltip.includes('刷新'))
-        defs['Workbench.g.cs']=catalog
+        await links.openTopics('扫码完成')
+        const jump=jumps.pop()
+        assert.equal(jump.uri.fsPath,declaration.uri.fsPath)
+        assert.equal(links.nameAt({document:declaration,selection:{active:jump.selection}}),'扫码完成')
+        assert.deepEqual(provider.provideCodeLenses(declaration).slice(0,2).map(l=>l.command.title),['1 个发布方','1 个订阅方'])
+        declaration.isDirty=true
+        declaration.getText=()=>shared.replace('nameof(扫码完成)','"临时条码"')
+        workspace.textDocuments.push(declaration)
+        callbacks.edit({document:declaration,contentChanges:[{}]})
+        await until(()=>!scan() && tree.some(t=>t.label==='临时条码' && t.children.length===2))
+        savedShared=shared
+        declaration.isDirty=false
+        callbacks.close(declaration)
+        await until(()=>scan()?.tooltip.includes('一帧'))
+        callbacks.catalog(file(path.join(sol('Traceability'),'Workbench.g.cs')))
         assert.equal(scan().description,'[string]  1 个发布方 · 1 个订阅方')
         const [pub,sub]=scan().children
         assert.equal(pub.label,'发布  Collector.OnScan')

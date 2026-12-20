@@ -29,14 +29,15 @@ public sealed class Collector : Extension
 #endif
         scanner.FrameReceived += OnScan;
         await scanner.StartAsync();
-        Log.Info("扫码枪已就绪，每帧发布一次「扫码完成」。");
+        Log.Info($"扫码枪已就绪，每帧发布一次「{Topics.扫码完成.Name}」。");
     }
 
     /// <summary>Qt 已按 0D 0A 分帧，相同的条码连续扫两次也会发布两次。</summary>
     private void OnScan(string barcode)
     {
         if (string.IsNullOrWhiteSpace(barcode)) return;
+        // 事件在 Shared/Topics.cs 声明，Traceability 订阅同一条码事件。
         Topics.扫码完成.Publish(barcode);
-        Log.Info($"已发布「扫码完成」 {barcode}");
+        Log.Info($"已发布「{Topics.扫码完成.Name}」 {barcode}");
     }
 }

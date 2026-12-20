@@ -27,8 +27,8 @@ TestCase {
     function test_01_catalog() {
         const base=ui.disk.root()
         const folders=JSON.parse(testDisk.read(base+"/Workbench.code-workspace")).folders
-        compare(folders.length,3)
-        compare(folders.map(f=>f.path),ui.projects.map(p=>p.id+"/"+p.id))
+        compare(folders.length,4)
+        compare(folders.map(f=>f.path),ui.projects.map(p=>p.id+"/"+p.id).concat(["Shared"]))
         const generated=testDisk.read(base+"/Collector/Workbench.g.cs")
         verify(generated.includes("Variable<short> @速度"))
         verify(generated.includes("Variable<float> @温度"))
@@ -145,6 +145,7 @@ TestCase {
     function test_03_new_project(){
         verify(!ui.addDraft("../invalid"))
         verify(!ui.addDraft("CON"))
+        verify(!ui.addDraft("shared"))
         verify(ui.addDraft("Inspection"))
         verify(!ui.addDraft("inspection"))
         const path=ui.disk.root()+"/Inspection/Inspection/Main.cs"
@@ -160,8 +161,10 @@ TestCase {
         verify(testDisk.read(docs).includes("打开自由协议通道"))
         compare(testDisk.read(path),"// external edit")
         const folders=JSON.parse(testDisk.read(ui.disk.root()+"/Workbench.code-workspace")).folders
-        compare(folders.length,4)
+        compare(folders.length,5)
         compare(folders[3].path,"Inspection/Inspection")
+        compare(folders[4].path,"Shared")
+        verify(testDisk.read(ui.disk.root()+"/Inspection/Inspection/Inspection.csproj").includes("../../Shared/Topics.cs"))
         verify(testDisk.read(ui.disk.root()+"/Workbench.g.slnx").includes('Path="Inspection/Inspection/Inspection.csproj"'))
     }
     function test_04_async_editor(){

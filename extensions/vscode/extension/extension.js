@@ -4,7 +4,7 @@ const net = require('node:net')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const crypto = require('node:crypto')
-const {registerEvents,solutionDir} = require('./eventLinks')
+const {registerEvents,solutionDir,isShared} = require('./eventLinks')
 const {window, workspace, commands} = vscode
 const prefix = 'workbenchQt.'
 const exclude = '**/{bin,obj,.git}/**'
@@ -132,6 +132,7 @@ async function activate(context){
     async function run(action,item){
         if(action==='refresh')return Promise.all([refresh(),links.refresh()])
         if(action==='registration')return links.registration(item?.site)
+        if(action==='openTopics')return links.openTopics(typeof item==='string'?item:item?.label)
         if(action==='new')return send('new')
         if(action==='monitorEvents'){
             const topic=item?.contextValue==='eventGroup'?'':item?.contextValue==='topic'?item.label:
@@ -170,7 +171,7 @@ async function activate(context){
         if(action==='export')return send('export',id)
         if(['build','start','restart','debug'].includes(action)){
             for(const doc of workspace.textDocuments){
-                if(doc.isDirty && workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath===folder.uri.fsPath && !(await doc.save()))
+                if(doc.isDirty && (isShared(doc.uri) || workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath===folder.uri.fsPath) && !(await doc.save()))
                     throw Error('请先保存 '+doc.fileName)
             }
         }

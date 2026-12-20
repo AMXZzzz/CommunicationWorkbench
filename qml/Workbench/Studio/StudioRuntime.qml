@@ -46,9 +46,10 @@ QtObject {
         plans=next
         plansChangedByUser()
     }
-    // Authorizations and startup plans are bound to the SDK contract as well as the device map.
+    // Shared/Topics.cs is source code, covered by the compiled version and source hash.
+    // Saving a draft must not change a running deployment or authorize a new one.
     function lineBinding() {return compiler.fingerprint({lines:Code.lineSchema(workspace.lineRecords)})}
-    function binding() {return compiler.fingerprint({sdk:"2.2",lines:lineBinding(),schema:Code.schema(Code.snapshot(studio)),topics:Code.topicSchema(studio.topics)})}
+    function binding() {return compiler.fingerprint({sdk:"2.2",lines:lineBinding(),schema:Code.schema(Code.snapshot(studio))})}
     function hashFor(index) {
         const d=deployments[studio.projects[index].id]
         return d && d.binding===binding() ? compiler.fingerprint({version:d.version,binding:d.binding}) : ""

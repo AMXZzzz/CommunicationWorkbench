@@ -74,6 +74,7 @@ function buildGraph(results){
         for(const def of definitions){
             const topic=topicFor(def.name)
             topic.note=def.note
+            topic.declaration=def.declaration
             topic.types.add(def.type)
         }
         for(const site of sites){

@@ -7,14 +7,6 @@ function identifier(label) {
     return /^[0-9]/.test(name) || keywords.has(name) ? "_" + name : name || "_"
 }
 const topicTypes = ["string","bool","int","short","ushort","uint","long","ulong","float","double","decimal","byte[]"]
-function defaultTopics() {
-    return [
-        {name:"扫码完成",type:"string",note:"扫码枪收到的一帧完整条码，连续扫描相同条码也逐次发布。"},
-        {name:"产品到位",type:"bool",note:"产品到位时为 true，离开时为 false。"},
-        {name:"检测完成",type:"int",note:"检测工位返回的结果码。"},
-        {name:"工单切换",type:"string",note:"当前启用的工单号。"}
-    ]
-}
 function topicProblem(rows) {
     if(!Array.isArray(rows))return "事件定义格式错误"
     const seen=new Set()
@@ -59,7 +51,7 @@ function templates() {
 
 function validId(id) {
     return typeof id==="string" && /^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(id)
-        && !/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]|__proto__|prototype|constructor|Extensions_)$/i.test(id)
+        && !/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]|__proto__|prototype|constructor|Extensions_|Shared)$/i.test(id)
 }
 function entry(id){
     return "using Workbench.SDK;\n\nnamespace Workshop;\n\npublic sealed class "+id+" : Extension\n{\n    public override void OnStart()\n    {\n        Log.Info(\"工程已启动\");\n    }\n\n    public override void OnStop()\n    {\n        Log.Info(\"工程已停止\");\n    }\n}\n"

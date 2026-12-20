@@ -3,7 +3,7 @@
   "displayName": "通讯调试工具 · Workbench",
   "description": "管理本机 Qt 扩展工程，查看设备、变量与事件，编译和调试 C# 扩展。",
   "publisher": "communication-workbench",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "engines": {
     "vscode": "^1.90.0"
   },
@@ -28,6 +28,13 @@
   },
   "contributes": {
     "commands": [
+      {
+        "command": "workbenchQt.openTopics",
+        "title": "打开事件定义 (Shared/Topics.cs)",
+        "category": "通讯调试工具",
+        "enablement": "workbenchQt.active",
+        "icon": "$(go-to-file)"
+      },
       {
         "command": "workbenchQt.refresh",
         "title": "刷新工程、设备和事件",
@@ -160,6 +167,11 @@
         }
       ],
       "view/item/context": [
+        {
+          "command": "workbenchQt.openTopics",
+          "when": "view == workbenchQt.projects && viewItem =~ /^(eventGroup|topic)$/",
+          "group": "inline@2"
+        },
         {
           "command": "workbenchQt.monitorEvents",
           "when": "view == workbenchQt.projects && viewItem =~ /^(eventGroup|topic)$/",

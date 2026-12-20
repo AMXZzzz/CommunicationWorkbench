@@ -9,6 +9,9 @@ const ignored=file=>/(^|[\\/])(bin|obj|\.git|\.vs|\.vscode)[\\/]/i.test(file)
 const range=pos=>new vscode.Range(pos.line,pos.column,pos.line,pos.column+pos.length)
 const caption=site=>roles[site.role]+'  '+(site.method||site.project)
 const details=(site,pos)=>path.join(site.project,pos.file)+':'+(pos.line+1)
+const shared='Shared/Topics.cs'
+const sharedPath=()=>path.join(path.dirname(workspace.workspaceFile.fsPath),shared)
+const isShared=uri=>uri?.scheme==='file' && path.relative(sharedPath(),uri.fsPath)===''
 
 // Explorer normally opens <id>/<id>. Showing solution files opens <id> instead.
 function solutionDir(folder){
@@ -16,7 +19,7 @@ function solutionDir(folder){
     const root=path.dirname(workspace.workspaceFile.fsPath)
     const base=folder.uri.fsPath
     const parent=path.dirname(base)
-    if(parent===root)return base
+    if(parent===root && path.basename(base).toLowerCase()!=='shared')return base
     if(path.dirname(parent)===root && path.basename(base)===path.basename(parent))return parent
 }
 
@@ -26,6 +29,7 @@ async function diskSources(folder){
     const paths=new Map(files.map(uri=>[path.relative(base,uri.fsPath),uri]))
     // Roslyn identifies the generated catalog by this logical filename.
     paths.set('Workbench.g.cs',vscode.Uri.file(path.join(solutionDir(folder),'Workbench.g.cs')))
+    paths.set(shared,vscode.Uri.file(sharedPath()))
     const text=Object.create(null)
     for(const rel of [...paths.keys()].sort()){
         if(ignored(rel) || rel.startsWith('..'+path.sep) || path.isAbsolute(rel))continue
@@ -63,6 +67,8 @@ function registerEvents(context,folders,tree,changed,report){
             const item=tree(topic.name,'topic',topic.types.size>1?'warning':'radio-tower',
                 '['+types+']  '+(children.length?counts:'未使用'),children)
             item.id='workbench.topic.'+topic.name
+            if(topic.declaration && !children.length)
+                item.command={command:'workbenchQt.openTopics',title:'打开事件定义',arguments:[item.label]}
             item.tooltip=(topic.note||topic.name)+'\n'+counts+(topic.types.size>1?'\n收发类型不一致，请检查 '+types:'')
             return item
         })
@@ -70,7 +76,7 @@ function registerEvents(context,folders,tree,changed,report){
         lenses.fire()
     }
 
-    // Edits only invalidate the enclosing solution. Keep the last good index visible
+    // Shared edits invalidate every solution. Keep the last good index visible
     // until analysis completes and discard results superseded by a newer edit.
     async function flush(){
         if(active || disposed)return
@@ -86,6 +92,7 @@ function registerEvents(context,folders,tree,changed,report){
                 const files={...await snapshots.get(base)}
                 for(const doc of workspace.textDocuments){
                     if(!doc.isDirty || doc.languageId!=='csharp' || doc.uri.scheme!=='file')continue
+                    if(isShared(doc.uri)){files[shared]=doc.getText();continue}
                     if(workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath!==base)continue
                     const rel=path.relative(base,doc.uri.fsPath)
                     if(!ignored(rel) && /\.cs$/i.test(rel))files[rel]=doc.getText()
@@ -105,6 +112,13 @@ function registerEvents(context,folders,tree,changed,report){
         }
     }
     function schedule(uri,fromEditor=false){
+        if(isShared(uri)){
+            if(!fromEditor)snapshots.clear()
+            for(const folder of folders())pending.add(folder.uri.fsPath)
+            clearTimeout(timer)
+            timer=setTimeout(flush,350)
+            return
+        }
         const containing=workspace.getWorkspaceFolder(uri)
         const folder=folders().find(f=>f.uri.fsPath===containing?.uri.fsPath ||
             path.join(solutionDir(f),'Workbench.g.cs')===uri.fsPath)
@@ -125,7 +139,10 @@ function registerEvents(context,folders,tree,changed,report){
     function provideCodeLenses(doc){
         const list=[]
         const seen=new Set()
-        for(const site of graph.files.get(doc.uri.fsPath)||[]){
+        const sites=isShared(doc.uri)
+            ? [...graph.topics.values()].filter(t=>t.declaration).map(t=>({name:t.name,call:t.declaration}))
+            : graph.files.get(doc.uri.fsPath)||[]
+        for(const site of sites){
             const key=site.call.line+'|'+site.name
             if(seen.has(key) || site.call.line>=doc.lineCount)continue
             seen.add(key)
@@ -164,6 +181,8 @@ function registerEvents(context,folders,tree,changed,report){
     function nameAt(editor){
         if(!editor)return
         const {document,selection}=editor
+        if(isShared(document.uri))
+            return [...graph.topics.values()].find(t=>t.declaration?.line===selection.active.line)?.name
         const sites=graph.files.get(document.uri.fsPath)||[]
         const hits=sites.filter(s=>selection.active.line>=s.call.line && selection.active.line<=s.endLine)
         return hits.sort((a,b)=>Math.abs(a.call.column-selection.active.character)-Math.abs(b.call.column-selection.active.character))[0]?.name
@@ -186,6 +205,10 @@ function registerEvents(context,folders,tree,changed,report){
         commands.registerCommand('workbenchQt.openEvent',site=>open(site).catch(report)),
         commands.registerCommand('workbenchQt.eventOwners',(name,role)=>owners(name,role).catch(report)),
         {dispose:()=>{disposed=true;clearTimeout(timer)}})
-    return {refresh,owners,nameAt,has:name=>graph.topics.has(name),registration:site=>open(site,true)}
+    async function openTopics(name){
+        const pos=graph.topics.get(name)?.declaration
+        return window.showTextDocument(vscode.Uri.file(sharedPath()),{preview:false,selection:pos?range(pos):undefined})
+    }
+    return {refresh,owners,nameAt,openTopics,has:name=>graph.topics.has(name),registration:site=>open(site,true)}
 }
-module.exports={registerEvents,solutionDir}
+module.exports={registerEvents,solutionDir,isShared}

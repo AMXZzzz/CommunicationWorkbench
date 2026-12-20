@@ -18,7 +18,9 @@ ApplicationWindow {
     readonly property string path:workspace.projectStore?.filePath || ""
     readonly property var devices:Catalog.entries(workspace.devicesData,true)
     property var projects:Catalog.templates()
-    property var topics:Catalog.defaultTopics()
+    property var topics:[]
+    property bool sharedReady:false
+    property var pendingTopics:null
     property var metadata:({})
     property bool loadFailed:false
     property bool initialized:false
@@ -69,6 +71,7 @@ ApplicationWindow {
     onMonitorUserChanged:if(initialized)resetMonitor()
     ExtensionWorkspace {
         id:files
+        onTopicsRead:rows=>win.topics=rows
         onRequested:(ticket,data)=>win.request(ticket,data)
         onMessage:text=>win.log("VS Code",text)
         onCodeFinished:error=>{
@@ -102,7 +105,9 @@ ApplicationWindow {
     }
     function save() {
         if(!persistent || !materialized || loadFailed)return
-        storage.setValue("workspaceV3",JSON.stringify({custom:projects.slice(3).map(p=>p.id),topics,metadata,plans:engine.plans,deployments:engine.deployments}))
+        const state={custom:projects.slice(3).map(p=>p.id),metadata,plans:engine.plans,deployments:engine.deployments,sharedReady}
+        if(!sharedReady && pendingTopics!==null)state.topics=pendingTopics
+        storage.setValue("workspaceV3",JSON.stringify(state))
         storage.setValue("runAtStartup",Object.keys(engine.plans).length>0)
         storage.setValue("hasDelegatedTasks",projects.some((p,i)=>!!info(i).approved))
         storage.sync()
@@ -115,36 +120,14 @@ ApplicationWindow {
             if(!Catalog.validId(p.id)||names.has(p.id.toLowerCase()))throw Error("无效工程名 "+p.id)
             names.add(p.id.toLowerCase())
         }
-        const definitions=state?.topics ?? Catalog.defaultTopics()
-        const problem=Catalog.topicProblem(definitions)
-        if(problem)throw Error(problem)
-        topics=definitions
+        sharedReady=!!state?.sharedReady
+        pendingTopics=sharedReady?null:state?.topics??null
         metadata=state?.metadata||{}
         materialized=!!state?.deployments
         if(materialized){
             engine.deployments=state.deployments
             engine.plans=state.plans||{}
         }
-    }
-    function updateTopics(rows) {
-        if(!editing || !initialized || loadFailed)return "无法编辑事件定义"
-        const problem=Catalog.topicProblem(rows)
-        if(problem)return problem
-        const previous=topics
-        const changed=JSON.stringify(Code.topicSchema(previous))!==JSON.stringify(Code.topicSchema(rows))
-        if(changed && engine.builds.size)return "请在编译完成后保存事件定义"
-        if(engine.workers.size && previous.some(t=>!rows.some(r=>t.name===r.name && t.type===r.type)))
-            return "改名、删除或变更类型前，请先停止正在运行的扩展"
-        if(!materialized && !prepare())return "请先检查工作区错误"
-        topics=rows.map(t=>({name:t.name,type:t.type,note:t.note}))
-        if(!prepare()){
-            topics=previous
-            prepare()
-            return "生成事件目录失败，请查看扩展日志"
-        }
-        save()
-        log("事件",changed?"事件定义已同步，请重新编译工程并按需授权":"事件说明已同步到 VS Code")
-        return ""
     }
     function prepare() {
         refreshTimer.stop()
@@ -184,11 +167,19 @@ ApplicationWindow {
                 materialized=true
                 save()
             }
+            if(!sharedReady){
+                const seed=pendingTopics===null?"":Code.initialTopics(pendingTopics)
+                const error=files.initializeTopics(seed)
+                if(error)throw Error(error)
+                pendingTopics=null
+                sharedReady=true
+                save()
+            }
             const devices=Code.snapshot(win,true)
             const catalog=devices.map(d=>({id:d.id,name:d.name,alias:d.alias,protocol:d.protocol,
                     points:d.points.map(p=>({key:p.key,name:p.name,alias:p.alias,kind:p.kind,access:p.access,address:p.address,decimals:p.decimals}))}))
             const descriptions=projects.map((p,i)=>({id:p.id,name:info(i).name,purpose:info(i).purpose}))
-            const error=files.refresh(projects.map(p=>p.id),Code.generate(devices,descriptions,workspace.lineRecords,topics),catalog)
+            const error=files.refresh(projects.map(p=>p.id),Code.generate(devices,descriptions,workspace.lineRecords),catalog)
             if(error)throw Error(error)
             files.listen(!workspace.transientPreview)
             return true
@@ -280,7 +271,7 @@ ApplicationWindow {
         if(codeAction==="prepare")codeAction=""
         else if(codeAction)files.cancelCode()
         files.listen(false)
-        confirm.close();properties.close();createDialog.close();topicDialog.close()
+        confirm.close();properties.close();createDialog.close()
         engine.workers.forEach(w=>{if(w.debug)engine.stop(w.id,"调试账号退出")})
     }
     onVisibleChanged:{
@@ -304,7 +295,6 @@ ApplicationWindow {
     }
 
     TaskProperties {id:properties;studio:win}
-    TopicDialog {id:topicDialog;studio:win}
     Dialogs.FolderDialog {
         id:destination
         property string project
@@ -358,9 +348,7 @@ ApplicationWindow {
             spacing:10
             Ink {text:"扩展工程";font.pixelSize:21;font.bold:true}
             Ink {text:win.projects.length+(win.width<830?" 个":" 个解决方案");color:"#a4b4ca";Layout.fillWidth:true;Layout.minimumWidth:0}
-            Tool {objectName:"editTopics";text:"事件定义";hint:"为所有扩展生成强类型 Topics 目录"
-                enabled:win.editing && !win.loadFailed;onClicked:topicDialog.edit()}
-            Tool {objectName:"monitorEvents";text:"事件监控";hint:"查看运行时数据和订阅回执"
+            Tool {objectName:"monitorEvents";text:"事件监控";hint:"查看 Shared/Topics.cs 中的事件、运行数据和订阅回执"
                 enabled:win.editing && !win.loadFailed;onClicked:win.openEventMonitor()}
             Tool {text:"新建工程";onClicked:createDialog.open()}
             Tool {objectName:"installCodePlugin";text:win.codeAction==="install"?"正在安装…":"安装 VS Code 插件"
@@ -373,7 +361,7 @@ ApplicationWindow {
             text:win.initialized?files.root()+"/Workbench.code-workspace":""
             background:Rectangle {color:"#172131";radius:5}
         }
-        Ink {text:"保存代码后，点击启动或重启即可按需编译。运行中的工程可读写设备，工作台下次打开时会自动恢复。"
+        Ink {text:"在 VS Code 的 Shared/Topics.cs 中编辑事件。保存后启动或重启工程即可按需编译。运行中的工程可读写设备，下次打开时会自动恢复。"
             Layout.fillWidth:true;color:"#c3cfe0";wrapMode:Text.Wrap}
         ListView {
             id:list

@@ -31,7 +31,7 @@ record LocationInfo(string File, int Line, int Column, int Length)
         return new(location.SourceTree!.FilePath, pos.Line, pos.Character, location.SourceSpan.Length);
     }
 }
-record Definition(string Name, string Type, string Note);
+record Definition(string Name, string Type, string Note, LocationInfo Declaration);
 record Site(string Name, string Type, string Role, string Method, LocationInfo Call, int EndLine, LocationInfo Target);
 
 static class Indexer
@@ -56,15 +56,27 @@ static class Indexer
         {
             var root = tree.GetRoot();
             var model = code.GetSemanticModel(tree);
-            if (tree.FilePath == "Workbench.g.cs")
+            if (tree.FilePath == "Workbench.g.cs") continue;
+            if (tree.FilePath == "Shared/Topics.cs")
             {
-                foreach (var prop in root.DescendantNodes().OfType<PropertyDeclarationSyntax>())
+                foreach (var symbol in root.DescendantNodes()
+                    .Where(node => node is VariableDeclaratorSyntax or PropertyDeclarationSyntax)
+                    .Select(node => model.GetDeclaredSymbol(node)))
                 {
-                    if (model.GetDeclaredSymbol(prop) is not { ContainingType.Name: "Topics",
-                        Type: INamedTypeSymbol { Name: "Topic", Arity: 1 } topic } symbol) continue;
+                    if (symbol is not { IsStatic: true, ContainingType.Name: "Topics" }) continue;
+                    var type = symbol switch
+                    {
+                        IFieldSymbol { IsReadOnly: true } field => field.Type,
+                        IPropertySymbol { SetMethod: null } property => property.Type,
+                        _ => null
+                    };
+                    if (type is not INamedTypeSymbol { Name: "Topic", Arity: 1, ContainingAssembly.Name: "Workbench.SDK" } topic)
+                        continue;
+                    var name = TopicName(Initializer(symbol, code), code);
+                    if (string.IsNullOrWhiteSpace(name)) continue;
                     var xml = symbol.GetDocumentationCommentXml();
-                    var note = string.IsNullOrEmpty(xml) ? "" : XElement.Parse(xml).Element("summary")?.Value ?? "";
-                    definitions.Add(new(symbol.Name, TypeName(topic.TypeArguments[0]), note));
+                    var note = string.IsNullOrEmpty(xml) ? "" : XElement.Parse(xml).Element("summary")?.Value.Trim() ?? "";
+                    definitions.Add(new(name, TypeName(topic.TypeArguments[0]), note, LocationInfo.From(symbol.Locations[0])));
                 }
                 continue;
             }
@@ -137,28 +149,35 @@ static class Indexer
     static string? Constant(IOperation? value) =>
         value?.ConstantValue is { HasValue: true, Value: string text } ? text : null;
 
-    // Resolve the generated property, a direct constructor or a local/readonly alias.
+    static IOperation? Initializer(ISymbol symbol, Compilation code)
+    {
+        var initial = symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() switch
+        {
+            VariableDeclaratorSyntax variable => variable.Initializer?.Value,
+            PropertyDeclarationSyntax prop => prop.Initializer?.Value ?? prop.ExpressionBody?.Expression,
+            _ => null
+        };
+        return initial == null ? null : code.GetSemanticModel(initial.SyntaxTree).GetOperation(initial);
+    }
+
+    // Resolve the actual wire name, including nameof, constants and local aliases.
     static string? TopicName(IOperation? receiver, Compilation code)
     {
         var seen = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         while (true)
         {
             receiver = Unwrap(receiver);
-            if (receiver is IPropertyReferenceOperation property &&
-                property.Property.ContainingType.ToDisplayString() == "Workbench.Generated.Catalog.Topics")
-                return property.Property.Name;
             if (receiver is IObjectCreationOperation { Arguments.Length: 1 } constructor)
                 return Constant(constructor.Arguments[0].Value);
             ISymbol? alias = receiver switch
             {
                 ILocalReferenceOperation local => local.Local,
                 IFieldReferenceOperation { Field.IsReadOnly: true } field => field.Field,
+                IPropertyReferenceOperation { Property.SetMethod: null } property => property.Property,
                 _ => null
             };
-            if (alias == null || !seen.Add(alias) ||
-                alias.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not VariableDeclaratorSyntax
-                    { Initializer.Value: { } initial }) return null;
-            receiver = code.GetSemanticModel(initial.SyntaxTree).GetOperation(initial);
+            if (alias == null || !seen.Add(alias)) return null;
+            receiver = Initializer(alias, code);
         }
     }
 }
