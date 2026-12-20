@@ -14,6 +14,7 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QtConcurrentRun>
 
 namespace {
 QString sdkPath() {return QCoreApplication::applicationDirPath()+"/extensions/";}
@@ -28,12 +29,15 @@ bool updateFile(const QString &path,const QByteArray &bytes)
 
 QString codePath()
 {
+    // A PATH entry can point to an offline network drive. Try local installs first.
+    for (const auto &path : {qEnvironmentVariable("LOCALAPPDATA")+"/Programs/Microsoft VS Code/Code.exe",
+                             qEnvironmentVariable("ProgramFiles")+"/Microsoft VS Code/Code.exe"}) {
+        const QFileInfo file(path);
+        if (file.isFile()) return file.canonicalFilePath();
+    }
     const auto cmd=QStandardPaths::findExecutable("code.cmd");
-    const QStringList paths={qEnvironmentVariable("LOCALAPPDATA")+"/Programs/Microsoft VS Code/Code.exe",
-                             qEnvironmentVariable("ProgramFiles")+"/Microsoft VS Code/Code.exe",
-                             QFileInfo(cmd).absolutePath()+"/../Code.exe"};
-    for(const auto &file:paths) if(QFileInfo(file).isFile()) return QFileInfo(file).canonicalFilePath();
-    return {};
+    if(cmd.isEmpty())return {};
+    return QFileInfo(QFileInfo(cmd).absolutePath()+"/../Code.exe").canonicalFilePath();
 }
 }
 
@@ -41,7 +45,12 @@ ExtensionWorkspace::ExtensionWorkspace(QObject *parent):QObject(parent)
 {
     m_server.setSocketOptions(QLocalServer::UserAccessOption);
     connect(&m_server,&QLocalServer::newConnection,this,&ExtensionWorkspace::accept);
+    connect(&m_codeJob,&QFutureWatcher<QString>::finished,this,[this] {
+        emit codeFinished(m_codeJob.isCanceled() ? QStringLiteral("操作已取消") : m_codeJob.result());
+    });
 }
+
+ExtensionWorkspace::~ExtensionWorkspace() { cancelCode(); }
 
 QString ExtensionWorkspace::initialize(const QString &project,bool isolated)
 {
@@ -64,15 +73,19 @@ QString ExtensionWorkspace::initialize(const QString &project,bool isolated)
     return {};
 }
 
-QVariantList ExtensionWorkspace::exampleSources(const QString &id) const
+QVariantList ExtensionWorkspace::exampleSources(const QString &id, bool simulate) const
 {
     // Field documents can select a built-in example, never supply executable source or paths.
-    if (id != QStringLiteral("BarcodeToPlc")) return {};
+    if (id != "BarcodeToPlc" && id != "Collector" && id != "Traceability") return {};
+    QStringList names{id + ".cs"};
+    if (id == "BarcodeToPlc" || (id == "Collector" && simulate)) names.append("DemoDevices.cs");
     QVariantList files;
-    for (const auto &name : {QStringLiteral("BarcodeToPlc.cs"), QStringLiteral("DemoDevices.cs")}) {
+    for (const auto &name : names) {
         QFile file(QStringLiteral(":/examples/BarcodeToPlc/") + name);
         if (!file.open(QIODevice::ReadOnly)) return {};
-        files.append(QVariantMap{{"path", name}, {"source", QString::fromUtf8(file.readAll())}});
+        auto source = QString::fromUtf8(file.readAll());
+        if (simulate && name == "Collector.cs") source.prepend("#define BARCODE_DEMO\n");
+        files.append(QVariantMap{{"path", name}, {"source", source}});
     }
     return files;
 }
@@ -117,20 +130,28 @@ QString ExtensionWorkspace::refresh(const QStringList &ids,const QString &genera
            !updateFile(base+"Workbench.SDK.xml",comments)) return "无法更新 SDK 或设备绑定 "+id;
         folders.append(QJsonObject{{"path",id}});
     }
-    QJsonObject settings{{"folders",folders},
+    QJsonObject workspace{
         {"extensions",QJsonObject{{"recommendations",QJsonArray{"ms-dotnettools.csharp"}}}},
-        {"settings",QJsonObject{{"files.exclude",QJsonObject{{"**/bin",true},{"**/obj",true}}},
-            {"files.readonlyInclude",QJsonObject{{"**/Workbench.g.cs",true}}}}}};
+        {"settings",QJsonObject{{"files.readonlyInclude",QJsonObject{{"**/Workbench.g.cs",true}}}}}};
     const auto path=m_root+"/Workbench.code-workspace";
     QFile previous(path);
     if(previous.open(QIODevice::ReadOnly)) {
         auto doc=QJsonDocument::fromJson(previous.readAll());
         if(!doc.isObject())return "工作区文件不是标准 JSON，已保留原文件";
-        settings=doc.object();
-        settings.insert("folders",folders);
+        workspace=doc.object();
         previous.close();
     }
-    if(!updateFile(path,QJsonDocument(settings).toJson()) ||
+    workspace.insert("folders",folders);
+    auto settings=workspace.value("settings").toObject();
+    auto excluded=settings.value("files.exclude").toObject();
+    // Each solution is a workspace root. Keep explicit user overrides, including false.
+    for (const auto &pattern : {"**/bin","**/obj","*.sln","**/Workbench.SDK.dll",
+                                "**/Workbench.SDK.xml","**/Workbench.g.cs"}) {
+        if(!excluded.contains(pattern)) excluded.insert(pattern,true);
+    }
+    settings.insert("files.exclude",excluded);
+    workspace.insert("settings",settings);
+    if(!updateFile(path,QJsonDocument(workspace).toJson()) ||
        !updateFile(m_root+"/devices.json",QJsonDocument::fromVariant(devices).toJson()))
         return "无法更新 VS Code 工作区";
     return {};
@@ -159,11 +180,19 @@ QString ExtensionWorkspace::exportSource(const QUrl &folder,const QString &id)
     return {};
 }
 
-QString ExtensionWorkspace::openCode(bool install)
+namespace {
+QString runCode(const QString &root, const QString &sdk, bool install, QPromise<QString> &job)
 {
+    const auto path=root+"/Workbench.code-workspace";
+    if(!install) {
+        QFile workspace(path);
+        if(!workspace.open(QIODevice::ReadOnly))return "无法读取工作区，请重新打开扩展工程 "+path;
+        if(!QJsonDocument::fromJson(workspace.readAll()).isObject())return "工作区文件不是标准 JSON，已保留原文件";
+    }
     const auto exe=codePath();
+    if(job.isCanceled())return {};
     if(exe.isEmpty())return "未找到 VS Code，请手动打开工作区文件";
-    if(!install) return QProcess::startDetached(exe,{m_root+"/Workbench.code-workspace"})?QString():"启动 VS Code 失败";
+    if(!install) return QProcess::startDetached(exe,{path})?QString():"启动 VS Code 失败";
     const QDir base(QFileInfo(exe).absolutePath());
     const QString relative="resources/app/out/cli.js";
     auto script=base.filePath(relative);
@@ -175,17 +204,35 @@ QString ExtensionWorkspace::openCode(bool install)
             if(match.hasMatch()) script=base.filePath(match.captured(1)+"/"+relative);
         }
     }
-    if(!QFileInfo::exists(script))return "请在 VS Code 中手动安装 "+sdkPath()+"Workbench.vsix";
-    auto *cli=new QProcess(this);
+    if(!QFileInfo::exists(script))return "请在 VS Code 中手动安装 "+sdk+"Workbench.vsix";
+    QProcess cli;
     auto env=QProcessEnvironment::systemEnvironment();
     env.insert("ELECTRON_RUN_AS_NODE","1");
-    cli->setProcessEnvironment(env);
-    connect(cli,&QProcess::finished,cli,[this,cli](int code){
-        emit message(code ? "安装失败 "+QString::fromUtf8(cli->readAllStandardError()) : "插件已安装，请重新加载 VS Code 窗口");
-        cli->deleteLater();
-    });
-    cli->start(exe,{script,"--install-extension",sdkPath()+"Workbench.vsix"});
+    cli.setProcessEnvironment(env);
+    if(job.isCanceled())return {};
+    cli.start(exe,{script,"--install-extension",sdk+"Workbench.vsix"});
+    if(!cli.waitForStarted())return "无法启动 VS Code 插件安装程序 "+cli.errorString();
+    // Only this worker waits for the CLI. Closing the workbench cancels the install.
+    while(cli.state()!=QProcess::NotRunning && !cli.waitForFinished(200)) {
+        if(job.isCanceled()) {
+            cli.kill();
+            cli.waitForFinished();
+            return {};
+        }
+    }
+    if(cli.exitStatus()!=QProcess::NormalExit || cli.exitCode()!=0)
+        return "插件安装失败 "+QString::fromUtf8(cli.readAllStandardError()).trimmed();
     return {};
+}
+}
+
+void ExtensionWorkspace::openCode(bool install)
+{
+    if(m_codeJob.isRunning())return;
+    // No QML objects or workspace members are accessed from the worker.
+    m_codeJob.setFuture(QtConcurrent::run([root=m_root,sdk=sdkPath(),install](QPromise<QString> &job) {
+        job.addResult(runCode(root,sdk,install,job));
+    }));
 }
 
 void ExtensionWorkspace::listen(bool enabled)

@@ -59,33 +59,6 @@ public static class Log
     private static void Write(string level, string message) => Session.Send(new { op="log", level, message, business=true });
 }
 
-/// <summary>在扩展工程之间发布和订阅消息。</summary>
-public static class Events
-{
-    private static readonly object Gate = new();
-    private static readonly Dictionary<string,List<Action<JsonElement>>> Listeners = new();
-    /// <summary>向指定主题发布消息。消息类型应与订阅端一致。</summary>
-    public static void Publish<T>(string topic, T value) =>
-        Session.Send(new { op="event", topic, payload=JsonSerializer.Serialize(value) });
-    /// <summary>订阅指定主题。调用返回对象的 Dispose 方法取消订阅。</summary>
-    public static IDisposable Subscribe<T>(string topic, Action<T> handler)
-    {
-        void Deliver(JsonElement data) => handler(data.Deserialize<T>()!);
-        lock (Gate)
-        {
-            if (!Listeners.TryGetValue(topic, out var list)) Listeners.Add(topic, list = []);
-            list.Add(Deliver);
-        }
-        return new Registration(() => { lock (Gate) Listeners[topic].Remove(Deliver); });
-    }
-    internal static void Receive(string topic, JsonElement value)
-    {
-        Action<JsonElement>[] actions;
-        lock (Gate) actions = Listeners.TryGetValue(topic, out var list) ? list.ToArray() : [];
-        foreach (var action in actions) Session.Callback(() => action(value));
-    }
-}
-
 /// <summary>按名称查询扩展工程的运行状态。</summary>
 public sealed record ExtensionInfo(string Name)
 {

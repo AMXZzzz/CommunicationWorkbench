@@ -35,8 +35,8 @@
 
 | Windows x64 | 适用场景 |
 | --- | --- |
-| [下载安装版 v1.0.16](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.16/CommunicationWorkbench-Setup-1.0.16.exe) | 长期部署，可选开机启动和托盘运行 |
-| [下载便携版 v1.0.16](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.16/CommunicationWorkbench-Windows-x64-1.0.16.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
+| [下载安装版 v1.0.17](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.17/CommunicationWorkbench-Setup-1.0.17.exe) | 长期部署，可选开机启动和托盘运行 |
+| [下载便携版 v1.0.17](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.17/CommunicationWorkbench-Windows-x64-1.0.17.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
 | [查看所有版本](https://github.com/AMXZzzz/CommunicationWorkbench/releases) | 查看变更说明、历史安装包和在线更新清单 |
 
 已有客户端可在 **系统设置 → 关于与更新 → 立即检查更新** 中升级。默认更新源为 `github:AMXZzzz/CommunicationWorkbench`。工厂内网可托管安装包和 `latest.json`，将清单中的 `url` 指向同一安装包的内网地址，保留对应的 SHA-256 和文件大小。
@@ -90,29 +90,20 @@
 
 正式工程启动成功后，工作台下次打开会自动恢复该版本。操作员只能在运行中心启动工程师已授权的版本。仅保存源文件不会改变现场运行版本，切换编译版本或更改设备、产线绑定后需要重新审核。
 
-**v1.0.16 使用 SDK 2.1，已有扩展需要重新编译并按需授权。** 支持[批量读写与多点订阅](docs/CSharp-Extensions.md#批量读写与多点订阅)、[产线、工站与报警](docs/CSharp-Extensions.md#产线工站与报警)、[工作台按钮、菜单与通知](docs/CSharp-Extensions.md#工作台按钮菜单与通知)和[工程间服务调用](docs/CSharp-Extensions.md#工程间服务调用)。
+**v1.0.17 使用 SDK 2.2，已有扩展需要重新编译并按需授权。** 支持[批量读写与多点订阅](docs/CSharp-Extensions.md#批量读写与多点订阅)、[产线、工站与报警](docs/CSharp-Extensions.md#产线工站与报警)、[工作台按钮、菜单与通知](docs/CSharp-Extensions.md#工作台按钮菜单与通知)和[工程间服务调用](docs/CSharp-Extensions.md#工程间服务调用)。
 
 不同设备可同时收发自由协议报文。同一设备或共享串口仍由一个会话独占。扩展可以重写设备、采样、数值变化、报文和错误回调，也可以用请求号关联读写回执。参见[通信示例和错误分类](docs/CSharp-Extensions.md#通信回调与回执)。
 
 ### 用两个工程验证扫码事件
 
-要把条码写入 PLC，可运行[扫码写入 PLC 完整示例](examples/BarcodeToPlc/README.md)。它自带本机模拟扫码枪和 Modbus TCP 测试 PLC，点击「模拟扫码」后写入 400101 起的 16 个保持寄存器，并回读核对。
+打开[扫码写入 PLC 示例](examples/BarcodeToPlc/README.md)，先启动「扫码追溯」，再启动「数据采集」。点击「扩展操作 → 模拟扫码」即可看到完整流程。
 
-先启动内置「扫码追溯」工程，它已经订阅了 `扫码完成`。再新建一个扩展工程，用以下代码替换新工程的入口类并启动。这个示例只发送一条工程间事件，无需连接扫码枪。
+1. [Collector](examples/BarcodeToPlc/Collector.cs) 接收扫码枪的每一帧，用 `Topics.扫码完成.Publish(barcode)` 发布。相同条码连续扫两次会发布两次。
+2. [Traceability](examples/BarcodeToPlc/Traceability.cs) 用 `Topics.扫码完成.Subscribe(OnBarcode)` 订阅，按顺序写入测试 PLC 的 400101–400116，读回一致后记录成功。
 
-```csharp
-using Workbench.SDK;
+在「扩展开发 → 事件定义」统一维护名称、数据类型和中文说明。输入 `Topics.` 选择事件，编译器检查参数类型。SDK 自动排队执行异步回调，工程停止时解除订阅。详见[跨工程事件](docs/CSharp-Extensions.md#跨工程事件)。
 
-public sealed class SendBarcode : Extension
-{
-    public override void OnStart()
-    {
-        Events.Publish("扫码完成", "ABC123");
-    }
-}
-```
-
-在「扫码追溯」的输出中应看到 `收到条码 ABC123`。事件不保留历史，订阅方需先启动。验证后停止测试工程，避免工作台下次启动时重复发送。
+事件只发给当时已订阅的工程，不补发历史。独立示例自带本机模拟设备，单工程「扫码写入 PLC」和双工程示例任选一种运行。
 
 [查看 C# 开发指南](docs/CSharp-Extensions.md) · [变量读取与订阅示例](docs/CSharp-Extensions.md#读取和订阅) · [查看 SDK 源码](extensions/Workbench.SDK)
 
@@ -249,6 +240,7 @@ CommunicationWorkbench.exe --page mes --theme starry-town    # 启动直达指�
 - [C# 扩展开发与调试](docs/CSharp-Extensions.md)
 - [Qt 串口仿真对比](docs/Qt串口仿真对比.md)
 - [WebMaster 与 Qt 性能实测及原始数据](docs/WebMaster与Qt性能实测.md)
+- [v1.0.17 更新说明](docs/releases/1.0.17.txt)
 - [v1.0.16 更新说明](docs/releases/1.0.16.txt)
 - [v1.0.15 更新说明](docs/releases/1.0.15.txt)
 - [v1.0.13 更新说明](docs/releases/1.0.13.txt)

@@ -14,6 +14,7 @@ TestCase {
         runtime: null
     }
     StudioWindow { id: ui; workspace: session; persistent:false; visible: true; width: 1200; height: 740 }
+    Timer {id:heartbeat;interval:16;repeat:true;property int ticks:0;onTriggered:++ticks}
     function init() {
         session.applyDocument({
             devices:[{id:"one",name:"一号线",protocol:"modbus-tcp",endpoint:"192.0.2.10:502"},
@@ -32,7 +33,7 @@ TestCase {
         verify(generated.includes("Variable<float> @温度"))
         verify(generated.includes("/// <summary>设备「一号线」 · modbus-tcp · 1 个变量</summary>"))
         verify(generated.includes("一号线 / 速度 · 地址 40001 · Int16（short） · 只读 · 单位 mm/s · 低速 &lt; 5 &amp; 高速 &gt; 10"))
-        verify(generated.includes("工程「扫码追溯」 · 订阅扫码完成事件，记录条码"))
+        verify(generated.includes("工程「扫码追溯」 · 订阅「扫码完成」，写入测试 PLC 并回读核对"))
         verify(!generated.includes("192.0.2"))
         verify(!testDisk.read(base+"/devices.json").includes("192.0.2"))
     }
@@ -68,8 +69,43 @@ TestCase {
         compare(session.updateDevices(devices),"")
         verifyBindings(false)
     }
+    function test_01_workspace_filters(){
+        const path=ui.disk.root()+"/Workbench.code-workspace"
+        const read=()=>JSON.parse(testDisk.read(path))
+        const config=read()
+        const defaults=config.settings["files.exclude"]
+        for(const pattern of ["**/bin","**/obj","*.sln","**/Workbench.SDK.dll","**/Workbench.SDK.xml","**/Workbench.g.cs"])
+            compare(defaults[pattern],true)
+        compare(defaults["**/*.cs"],undefined)
+        compare(defaults["**/*.csproj"],undefined)
+        verify(testDisk.read(ui.disk.root()+"/Collector/Collector.sln").includes("Collector.csproj"))
+
+        // Existing workspaces can contain C# extension settings and custom file filters.
+        config.settings["dotnet.defaultSolution"]="Collector/Collector.sln"
+        config.settings["files.exclude"]={"**/bin":true,"**/obj":true,"**/Workbench.g.cs":false,"**/*.bak":true}
+        config.extensions.recommendations.push("example.keep")
+        verify(testDisk.write(path,JSON.stringify(config)))
+        verify(ui.prepare())
+        const refreshed=read()
+        compare(refreshed.settings["dotnet.defaultSolution"],"Collector/Collector.sln")
+        compare(refreshed.settings["files.exclude"]["**/Workbench.g.cs"],false)
+        compare(refreshed.settings["files.exclude"]["**/*.bak"],true)
+        compare(refreshed.settings["files.exclude"]["*.sln"],true)
+        compare(refreshed.settings["files.exclude"]["**/Workbench.SDK.dll"],true)
+        compare(refreshed.settings["files.exclude"]["**/Workbench.SDK.xml"],true)
+        compare(refreshed.settings["files.readonlyInclude"]["**/Workbench.g.cs"],true)
+        verify(refreshed.extensions.recommendations.includes("example.keep"))
+        const text=testDisk.read(path)
+        verify(ui.prepare())
+        compare(testDisk.read(path),text)
+    }
     function test_02_templates(){
-        for(const p of Catalog.templates())verify(p.source.includes("class "+p.id+" : Extension"))
+        for(const p of Catalog.templates()){
+            const source=testDisk.read(ui.disk.root()+"/"+p.id+"/"+p.id+"/"+p.id+".cs")
+            verify(source.includes("class "+p.id+" : Extension"))
+            verify(!source.includes("#define BARCODE_DEMO"))
+        }
+        compare(testDisk.read(ui.disk.root()+"/Collector/Collector/DemoDevices.cs"),"")
     }
     function test_03_new_project(){
         verify(!ui.addDraft("../invalid"))
@@ -89,5 +125,45 @@ TestCase {
         verify(testDisk.read(docs).includes("打开自由协议通道"))
         compare(testDisk.read(path),"// external edit")
         compare(JSON.parse(testDisk.read(ui.disk.root()+"/Workbench.code-workspace")).folders.length,4)
+    }
+    function test_04_async_editor(){
+        verify(testDisk.useCodeStub())
+        const open=findChild(ui.contentItem,"openCodeWorkspace")
+        const install=findChild(ui.contentItem,"installCodePlugin")
+        const path=ui.disk.root()+"/Workbench.code-workspace"
+        const last=()=>ui.outputModel.get(ui.outputModel.count-1)
+        const count=ui.outputModel.count
+        open.clicked()
+        ui.openCode()
+        ui.openCode(true)
+        compare(ui.codeAction,"open")
+        verify(!open.enabled && !install.enabled)
+        compare(ui.outputModel.count,count+1)
+        tryCompare(ui,"codeAction","")
+        compare(last().tag,"VS Code",last().body)
+        tryVerify(()=>testDisk.read(path+".opened")==="open\n")
+
+        ui.updateInfo(0,Object.assign({},ui.info(0),{purpose:"更新后打开"}))
+        open.clicked()
+        compare(ui.codeAction,"prepare")
+        tryCompare(ui,"codeAction","")
+        verify(testDisk.read(ui.disk.root()+"/Collector/Workbench.g.cs").includes("更新后打开"))
+        tryVerify(()=>testDisk.read(path+".opened")==="open\nopen\n")
+
+        heartbeat.start()
+        install.clicked()
+        tryVerify(()=>ui.codeAction==="install" && heartbeat.ticks>=4)
+        heartbeat.stop()
+        tryCompare(ui,"codeAction","")
+        verify(last().body.includes("插件已安装"),last().body)
+
+        const original=testDisk.read(path)
+        verify(testDisk.write(path,"broken"))
+        open.clicked()
+        tryCompare(ui,"codeAction","")
+        compare(last().tag,"错误")
+        compare(testDisk.read(path),"broken")
+        verify(open.enabled && install.enabled)
+        verify(testDisk.write(path,original))
     }
 }

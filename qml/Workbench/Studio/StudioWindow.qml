@@ -18,10 +18,13 @@ ApplicationWindow {
     readonly property string path:workspace.projectStore?.filePath || ""
     readonly property var devices:Catalog.entries(workspace.devicesData,true)
     property var projects:Catalog.templates()
+    property var topics:Catalog.defaultTopics()
     property var metadata:({})
     property bool loadFailed:false
     property bool initialized:false
     property bool materialized:false
+    property bool workspaceReady:false
+    property string codeAction:""
     readonly property alias outputModel:messages
     readonly property alias disk:files
     signal locateBinding(string deviceId,string pointKey)
@@ -49,6 +52,12 @@ ApplicationWindow {
         id:files
         onRequested:(ticket,data)=>win.request(ticket,data)
         onMessage:text=>win.log("VS Code",text)
+        onCodeFinished:error=>{
+            const install=win.codeAction==="install"
+            win.codeAction=""
+            if(win.editing && !win.workspace.stopping)
+                win.log(error?"错误":"VS Code",error||(install?"插件已安装，请重新加载 VS Code 窗口":"已启动 VS Code 工作区"))
+        }
     }
     ListModel {id:messages}
     function log(tag,text) {
@@ -58,8 +67,7 @@ ApplicationWindow {
     }
     function info(index) {
         const p=projects[index]
-        const purpose=["读取在线设备的变量缓存","订阅扫码完成事件，记录条码","查看扫码追溯工程信息，不自动上传数据"]
-        return Object.prototype.hasOwnProperty.call(metadata,p.id)?metadata[p.id]:{name:p.name,purpose:purpose[index]||"",author:"",version:"",approved:""}
+        return Object.prototype.hasOwnProperty.call(metadata,p.id)?metadata[p.id]:{name:p.name,purpose:p.purpose||"",author:"",version:"",approved:""}
     }
     function updateInfo(index,details) {
         if(!editing)return
@@ -75,7 +83,7 @@ ApplicationWindow {
     }
     function save() {
         if(!persistent || !materialized || loadFailed)return
-        storage.setValue("workspaceV3",JSON.stringify({custom:projects.slice(3).map(p=>p.id),metadata,plans:engine.plans,deployments:engine.deployments}))
+        storage.setValue("workspaceV3",JSON.stringify({custom:projects.slice(3).map(p=>p.id),topics,metadata,plans:engine.plans,deployments:engine.deployments}))
         storage.setValue("runAtStartup",Object.keys(engine.plans).length>0)
         storage.setValue("hasDelegatedTasks",projects.some((p,i)=>!!info(i).approved))
         storage.sync()
@@ -88,6 +96,10 @@ ApplicationWindow {
             if(!Catalog.validId(p.id)||names.has(p.id.toLowerCase()))throw Error("无效工程名 "+p.id)
             names.add(p.id.toLowerCase())
         }
+        const definitions=state?.topics ?? Catalog.defaultTopics()
+        const problem=Catalog.topicProblem(definitions)
+        if(problem)throw Error(problem)
+        topics=definitions
         metadata=state?.metadata||{}
         materialized=!!state?.deployments
         if(materialized){
@@ -95,13 +107,49 @@ ApplicationWindow {
             engine.plans=state.plans||{}
         }
     }
+    function updateTopics(rows) {
+        if(!editing || !initialized || loadFailed)return "无法编辑事件定义"
+        const problem=Catalog.topicProblem(rows)
+        if(problem)return problem
+        const previous=topics
+        const changed=JSON.stringify(Code.topicSchema(previous))!==JSON.stringify(Code.topicSchema(rows))
+        if(changed && engine.builds.size)return "请在编译完成后保存事件定义"
+        if(engine.workers.size && previous.some(t=>!rows.some(r=>t.name===r.name && t.type===r.type)))
+            return "改名、删除或变更类型前，请先停止正在运行的扩展"
+        if(!materialized && !prepare())return "请先检查工作区错误"
+        topics=rows.map(t=>({name:t.name,type:t.type,note:t.note}))
+        if(!prepare()){
+            topics=previous
+            prepare()
+            return "生成事件目录失败，请查看扩展日志"
+        }
+        save()
+        log("事件",changed?"事件定义已同步，请重新编译工程并按需授权":"事件说明已同步到 VS Code")
+        return ""
+    }
     function prepare() {
+        refreshTimer.stop()
+        workspaceReady=syncWorkspace()
+        if(codeAction==="prepare"){
+            if(workspaceReady && !workspace.stopping){
+                codeAction="open"
+                files.openCode(false)
+            }else codeAction=""
+        }
+        return workspaceReady
+    }
+    function syncWorkspace() {
         if(!initialized || loadFailed || !editing)return false
         try {
             if(!materialized) {
-                const entries=projects.map(p=>[{path:p.id+".cs",source:p.source}])
-                const ids=projects.map(p=>p.id)
                 const example=workspace.extensionExample
+                const entries=projects.map(p=>{
+                    if(p.source)return [{path:p.id+".cs",source:p.source}]
+                    const sources=files.exampleSources(p.id,example==="BarcodeToPlc")
+                    if(!sources.length)throw Error("未找到内置示例 "+p.id)
+                    return sources
+                })
+                const ids=projects.map(p=>p.id)
                 if(example){
                     const sources=files.exampleSources(example)
                     if(!sources.length)throw Error("未找到内置示例 "+example)
@@ -121,7 +169,7 @@ ApplicationWindow {
             const catalog=devices.map(d=>({id:d.id,name:d.name,alias:d.alias,protocol:d.protocol,
                     points:d.points.map(p=>({key:p.key,name:p.name,alias:p.alias,kind:p.kind,access:p.access,address:p.address,decimals:p.decimals}))}))
             const descriptions=projects.map((p,i)=>({id:p.id,name:info(i).name,purpose:info(i).purpose}))
-            const error=files.refresh(projects.map(p=>p.id),Code.generate(devices,descriptions,workspace.lineRecords),catalog)
+            const error=files.refresh(projects.map(p=>p.id),Code.generate(devices,descriptions,workspace.lineRecords,topics),catalog)
             if(error)throw Error(error)
             files.listen(!workspace.transientPreview)
             return true
@@ -144,9 +192,17 @@ ApplicationWindow {
         return prepare()
     }
     function openCode(install=false) {
-        if(!prepare())return
-        const error=files.openCode(install)
-        log(error?"错误":"VS Code",error||(install?"正在安装 Workbench 插件…":"已打开工作区"))
+        if(codeAction || !initialized || loadFailed || !editing || workspace.stopping)return
+        log("VS Code",install?"正在安装 Workbench 插件…":"正在打开 VS Code 工作区…")
+        // Showing this window and editing the catalog already synchronize the files.
+        // If a change is debounced, launch once that refresh has succeeded.
+        if(!install && (!workspaceReady || refreshTimer.running)){
+            codeAction="prepare"
+            if(!refreshTimer.running)refreshTimer.start()
+            return
+        }
+        codeAction=install?"install":"open"
+        files.openCode(install)
     }
     function toggleProject(index) {
         if(!editing || workspace.transientPreview || loadFailed)return
@@ -196,8 +252,11 @@ ApplicationWindow {
         confirm.open()
     }
     onEditingChanged:if(initialized && !editing){
+        workspaceReady=false
+        if(codeAction==="prepare")codeAction=""
+        else if(codeAction)files.cancelCode()
         files.listen(false)
-        confirm.close();properties.close();createDialog.close()
+        confirm.close();properties.close();createDialog.close();topicDialog.close()
         engine.workers.forEach(w=>{if(w.debug)engine.stop(w.id,"调试账号退出")})
     }
     onVisibleChanged:{
@@ -221,6 +280,7 @@ ApplicationWindow {
     }
 
     TaskProperties {id:properties;studio:win}
+    TopicDialog {id:topicDialog;studio:win}
     Dialogs.FolderDialog {
         id:destination
         property string project
@@ -273,10 +333,14 @@ ApplicationWindow {
         RowLayout {
             spacing:10
             Ink {text:"扩展工程";font.pixelSize:21;font.bold:true}
-            Ink {text:win.projects.length+" 个解决方案";color:"#a4b4ca";Layout.fillWidth:true}
+            Ink {text:win.projects.length+" 个解决方案";color:"#a4b4ca";Layout.fillWidth:true;Layout.minimumWidth:0}
+            Tool {objectName:"editTopics";text:"事件定义";hint:"为所有扩展生成强类型 Topics 目录"
+                enabled:win.editing && !win.loadFailed;onClicked:topicDialog.edit()}
             Tool {text:"新建工程";onClicked:createDialog.open()}
-            Tool {text:"安装 VS Code 插件";onClicked:win.openCode(true)}
-            Tool {primary:true;text:"在 VS Code 中打开";onClicked:win.openCode()}
+            Tool {objectName:"installCodePlugin";text:win.codeAction==="install"?"正在安装…":"安装 VS Code 插件"
+                enabled:win.editing && !win.codeAction;onClicked:win.openCode(true)}
+            Tool {objectName:"openCodeWorkspace";primary:true;text:win.codeAction==="prepare"?"同步工作区…":win.codeAction==="open"?"正在打开…":"在 VS Code 中打开"
+                enabled:win.editing && !win.codeAction;onClicked:win.openCode()}
         }
         TextField {
             Layout.fillWidth:true;readOnly:true;selectByMouse:true;font.pixelSize:12;color:"#acc6eb"

@@ -74,13 +74,22 @@ async function resolveItem(devices) {
     }
 }
 
+function eventReferences(text) {
+    const matches=[]
+    for(const m of text.matchAll(/\bTopics\s*\.\s*@?([\w\u4e00-\u9fff]+)\s*\.\s*(Publish|Subscribe)\s*\(/g))
+        matches.push({name:m[1],role:m[2]==='Publish'?'发布':'订阅'})
+    for(const m of text.matchAll(/\bEvents\s*\.\s*(Publish|Subscribe)\s*(?:<([^()\n]*?)>)?\s*\(\s*"([^"\n]+)"/g))
+        matches.push({name:m[3],role:m[1]==='Publish'?'发布':'订阅'+(m[2]?' · '+m[2]:'')})
+    return matches
+}
+
 async function topics() {
     const found=new Map()
     for(const file of await workspace.findFiles('**/*.cs',exclude)){
         const text=(await workspace.fs.readFile(file)).toString()
-        for(const m of text.matchAll(/\bEvents\s*\.\s*(Publish|Subscribe)\s*(?:<([^()\n]*?)>)?\s*\(\s*"([^"\n]+)"/g)){
-            if(!found.has(m[3]))found.set(m[3],new Set())
-            found.get(m[3]).add(m[1]==='Publish'?'发布':'订阅'+(m[2]?' · '+m[2]:''))
+        for(const {name,role} of eventReferences(text)){
+            if(!found.has(name))found.set(name,new Set())
+            found.get(name).add(role)
         }
     }
     return [...found].map(([name,roles])=>tree(name,'topic','radio-tower',[...roles].join(' / ')))
@@ -142,9 +151,13 @@ async function activate(context){
         if(action==='findEvent'){
             const editor=window.activeTextEditor
             const label=item?.contextValue==='topic'?item.label:editor?.document.getText(editor.selection) ||
-                editor?.document.lineAt(editor.selection.active.line).text.match(/Events\s*\.\s*(?:Publish|Subscribe)[^(]*\(\s*"([^"]+)"/)?.[1]
+                eventReferences(editor?.document.lineAt(editor.selection.active.line).text||'')[0]?.name
             const topic=label || await window.showInputBox({prompt:'事件名'})
-            if(topic)await commands.executeCommand('workbench.action.findInFiles',{query:'"'+topic+'"',filesToInclude:'**/*.cs',filesToExclude:exclude,isRegex:false})
+            if(topic){
+                const name=topic.replace(/[.*+?^$()|[\]\\]/g,'\\$&')
+                const query='Topics\\s*\\.\\s*@?'+name+'\\s*\\.\\s*(Publish|Subscribe)|"'+name+'"'
+                await commands.executeCommand('workbench.action.findInFiles',{query,filesToInclude:'**/*.cs',filesToExclude:exclude,isRegex:true,isCaseSensitive:true})
+            }
             return
         }
         if(['locate','copy','read','write','event'].includes(action)){

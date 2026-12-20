@@ -107,7 +107,9 @@ internal static partial class Program
                 if (p.Text("op")=="alarm") extension?.OnAlarm(alarm);
                 else extension?.OnAlarmCleared(alarm);
                 break;
-            case "event": Events.Receive(p.Text("topic"),JsonSerializer.Deserialize<JsonElement>(p.Text("payload"))); break;
+            case "event":
+                if (stopping==0) Events.Receive(p.Text("topic"),p.Text("valueType"),JsonSerializer.Deserialize<JsonElement>(p.Text("payload")));
+                break;
             case "reading": case "frame": case "channelError":
                 if (extension!=null && stopping==0) Reading(extension,p);
                 break;
@@ -116,7 +118,12 @@ internal static partial class Program
 
     private static async void Stop()
     {
-        try { if (extension!=null) await extension.OnStopAsync(); }
+        try
+        {
+            foreach (var point in Variables.GetAll()) point.ClearHandlers();
+            await Events.StopAsync();
+            if (extension!=null) await extension.OnStopAsync();
+        }
         catch (Exception e) { Send(new {op="log",level="ERR",message=e.ToString()}); }
         finally { dispatcher.InvokeShutdown(); }
     }

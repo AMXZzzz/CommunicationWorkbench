@@ -31,7 +31,7 @@ public static partial class Variables
         return new BatchResult(results);
     }
 
-    /// <summary>订阅指定变量的有效采样和自由协议帧。changesOnly 为真时只通知值变化。Dispose 取消订阅。</summary>
+    /// <summary>订阅指定变量的有效采样和自由协议帧。changesOnly 为真时只通知值变化。工程停止时自动解除，也可调用 Dispose 提前取消。</summary>
     public static IDisposable Subscribe(IEnumerable<Variable> points, Action<Sample> handler, bool changesOnly=false)
     {
         ArgumentNullException.ThrowIfNull(handler);

@@ -4,7 +4,7 @@
 
 **只打开、编译和运行可信工程。** MSBuild 可以执行构建脚本。每个工程在独立的本机进程中运行，拥有当前 Windows 用户的文件和网络权限，能够读写现场设备。进程隔离不提供安全沙箱。请先在离线工程调试。
 
-v1.0.16 使用 SDK 2.1。扩展工程需要由工程师在「扩展开发」中同步 SDK、重新编译并检查运行结果，按需重新授权现场启停。原有 SDK 编译产物、启动计划和授权不能直接运行。用户源码保留。
+v1.0.17 使用 SDK 2.2。扩展工程需要由工程师在「扩展开发」中同步 SDK、重新编译并检查运行结果，按需重新授权现场启停。原有 SDK 编译产物、启动计划和授权不能直接运行。用户源码保留。
 
 ## 首次使用
 
@@ -16,7 +16,9 @@ v1.0.16 使用 SDK 2.1。扩展工程需要由工程师在「扩展开发」中�
 
 ## 源码、编译与运行
 
-现场工程 `project.json` 旁会生成 `project.Extensions/Workbench.code-workspace`。每个解决方案独立存放，包含 `工程名.sln`、`工程名/工程名.csproj`、`Workbench.SDK.dll` 和 `Workbench.g.cs`。开发者可在项目内创建文件夹、多个 .cs 文件、WPF XAML 或添加 NuGet 引用。请保留入口程序集名称和 SDK 引用。使用 Windows Forms 时可在项目中启用 UseWindowsForms。Qt 维护绑定文件、设备目录和工作区的 folders 列表，避免手工修改生成内容。
+现场工程 `project.json` 旁会生成 `project.Extensions/Workbench.code-workspace`。VS Code 资源管理器默认隐藏各工程根目录的 `.sln`、`Workbench.SDK.dll`、`Workbench.SDK.xml` 和 `Workbench.g.cs`。这些文件仍在磁盘上，供编译、代码提示和定位使用。要显示某项，在该工作区的 `files.exclude` 中将对应规则设为 `false`。工作台刷新时会保留这个选择。
+
+每个工程的 `.csproj` 和源码仍可直接编辑。开发者可创建文件夹、多个 .cs 文件、WPF XAML 或添加 NuGet 引用。请保留入口程序集名称和 SDK 引用。使用 Windows Forms 时可在项目中启用 UseWindowsForms。Qt 维护绑定文件、设备目录和工作区的 folders 列表，避免手工修改生成内容。
 
 | 操作 | 效果 |
 | --- | --- |
@@ -43,7 +45,7 @@ v1.0.16 使用 SDK 2.1。扩展工程需要由工程师在「扩展开发」中�
 
 ## 读取和订阅
 
-下面假定设备名为「一号线」，变量「速度」为无小数位的 Int16。实际使用时从代码提示中选取工程内的名称。
+下面假定设备名为「一号线」，变量「速度」为无小数位的 Int16。先在「事件定义」添加 `速度更新`，类型选 `short`。实际使用时从代码提示中选取工程内的名称。
 
 ```csharp
 using Workbench.SDK;
@@ -62,9 +64,7 @@ public sealed class SpeedMonitor : Extension
         }
     }
 
-    private void OnSpeed(short value) => Events.Publish("速度更新", value);
-
-    public override void OnStop() => Devices.一号线.速度.ValueChanged -= OnSpeed;
+    private void OnSpeed(short value) => Topics.速度更新.Publish(value);
 }
 ```
 
@@ -74,8 +74,47 @@ public sealed class SpeedMonitor : Extension
 - 使用 `Devices.GetAll()`、`device.Variables`、`Variables.GetById<short>(key)` 获取实例。设备或变量名称经过标识符转换，同名加序号。运行中已绑定的设备、变量配置或排列变化会使当前共享该表的扩展停止，重新启动时使用新绑定。
 - `await Devices.AddAsync(new DeviceConfig("新设备", "modbus-tcp", "127.0.0.1:1502"))` 会保存为设备管理中的新设备，默认不连接。先检查是否已存在，避免重复创建。通过返回的设备对象调用 `ConnectAsync()` 或 `DisconnectAsync()` 提交连接请求，实际状态查看 `IsConnected`。
 - 对自由协议变量使用 `FrameReceived`、`StartAsync()`、`SendAsync(text)`、`StopAsync()`。收发沿用工作台已有的独占通道，使用变量配置的起止符。
-- 另一工程可用 `Events.Subscribe<short>("速度更新", n => Log.Info(n.ToString()))` 订阅并通过返回的 IDisposable 取消订阅。事件只向当前已启动或正在启动的工程广播，不保留历史。通过 `Extensions.Traceability.IsRunning` 查询工程状态。
+- 另一工程可用 `Topics.速度更新.Subscribe(n => Log.Info(n.ToString()))` 订阅。通过 `Extensions.Traceability.IsRunning` 查询工程状态。
 - 入口和事件回调在扩展自己的 STA 调度线程执行，可使用 C# 创建 WPF 窗口。请避免长时间阻塞该线程。长任务在后台执行并观察 `Stopping` 取消令牌。在 `OnStop` 或 `OnStopAsync` 中清理资源，停止后不再接受新的设备请求。
+
+## 跨工程事件
+
+在「扩展开发 → 事件定义」填写名称、数据类型和中文说明，点击「保存并同步」。工作台为当前现场工程中的所有解决方案生成同一份 `Topics` 目录。VS Code 中输入 `Topics.` 可以看到名称和类型，悬停查看说明。事件名拼错、发布值或回调参数的类型不正确会导致编译失败。
+
+默认提供 `扫码完成`（string）、`产品到位`（bool）、`检测完成`（int）和 `工单切换`（string）。定义本身不会发送数据。先启动订阅方，再启动发布方。
+
+**Collector 收到扫码枪的完整报文后发布**
+
+```csharp
+private void OnScan(string barcode)
+{
+    Topics.扫码完成.Publish(barcode);
+}
+```
+
+**Traceability 启动时订阅，收到条码后写入并回读**
+
+```csharp
+public override void OnStart()
+{
+    Topics.扫码完成.Subscribe(OnBarcode);
+}
+
+private async Task OnBarcode(string barcode)
+{
+    var target = Devices.测试PLC.条码;
+    await target.WriteAsync(barcode);
+    string actual = await target.ReadAsync();
+    if (actual != barcode) Log.Error($"条码回读不一致，收到「{actual}」");
+}
+```
+
+- `FrameReceived += OnScan` 连接扫码枪与采集方法。`Topics.扫码完成` 连接采集工程与追溯工程。发布时只通知当前订阅者，不等待处理结果，不保存历史。
+- 同步回调返回 `void`。异步回调返回 `Task`，避免使用 `async void`。每个异步订阅独立按序处理，上一条结束后才开始下一条。异常会记录到日志并继续处理下一条。
+- 每个异步订阅默认最多排队 64 条，可用 `Topics.扫码完成.Subscribe(OnBarcode, capacity: 128)` 调整。队列满时拒绝新消息并记录错误。需要确认结果时使用工程间服务。
+- 工程停止时自动解除订阅，清除待处理队列，释放自由协议通道。耗时操作请传入 `Stopping`。已发出的设备写入无法撤回。要提前解除单个订阅，可保存返回值并调用 `Dispose()`。
+- 修改说明只刷新中文提示。增删事件或改变名称、类型会更新绑定，需重新编译并按需授权。改名、删除或变更类型前先停止扩展，手动修改引用处。工作台不会改写用户源码。
+- 仅运行时才知道名称的事件仍可用 `Events.Publish(name, value)` 和 `Events.Subscribe<string>(name, handler)`。收发双方应使用相同名称和类型，类型不一致时记录错误并跳过该消息。
 
 ## 批量读写与多点订阅
 
@@ -259,36 +298,17 @@ private async Task ReadSpeedAsync()
 
 ## 扫码写入测试 PLC
 
-双击程序目录的 `examples/BarcodeToPlc/打开扫码示例.cmd`，登录工程师账号并启动「扫码写入 PLC」。在主窗口点击「扩展操作 → 模拟扫码」，选中测试 PLC 查看条码回读。第一次扫码应为 `PCB-000001`。本示例使用真实 TCP 收发和本机模拟设备，操作步骤和点位表见程序目录的 `examples/BarcodeToPlc/README.md`。
+双击程序目录的 `examples/BarcodeToPlc/打开扫码示例.cmd`，登录工程师账号。先启动「扫码追溯」订阅事件，再启动「数据采集」接收扫码枪报文。在主窗口点击「扩展操作 → 模拟扫码」，选中测试 PLC 查看条码回读。第一次扫码应为 `PCB-000001`。单工程「扫码写入 PLC」也可独立运行。两种方式共用设备和端口，请勿同时运行。
 
 ## 扫码枪接入「扫码追溯」
 
-1. 在设备管理中连接名为「扫码枪」的设备。在变量配置中新建自由协议变量「扫码」，接收起止符按设备设置。例如扫码枪以回车换行结束时，结束符填 `0D 0A`。关闭占用该通道的手动收发窗口。
-2. 先启动「扫码追溯」。该工程已用 `Events.Subscribe<string>("扫码完成", OnBarcode)` 订阅字符串事件。
-3. 在另一个工程「数据采集」中，用下面的代码替换原来的入口类，保存后启动。实际名称不同时，通过 `Devices.` 的代码提示选择设备和变量。
+1. 在 Qt 新建名为「扫码枪」的设备，配置自由协议变量「条码」。接收结束符按设备设置，回车换行对应 `0D 0A`。关闭占用该通道的手动收发窗口。
+2. 新建「测试PLC」和可读写的 String 变量「条码」。示例使用 Modbus TCP 站号 1，字节序 ABCD，起始地址 400101，长度 32 字节。接入其他 PLC 时，先确认整个地址范围可用于测试。
+3. 连接这两台设备，先启动 `Traceability`，再启动 `Collector`。普通工程使用 Qt 连接的设备。独立示例中的 `Collector` 还会启动本机模拟设备。
+4. `Collector` 从 `FrameReceived` 获得完整报文，执行 `Topics.扫码完成.Publish(barcode)`。`Traceability` 在启动时执行 `Topics.扫码完成.Subscribe(OnBarcode)`，依次调用 `WriteAsync` 和 `ReadAsync`。收到相同条码也会再写一次。
+5. 查看两个工程的输出和变量页的回读结果。停用时先停止采集，再停止追溯。未订阅时错过的事件不会补发。
 
-```csharp
-using System.Threading.Tasks;
-using Workbench.SDK;
-
-public sealed class Scanner : Extension
-{
-    public override async Task OnStartAsync()
-    {
-        var channel = Devices.扫码枪.扫码;
-        channel.FrameReceived += OnScan;
-        await channel.StartAsync();
-    }
-
-    private void OnScan(string barcode) => Events.Publish("扫码完成", barcode);
-
-    public override void OnStop() => Devices.扫码枪.扫码.FrameReceived -= OnScan;
-}
-```
-
-扫码一次，在「扫码追溯」输出中查看「收到条码 …」。停止采集工程时工作台会释放通道。多个工程需要条码时，只让一个工程打开通道，其他工程订阅同名、同类型事件。
-
-没有扫码枪时，可在另一个工程的 `OnStart()` 中单独调用 `Events.Publish("扫码完成", "ABC123");` 验证订阅。先启动订阅方，错过的事件不会补发。
+未配置可读写的「测试PLC.条码」时，内置追溯模板只记录收到的条码，并提示配置点位。工作台仅在首次创建工程时生成模板，已有工程的用户源码保留。完整源码和点位表见程序目录的 `examples/BarcodeToPlc`。
 
 ## 构建应用
 

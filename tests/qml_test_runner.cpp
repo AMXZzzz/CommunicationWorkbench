@@ -21,6 +21,14 @@ class QmlTestSetup final : public QObject
     Q_OBJECT
     QTemporaryDir data;
 public:
+    Q_INVOKABLE bool useCodeStub() {
+        const auto base=data.filePath("Programs/Microsoft VS Code");
+        return data.isValid() && QDir().mkpath(base+"/resources/app/out")
+            && QFile::copy(QCoreApplication::applicationDirPath()+"/workbench_code_stub.exe",base+"/Code.exe")
+            && write(base+"/resources/app/out/cli.js","")
+            && qputenv("LOCALAPPDATA",data.path().toLocal8Bit())
+            && qEnvironmentVariable("LOCALAPPDATA")==data.path();
+    }
     Q_INVOKABLE QObject *createFieldService() { return new FieldService(this); }
     Q_INVOKABLE QStringList loopbackEndpoints() {
         QTcpServer scanner, plc;

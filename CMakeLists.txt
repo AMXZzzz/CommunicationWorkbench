@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.16 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.17 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -83,7 +83,8 @@ endif()
 function(workbench_stage_host target)
     if(WORKBENCH_CSHARP)
         qt_add_resources(${target} extension_examples PREFIX "/"
-            FILES examples/BarcodeToPlc/BarcodeToPlc.cs examples/BarcodeToPlc/DemoDevices.cs)
+            FILES examples/BarcodeToPlc/BarcodeToPlc.cs examples/BarcodeToPlc/DemoDevices.cs
+                  examples/BarcodeToPlc/Collector.cs examples/BarcodeToPlc/Traceability.cs)
         add_custom_target(${target}_extensions
             COMMAND "${CMAKE_COMMAND}" "-Ddest=$<TARGET_FILE_DIR:${target}>/extensions"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/extensions/cleanup-legacy.cmake"
@@ -209,6 +210,12 @@ if(WORKBENCH_BUILD_TESTS)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/qml_test_runner.cpp")
         qt_add_executable(workbench_qml_tests tests/qml_test_runner.cpp ${studio_sources})
         workbench_stage_host(workbench_qml_tests)
+        if(WORKBENCH_CSHARP)
+            qt_add_executable(workbench_code_stub WIN32 tests/code_stub.cpp)
+            target_link_libraries(workbench_code_stub PRIVATE Qt6::Core)
+            set_target_properties(workbench_code_stub PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>")
+            add_dependencies(workbench_qml_tests workbench_code_stub)
+        endif()
         target_compile_definitions(workbench_qml_tests PRIVATE WORKBENCH_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
         target_link_libraries(workbench_qml_tests PRIVATE workbench_application workbench_models workbench_storage Qt6::QuickTest Qt6::Quick Qt6::QuickControls2)
         set_target_properties(workbench_qml_tests PROPERTIES
@@ -219,7 +226,7 @@ if(WORKBENCH_BUILD_TESTS)
         endif()
         file(GLOB qml_test_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_*.qml")
         foreach(tfile IN LISTS qml_test_files)
-            if(NOT WORKBENCH_CSHARP AND tfile MATCHES "/tst_(barcode_to_plc|extensions|extension_features|navigation|studio).qml$")
+            if(NOT WORKBENCH_CSHARP AND tfile MATCHES "/tst_(barcode_to_plc|extensions|extension_features|navigation|studio|topics).qml$")
                 continue()
             endif()
             get_filename_component(tname "${tfile}" NAME_WE)
@@ -273,6 +280,8 @@ if(WIN32)
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                 "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/BarcodeToPlc.json"
                 "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/BarcodeToPlc.cs"
+                "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/Collector.cs"
+                "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/Traceability.cs"
                 "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/DemoDevices.cs"
                 "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/README.md"
                 "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/打开扫码示例.cmd"

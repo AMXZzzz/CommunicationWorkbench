@@ -28,11 +28,11 @@ TestCase {
         for(let i=0;i<ui.outputModel.count;i++)text.push(ui.outputModel.get(i).body)
         return text.join("\n")
     }
-    function start(){
-        ui.toggleProject(ui.projects.findIndex(p=>p.id==="BarcodeToPlc"))
-        tryVerify(()=>["运行中","失败"].includes(ui.engine.status("BarcodeToPlc")),45000)
-        if(ui.engine.status("BarcodeToPlc")!=="运行中")console.warn(messages())
-        compare(ui.engine.status("BarcodeToPlc"),"运行中")
+    function start(id="BarcodeToPlc"){
+        ui.toggleProject(ui.projects.findIndex(p=>p.id===id))
+        tryVerify(()=>["运行中","失败"].includes(ui.engine.status(id)),45000)
+        if(ui.engine.status(id)!=="运行中")console.warn(messages())
+        compare(ui.engine.status(id),"运行中")
     }
     function trigger(name){
         const find=()=>bridge.actions.find(a=>a.title===name)
@@ -83,6 +83,43 @@ TestCase {
         trigger("模拟扫码")
         tryVerify(()=>operations.length===8)
         compare(operations[7].value,"PCB-000001")
+    }
+    function test_03_publish_subscribe(){
+        ui.engine.stop("BarcodeToPlc")
+        tryVerify(()=>!ui.engine.workers.size && !session.devicesData.some(d=>d.online))
+        operations=[]
+        frames=[]
+        start("Traceability")
+        start("Collector")
+        const channel=session.variables.live.rawChannels.get("demo-scanner")
+        compare(channel.client.owner.id,"Collector")
+        trigger("模拟扫码")
+        trigger("重发上次条码")
+        trigger("模拟扫码")
+        tryVerify(()=>operations.length>=6,8000)
+        const codes=["PCB-000001","PCB-000001","PCB-000002"]
+        compare(frames.map(f=>f.text),codes)
+        compare(operations.length,6)
+        codes.forEach((code,i)=>{
+            compare(operations[i*2],{id:"demo-plc",operation:"write",value:code,error:""})
+            compare(operations[i*2+1],{id:"demo-plc",operation:"read",value:code,error:""})
+        })
+        const key=session.variables.live.wireSignature(session.variables.rowFor("demo-barcode"))
+        compare(session.journal.lastWrite(key).project,"Traceability")
+        tryVerify(()=>messages().includes("已发布「扫码完成」 PCB-000002") && messages().includes("收到条码 PCB-000002"))
+        // A stopped subscriber misses this scan. Restarting must not replay it or duplicate writes.
+        ui.engine.stop("Traceability")
+        tryVerify(()=>!ui.engine.workers.has("Traceability"))
+        trigger("模拟扫码")
+        tryVerify(()=>messages().includes("已发布「扫码完成」 PCB-000003"))
+        start("Traceability")
+        trigger("模拟扫码")
+        tryVerify(()=>messages().includes("条码 PCB-000004 已写入测试 PLC 400101，回读一致"))
+        compare(operations.length,8)
+        compare(operations[6].value,"PCB-000004")
+        compare(operations[7].value,"PCB-000004")
+        ui.engine.stop("Collector")
+        tryVerify(()=>!session.variables.live.rawChannels.size && !bridge.actions.length)
     }
     function cleanupTestCase(){
         ui.engine.shutdown()

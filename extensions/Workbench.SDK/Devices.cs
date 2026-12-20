@@ -119,8 +119,13 @@ public abstract class Variable
     internal void Deliver(Sample sample,bool changed) => Sampled?.Invoke(sample,changed);
     /// <summary>当前是否有有效缓存值。读取 Value 前可先检查此属性。</summary>
     public bool HasValue => Value != null;
-    /// <summary>缓存值发生变化时触发，参数为新的缓存值，可能为 null。</summary>
+    /// <summary>缓存值发生变化时触发，参数为新的缓存值，可能为 null。工程停止时自动解除订阅。</summary>
     public event Action<object?>? Changed;
+    internal virtual void ClearHandlers()
+    {
+        Sampled = null;
+        Changed = null;
+    }
     internal Variable(string device, JsonElement item)
     {
         Id=item.Text("key"); DeviceId=device; Name=item.Text("name"); Address=item.Text("address");
@@ -175,8 +180,13 @@ public class Variable<T> : Variable
     public new async Task<T> ReadAsync() => (T)await base.ReadAsync().ConfigureAwait(false);
     /// <summary>向设备写入指定类型的值。自由协议通道请使用 SendAsync。</summary>
     public Task<CommunicationResult> WriteAsync(T value) => base.WriteAsync(value!);
-    /// <summary>收到与缓存不同的有效值时触发，回调参数为新值。</summary>
+    /// <summary>收到与缓存不同的有效值时触发，回调参数为新值。工程停止时自动解除订阅。</summary>
     public event Action<T>? ValueChanged;
+    internal override void ClearHandlers()
+    {
+        base.ClearHandlers();
+        ValueChanged = null;
+    }
     internal override object Parse(string text)
     {
         if (typeof(T)==typeof(bool)) return text.ToUpperInvariant() switch {
@@ -192,9 +202,14 @@ public class Variable<T> : Variable
 public sealed class RawChannel : Variable<string>
 {
     internal RawChannel(string id, JsonElement item) : base(id,item) { }
-    /// <summary>每收到一帧完整报文时触发，回调参数为报文文本。连续相同的报文也可接收。</summary>
+    /// <summary>每帧触发一次，参数为完整报文文本。连续相同报文也会触发。工程停止时自动解除订阅并释放通道。</summary>
     public event Action<string>? FrameReceived;
     internal void Frame(string text) => FrameReceived?.Invoke(text);
+    internal override void ClearHandlers()
+    {
+        base.ClearHandlers();
+        FrameReceived = null;
+    }
     /// <summary>打开自由协议通道并开始接收报文。请先连接设备并订阅 FrameReceived。</summary>
     public Task<CommunicationResult> StartAsync() => Session.Request(new { op="rawStart", key=Id });
     /// <summary>停止收发并释放当前工程占用的自由协议通道。</summary>
