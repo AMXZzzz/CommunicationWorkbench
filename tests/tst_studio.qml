@@ -28,6 +28,7 @@ TestCase {
         const base=ui.disk.root()
         const folders=JSON.parse(testDisk.read(base+"/Workbench.code-workspace")).folders
         compare(folders.length,3)
+        compare(folders.map(f=>f.path),ui.projects.map(p=>p.id+"/"+p.id))
         const generated=testDisk.read(base+"/Collector/Workbench.g.cs")
         verify(generated.includes("Variable<short> @速度"))
         verify(generated.includes("Variable<float> @温度"))
@@ -77,18 +78,22 @@ TestCase {
         for(const pattern of ["**/bin","**/obj","*.sln","**/Workbench.SDK.dll","**/Workbench.SDK.xml","**/Workbench.g.cs"])
             compare(defaults[pattern],true)
         compare(defaults["**/*.cs"],undefined)
-        compare(defaults["**/*.csproj"],undefined)
+        compare(defaults["**/*.csproj"],true)
+        compare(config.folders[0].path,"Collector/Collector")
+        verify(testDisk.read(ui.disk.root()+"/"+config.folders[0].path+"/Collector.csproj").includes("../Workbench.SDK.dll"))
         verify(testDisk.read(ui.disk.root()+"/Collector/Collector.sln").includes("Collector.csproj"))
 
         // Existing workspaces can contain C# extension settings and custom file filters.
         config.settings["dotnet.defaultSolution"]="Collector/Collector.sln"
-        config.settings["files.exclude"]={"**/bin":true,"**/obj":true,"**/Workbench.g.cs":false,"**/*.bak":true}
+        config.settings["files.exclude"]={"**/bin":true,"**/obj":true,"**/Workbench.g.cs":false,"**/*.bak":true,"**/*.csproj":false}
         config.extensions.recommendations.push("example.keep")
         verify(testDisk.write(path,JSON.stringify(config)))
         verify(ui.prepare())
         const refreshed=read()
         compare(refreshed.settings["dotnet.defaultSolution"],"Collector/Collector.sln")
         compare(refreshed.settings["files.exclude"]["**/Workbench.g.cs"],false)
+        compare(refreshed.folders[0].path,"Collector")
+        compare(refreshed.settings["files.exclude"]["**/*.csproj"],false)
         compare(refreshed.settings["files.exclude"]["**/*.bak"],true)
         compare(refreshed.settings["files.exclude"]["*.sln"],true)
         compare(refreshed.settings["files.exclude"]["**/Workbench.SDK.dll"],true)
@@ -98,6 +103,11 @@ TestCase {
         const text=testDisk.read(path)
         verify(ui.prepare())
         compare(testDisk.read(path),text)
+        refreshed.settings["files.exclude"]["**/Workbench.g.cs"]=true
+        verify(testDisk.write(path,JSON.stringify(refreshed)))
+        verify(ui.prepare())
+        compare(read().folders[0].path,"Collector/Collector")
+        compare(read().settings["files.exclude"]["**/*.csproj"],false)
     }
     function test_02_templates(){
         for(const p of Catalog.templates()){
@@ -124,7 +134,9 @@ TestCase {
         verify(ui.prepare())
         verify(testDisk.read(docs).includes("打开自由协议通道"))
         compare(testDisk.read(path),"// external edit")
-        compare(JSON.parse(testDisk.read(ui.disk.root()+"/Workbench.code-workspace")).folders.length,4)
+        const folders=JSON.parse(testDisk.read(ui.disk.root()+"/Workbench.code-workspace")).folders
+        compare(folders.length,4)
+        compare(folders[3].path,"Inspection/Inspection")
     }
     function test_04_async_editor(){
         verify(testDisk.useCodeStub())

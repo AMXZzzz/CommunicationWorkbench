@@ -15,7 +15,7 @@
 #include <QVersionNumber>
 
 #ifndef WORKBENCH_APP_VERSION
-#define WORKBENCH_APP_VERSION "1.0.19"
+#define WORKBENCH_APP_VERSION "1.0.20"
 #endif
 
 namespace {

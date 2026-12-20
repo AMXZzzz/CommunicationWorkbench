@@ -4,7 +4,7 @@
 
 **只打开、编译和运行可信工程。** MSBuild 可以执行构建脚本。每个工程在独立的本机进程中运行，拥有当前 Windows 用户的文件和网络权限，能够读写现场设备。进程隔离不提供安全沙箱。请先在离线工程调试。
 
-v1.0.19 沿用 SDK 2.2。更新 Workbench 插件到 1.2.0 后，重新加载 VS Code 窗口。已有 SDK 2.2 工程无需为查看事件重新编译或授权。从更早的 SDK 升级时，请工程师打开「扩展开发」同步 SDK，重新编译并检查运行结果，按需重新授权现场启停。用户源码保留。
+工作台沿用 SDK 2.2。使用单层工作区时，请将 Workbench 插件更新到 1.2.1 或更高版本，重新加载 VS Code 窗口。已有 SDK 2.2 工程无需为查看事件重新编译或授权。从更早的 SDK 升级时，请工程师打开「扩展开发」同步 SDK，重新编译并检查运行结果，按需重新授权现场启停。用户源码保留。
 
 ## 首次使用
 
@@ -16,7 +16,10 @@ v1.0.19 沿用 SDK 2.2。更新 Workbench 插件到 1.2.0 后，重新加载 VS 
 
 ## 源码、编译与运行
 
-现场工程 `project.json` 旁会生成 `project.Extensions/Workbench.code-workspace`。VS Code 资源管理器默认隐藏各工程根目录的 `.sln`、`Workbench.SDK.dll`、`Workbench.SDK.xml` 和 `Workbench.g.cs`。这些文件仍在磁盘上，供编译、代码提示和定位使用。要显示某项，在该工作区的 `files.exclude` 中将对应规则设为 `false`。工作台刷新时会保留这个选择。
+现场工程 `project.json` 旁会生成 `project.Extensions/Workbench.code-workspace`。VS Code 直接打开每个工程的源码目录，展开 `Collector` 就能看到 `Collector.cs`、`Models` 等文件和目录。磁盘上仍保留独立解决方案、SDK 和生成代码。
+
+- 工作区默认隐藏 `.csproj`。可在 C# 项目详细信息的「包」节点管理 NuGet 依赖。要编辑构建设置，在「通讯调试工具 → 扩展工程」右键对应工程，选择「打开项目文件 (.csproj)」。
+- 希望始终看到项目文件时，在工作区 `files.exclude` 里将 `**/*.csproj` 设为 `false`。若明确显示 `*.sln`、`**/Workbench.SDK.dll`、`**/Workbench.SDK.xml` 或 `**/Workbench.g.cs`，下次工作台同步会打开上一级解决方案目录。工作台会保留这些选择。
 
 每个工程的 `.csproj` 和源码仍可直接编辑。开发者可创建文件夹、多个 .cs 文件、WPF XAML 或添加 NuGet 引用。请保留入口程序集名称和 SDK 引用。使用 Windows Forms 时可在项目中启用 UseWindowsForms。Qt 维护绑定文件、设备目录和工作区的 folders 列表，避免手工修改生成内容。
 

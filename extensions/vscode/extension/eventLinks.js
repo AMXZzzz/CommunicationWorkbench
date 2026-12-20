@@ -10,19 +10,27 @@ const range=pos=>new vscode.Range(pos.line,pos.column,pos.line,pos.column+pos.le
 const caption=site=>roles[site.role]+'  '+(site.method||site.project)
 const details=(site,pos)=>path.join(site.project,pos.file)+':'+(pos.line+1)
 
+// Explorer normally opens <id>/<id>. Showing solution files opens <id> instead.
+function solutionDir(folder){
+    if(folder.uri.scheme!=='file')return
+    const root=path.dirname(workspace.workspaceFile.fsPath)
+    const base=folder.uri.fsPath
+    const parent=path.dirname(base)
+    if(parent===root)return base
+    if(path.dirname(parent)===root && path.basename(base)===path.basename(parent))return parent
+}
+
 async function diskSources(folder){
     const base=folder.uri.fsPath
     const files=await workspace.findFiles(new vscode.RelativePattern(folder,'**/*.cs'),excluded)
-    const paths=new Map(files.map(uri=>[uri.fsPath,uri]))
-    // Workbench.g.cs is normally hidden in the Explorer but defines the shared contract.
-    const generated=vscode.Uri.joinPath(folder.uri,'Workbench.g.cs')
-    paths.set(generated.fsPath,generated)
+    const paths=new Map(files.map(uri=>[path.relative(base,uri.fsPath),uri]))
+    // Roslyn identifies the generated catalog by this logical filename.
+    paths.set('Workbench.g.cs',vscode.Uri.file(path.join(solutionDir(folder),'Workbench.g.cs')))
     const text=Object.create(null)
-    for(const file of [...paths.keys()].sort()){
-        const rel=path.relative(base,file)
+    for(const rel of [...paths.keys()].sort()){
         if(ignored(rel) || rel.startsWith('..'+path.sep) || path.isAbsolute(rel))continue
         try{
-            text[rel]=Buffer.from(await workspace.fs.readFile(paths.get(file))).toString('utf8').replace(/^\uFEFF/,'')
+            text[rel]=Buffer.from(await workspace.fs.readFile(paths.get(rel))).toString('utf8').replace(/^\uFEFF/,'')
         }catch(e){
             if(e.code!=='FileNotFound' && e.code!=='ENOENT')throw e
         }
@@ -97,9 +105,10 @@ function registerEvents(context,folders,tree,changed,report){
         }
     }
     function schedule(uri,fromEditor=false){
-        const folder=workspace.getWorkspaceFolder(uri)
+        const containing=workspace.getWorkspaceFolder(uri)
+        const folder=folders().find(f=>f.uri.fsPath===containing?.uri.fsPath ||
+            path.join(solutionDir(f),'Workbench.g.cs')===uri.fsPath)
         if(!folder || ignored(path.relative(folder.uri.fsPath,uri.fsPath)))return
-        if(!folders().some(f=>f.uri.fsPath===folder.uri.fsPath))return
         if(!fromEditor)snapshots.delete(folder.uri.fsPath)
         pending.add(folder.uri.fsPath)
         clearTimeout(timer)
@@ -160,8 +169,11 @@ function registerEvents(context,folders,tree,changed,report){
         return hits.sort((a,b)=>Math.abs(a.call.column-selection.active.character)-Math.abs(b.call.column-selection.active.character))[0]?.name
     }
     const watcher=workspace.createFileSystemWatcher('**/*.cs')
+    const root=vscode.Uri.file(path.dirname(workspace.workspaceFile.fsPath))
+    const catalogs=workspace.createFileSystemWatcher(new vscode.RelativePattern(root,'*/Workbench.g.cs'))
     const onDoc=doc=>{if(doc.languageId==='csharp')schedule(doc.uri)}
-    context.subscriptions.push(client,lenses,watcher,
+    context.subscriptions.push(client,lenses,watcher,catalogs,
+        catalogs.onDidCreate(schedule),catalogs.onDidChange(schedule),catalogs.onDidDelete(schedule),
         watcher.onDidCreate(schedule),watcher.onDidChange(schedule),watcher.onDidDelete(schedule),
         workspace.onDidChangeTextDocument(e=>{
             if(e.contentChanges.length && e.document.languageId==='csharp')schedule(e.document.uri,true)
@@ -176,4 +188,4 @@ function registerEvents(context,folders,tree,changed,report){
         {dispose:()=>{disposed=true;clearTimeout(timer)}})
     return {refresh,owners,nameAt,has:name=>graph.topics.has(name),registration:site=>open(site,true)}
 }
-module.exports={registerEvents}
+module.exports={registerEvents,solutionDir}

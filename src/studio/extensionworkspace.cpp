@@ -121,14 +121,12 @@ QString ExtensionWorkspace::refresh(const QStringList &ids,const QString &genera
     QFile docs(sdkPath()+"Workbench.SDK.xml");
     if(!docs.open(QIODevice::ReadOnly))return "缺少 Workbench.SDK.xml";
     const auto comments=docs.readAll();
-    QJsonArray folders;
     for(const auto &id:ids) {
         const auto base=m_root+"/"+id+"/";
         if(!QFileInfo::exists(base+id+".sln"))return "解决方案缺失 "+base+id+".sln";
         if(!updateFile(base+"Workbench.g.cs",generated.toUtf8()) ||
            !updateFile(base+"Workbench.SDK.dll",bytes) ||
            !updateFile(base+"Workbench.SDK.xml",comments)) return "无法更新 SDK 或设备绑定 "+id;
-        folders.append(QJsonObject{{"path",id}});
     }
     QJsonObject workspace{
         {"extensions",QJsonObject{{"recommendations",QJsonArray{"ms-dotnettools.csharp"}}}},
@@ -141,14 +139,22 @@ QString ExtensionWorkspace::refresh(const QStringList &ids,const QString &genera
         workspace=doc.object();
         previous.close();
     }
-    workspace.insert("folders",folders);
     auto settings=workspace.value("settings").toObject();
     auto excluded=settings.value("files.exclude").toObject();
-    // Each solution is a workspace root. Keep explicit user overrides, including false.
-    for (const auto &pattern : {"**/bin","**/obj","*.sln","**/Workbench.SDK.dll",
-                                "**/Workbench.SDK.xml","**/Workbench.g.cs"}) {
+    // Open the source folder directly. If the user explicitly shows a solution-level
+    // file, keep the solution root so that file remains accessible.
+    bool showSolution=false;
+    for(const auto &pattern:{"*.sln","**/Workbench.SDK.dll","**/Workbench.SDK.xml","**/Workbench.g.cs"}) {
+        if(!excluded.value(pattern).toBool(true))showSolution=true;
+        if(!excluded.contains(pattern))excluded.insert(pattern,true);
+    }
+    for(const auto &pattern:{"**/bin","**/obj","**/*.csproj"}) {
         if(!excluded.contains(pattern)) excluded.insert(pattern,true);
     }
+    QJsonArray folders;
+    for(const auto &id:ids)
+        folders.append(QJsonObject{{"path",showSolution?id:id+"/"+id}});
+    workspace.insert("folders",folders);
     settings.insert("files.exclude",excluded);
     workspace.insert("settings",settings);
     if(!updateFile(path,QJsonDocument(workspace).toJson()) ||

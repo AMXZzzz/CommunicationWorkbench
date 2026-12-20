@@ -77,23 +77,23 @@ class Fake { public static void Publish(string topic,int x) {} }`,
     }finally{client.dispose()}
 }
 
-async function editorChecks(){
-    const fakeFolders=[...solutions.keys()].map(root=>({uri:file(root)}))
+async function editorChecks(compact){
+    const fakeFolders=[...solutions.keys()].map(root=>({uri:file(compact?path.join(root,path.basename(root)):root)}))
     const callbacks={},commands=new Map(),messages=[],jumps=[]
     let provider,tree,selected
     const on=name=>handler=>{callbacks[name]=handler;return {dispose(){}}}
     const workspace={
-        workspaceFolders:fakeFolders,textDocuments:[],
+        workspaceFolders:fakeFolders,workspaceFile:file(sol('Workbench.code-workspace')),textDocuments:[],
         getWorkspaceFolder:uri=>fakeFolders.find(f=>uri.fsPath.startsWith(f.uri.fsPath+path.sep)),
         findFiles:async pattern=>sourceUris().filter(u=>u.fsPath.startsWith(pattern.base.uri.fsPath+path.sep)
             && !u.fsPath.endsWith('Workbench.g.cs')),
         fs:{readFile:async uri=>{
-            const root=workspace.getWorkspaceFolder(uri).uri.fsPath
+            const root=[...solutions.keys()].find(dir=>uri.fsPath.startsWith(dir+path.sep))
             return Buffer.from(solutions.get(root)[path.relative(root,uri.fsPath)])
         }},
         onDidChangeTextDocument:on('edit'),onDidSaveTextDocument:on('save'),
         onDidCloseTextDocument:on('close'),onDidChangeWorkspaceFolders:on('folders'),
-        createFileSystemWatcher:()=>({onDidChange:on('disk'),onDidCreate:on('create'),onDidDelete:on('delete')})
+        createFileSystemWatcher:pattern=>({onDidChange:on(typeof pattern==='string'?'disk':'catalog'),onDidCreate:on('create'),onDidDelete:on('delete')})
     }
     const api={workspace,Uri:{file,joinPath:(parent,name)=>file(path.join(parent.fsPath,name))},
         RelativePattern:class {constructor(base){this.base=base}},
@@ -110,6 +110,9 @@ async function editorChecks(){
     require('node:vm').compileFunction(fs.readFileSync(fileName,'utf8'),['module','require'],{filename:fileName})(
         mod,id=>id==='vscode'?api:extensionRequire(id))
     const context={subscriptions:[]}
+    assert.equal(mod.exports.solutionDir(fakeFolders[0]),sol('Collector'))
+    assert.equal(mod.exports.solutionDir({uri:file(path.join(sol('Collector'),'Models'))}),undefined)
+    assert.equal(mod.exports.solutionDir({uri:file(path.join(sol('Collector'),'Collector','Models'))}),undefined)
     const item=(label,kind,icon,description,children,other)=>({label,kind,description,children,...other})
     const links=mod.exports.registerEvents(context,()=>fakeFolders,item,items=>tree=items,e=>messages.push(e))
     const execute=({command,arguments:args})=>commands.get(command)(...args)
@@ -123,6 +126,12 @@ async function editorChecks(){
         await links.refresh()
         if(messages.length)throw messages[0]
         assert.equal(tree.length,2)
+        assert(scan().tooltip.includes('一帧 & 一次通知'))
+        const defs=solutions.get(sol('Traceability'))
+        defs['Workbench.g.cs']=catalog.replace('一帧','刷新')
+        callbacks.catalog(file(path.join(sol('Traceability'),'Workbench.g.cs')))
+        await until(()=>scan().tooltip.includes('刷新'))
+        defs['Workbench.g.cs']=catalog
         assert.equal(scan().description,'[string]  1 个发布方 · 1 个订阅方')
         const [pub,sub]=scan().children
         assert.equal(pub.label,'发布  Collector.OnScan')
@@ -152,19 +161,22 @@ async function editorChecks(){
         callbacks.close(doc)
         await until(()=>counts()[0]==='1 个发布方')
         const files=solutions.get(sol('Collector'))
-        files['Renamed.cs']=files[path.join('Collector','Collector.cs')]
+        const rename=path.join('Collector','Renamed.cs')
+        files[rename]=files[path.join('Collector','Collector.cs')]
         delete files[path.join('Collector','Collector.cs')]
         callbacks.delete(doc.uri)
-        callbacks.create(file(path.join(sol('Collector'),'Renamed.cs')))
-        await until(()=>scan().children[0].site.call.file==='Renamed.cs')
+        callbacks.create(file(path.join(sol('Collector'),rename)))
+        await until(()=>scan().children[0].site.call.file===(compact?'Renamed.cs':rename))
         assert.equal(provider.provideCodeLenses(doc).length,0)
         fakeFolders.shift()
         await links.refresh()
+        files[path.join('Collector','Collector.cs')]=files[rename]
+        delete files[rename]
         assert.deepEqual(counts(),['0 个发布方','1 个订阅方'])
         assert.equal(messages.length,0)
-        console.log('PASS example graph, navigation, CodeLens, multiple results, unsaved edits, discard, rename and removal')
+        console.log('PASS',compact?'source roots':'solution roots','catalog refresh, navigation, CodeLens, multiple results, unsaved edits, discard, rename and removal')
     }finally{
         for(const sub of context.subscriptions)sub?.dispose?.()
     }
 }
-analyzerChecks().then(editorChecks).catch(error=>{console.error(error);process.exitCode=1})
+analyzerChecks().then(()=>editorChecks(true)).then(()=>editorChecks(false)).catch(error=>{console.error(error);process.exitCode=1})

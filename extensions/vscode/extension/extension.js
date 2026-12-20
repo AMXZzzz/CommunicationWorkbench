@@ -4,7 +4,7 @@ const net = require('node:net')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const crypto = require('node:crypto')
-const {registerEvents} = require('./eventLinks')
+const {registerEvents,solutionDir} = require('./eventLinks')
 const {window, workspace, commands} = vscode
 const prefix = 'workbenchQt.'
 const exclude = '**/{bin,obj,.git}/**'
@@ -101,7 +101,7 @@ async function activate(context){
     const notify=new vscode.EventEmitter()
     const output=window.createOutputChannel('通讯调试工具')
     const send=(op,id,extra)=>request(root,{op,id,...extra})
-    const folders=()=> (workspace.workspaceFolders||[]).filter(f=>path.dirname(f.uri.fsPath)===root)
+    const folders=()=> (workspace.workspaceFolders||[]).filter(solutionDir)
     let devices=[],projectItems=[],groups=[],events=[],refreshId=0
     function render(){
         groups=[tree('扩展工程','solutions','layers',''+projectItems.length,projectItems),
@@ -163,6 +163,10 @@ async function activate(context){
         if(!project)project=await window.showQuickPick(projectItems.map(p=>({label:p.project,...p})),{placeHolder:'选择扩展工程'})
         if(!project)return
         const {project:id,folder}=project
+        if(action==='openProject'){
+            const file=path.join(solutionDir(folder),id,id+'.csproj')
+            return window.showTextDocument(vscode.Uri.file(file),{preview:false})
+        }
         if(action==='export')return send('export',id)
         if(['build','start','restart','debug'].includes(action)){
             for(const doc of workspace.textDocuments){
