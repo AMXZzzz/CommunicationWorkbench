@@ -75,6 +75,82 @@ public sealed class SpeedMonitor : Extension
 - 另一工程可用 `Events.Subscribe<short>("速度更新", n => Log.Info(n.ToString()))` 订阅并通过返回的 IDisposable 取消订阅。事件只向当前已启动或正在启动的工程广播，不保留历史。通过 `Extensions.Traceability.IsRunning` 查询工程状态。
 - 入口和事件回调在扩展自己的 STA 调度线程执行，可使用 C# 创建 WPF 窗口。请避免长时间阻塞该线程。长任务在后台执行并观察 `Stopping` 取消令牌。在 `OnStop` 或 `OnStopAsync` 中清理资源，停止后不再接受新的设备请求。
 
+## 通信回调与回执
+
+在扩展入口类中重写需要的回调。工作台把采集和报文发给运行中的工程，请按变量标识筛选。只关心一个点位时可以继续订阅它的 `ValueChanged` 或 `FrameReceived`。不要用两套回调重复处理同一笔业务。
+
+| 可重写方法 | 触发条件 |
+| --- | --- |
+| `OnDeviceConnected(Device device)`、`OnDeviceDisconnected(Device device)` | 在线状态发生切换。启动时用 `IsConnected` 检查已有连接，用 `LastError` 查看当前连接异常 |
+| `OnSample(Sample point)` | 每次成功采集普通变量，包括相同数值。合并的并发读取只产生一次采样 |
+| `OnValueChanged(Sample point)` | 缓存收到不同的有效值，包括首次有效读数。使用 `point.Value` 和 `point.Timestamp` 读取本次快照 |
+| `OnFrameReceived(RawFrame frame)` | 自由协议每个完整帧，重复条码也触发。可读 `Channel`、`Text`、`Hex` 和 `Timestamp` |
+| `OnCommunicationCompleted(CommunicationResult result)` | 本工程发出的 SDK 请求收到成功或失败回执。连接请求成功表示工作台已受理 |
+| `OnWriteCompleted(CommunicationResult result)` | 本工程普通变量写入完成，含写入被拒绝。与通用回执使用同一 Ticket |
+| `OnError(Error error)` | 请求失败、轮询失败、解码失败、连接异常或通道异常关闭。后台通知的 Ticket 为 0 |
+
+回调在工程自己的调度线程上执行，耗时操作应移到后台。不要在采样回调中无条件再次读取同一点，也不要在写入回调中自动重复写入。如工程已有同名模型，使用 `Workbench.SDK.Sample` 和 `Workbench.SDK.Error` 区分。
+
+### 两台扫码枪并行接收
+
+示例假定两台设备已在线且都配置了「扫码」自由协议变量。
+
+```csharp
+using Workbench.SDK;
+
+public sealed class TwoScanners : Extension
+{
+    public override Task OnStartAsync() => Task.WhenAll(
+        Devices.扫码枪A.扫码.StartAsync(),
+        Devices.扫码枪B.扫码.StartAsync());
+
+    public override void OnFrameReceived(RawFrame frame)
+    {
+        if (frame.Channel == Devices.扫码枪A.扫码)
+            Events.Publish("A线扫码", frame.Text);
+        else if (frame.Channel == Devices.扫码枪B.扫码)
+            Events.Publish("B线扫码", frame.Text);
+    }
+
+    public override void OnError(Workbench.SDK.Error error) =>
+        Log.Error($"[{error.Code}] {error.DeviceId}/{error.VariableId} {error.Message}");
+}
+```
+
+独立连接可分属同一个或不同工程。同一设备或共享串口只允许一个占用方，包括手动和远程终端。通道占用期间该连接的普通读写暂停。发送同一路的下一帧前先等待上一笔完成。调用 `await channel.StopAsync()` 释放指定通道，停止工程时工作台释放该工程的所有通道。断线后该通道关闭，设备重新上线后可再次调用 `StartAsync()`。其它通道继续运行。
+
+### 定位一次通信失败
+
+保留原有的 `ReadAsync`、`WriteAsync`、`SendAsync`。需要完整回执时使用 `ReadWithResultAsync()`、`WriteWithResultAsync(value)` 或 `SendWithResultAsync(text, hex)`。下面的方法可放在入口类中。
+
+```csharp
+private async Task ReadSpeedAsync()
+{
+    try
+    {
+        var r = await Devices.一号线.速度.ReadWithResultAsync();
+        Log.Info($"#{r.Ticket} {r.Address} = {r.Value}，耗时 {r.ElapsedMs} ms");
+    }
+    catch (CommunicationException ex)
+    {
+        var r = ex.Result;
+        Log.Error($"#{r.Ticket} {r.Operation} {r.DeviceId}/{r.VariableId} {r.Error!.Code} {ex.Message}");
+    }
+}
+```
+
+`Ticket` 在本次工程进程内关联请求与回执。`Timestamp` 是回执时间，`ElapsedMs` 包含工作台排队和处理时间。`Value` 在读取时为读数文本，写入时为提交值，发送时为发送字节数文本。写入成功后如需确认现场结果，请另行回读。通道发送完成不保证对端已处理。
+
+请求失败时，调用方收到 `CommunicationException`，原来的 `catch (InvalidOperationException)` 仍能捕获。错误回调另行通知，不能替代调用处的异常处理。工程停止时待处理请求可能取消，已发出的指令无法撤回。
+
+| 错误分类 | 含义 |
+| --- | --- |
+| `Offline`、`Connection`、`NotFound` | 设备离线、连接异常或目标不存在 |
+| `ChannelBusy`、`ChannelClosed`、`PulsePending`、`QueueFull` | 通道占用、通道关闭、脉冲待复位或队列已满 |
+| `AccessDenied`、`InvalidValue`、`InvalidConfig`、`InvalidOperation` | 变量权限、输入值、配置或操作类型不符合要求 |
+| `Timeout`、`Transport`、`PollFailed`、`Decode` | 请求超时、底层通信失败、后台轮询失败或数值解析失败 |
+| `Rejected`、`Internal` | 工作台拒绝请求或处理请求时发生内部错误，具体原因见 Message |
+
 ## 扫码枪接入「扫码追溯」
 
 1. 在设备管理中连接名为「扫码枪」的设备。在变量配置中新建自由协议变量「扫码」，接收起止符按设备设置。例如扫码枪以回车换行结束时，结束符填 `0D 0A`。关闭占用该通道的手动收发窗口。

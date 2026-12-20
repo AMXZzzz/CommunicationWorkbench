@@ -81,6 +81,8 @@ TestCase {
         verify(testDisk.read(ui.disk.root()+"/Inspection/Inspection/Inspection.csproj").includes("<RootNamespace>Workshop</RootNamespace>"))
         const docs=ui.disk.root()+"/Inspection/Workbench.SDK.xml"
         verify(testDisk.read(docs).includes("M:Workbench.SDK.RawChannel.StartAsync"))
+        verify(testDisk.read(docs).includes("M:Workbench.SDK.Extension.OnSample"))
+        verify(testDisk.read(docs).includes("M:Workbench.SDK.RawChannel.SendWithResultAsync"))
         verify(testDisk.write(docs,""))
         verify(testDisk.write(path,"// external edit"))
         verify(ui.prepare())

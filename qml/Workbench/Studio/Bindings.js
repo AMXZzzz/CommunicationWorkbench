@@ -15,7 +15,7 @@ function snapshot(studio,includeNotes=false) {
                 value:row.online && !r.error && !r.stale && r.observedAt && r.access!=="WO" ? String(r.value) : null}
         })
         return {id:row.id,name:row.name,alias:d.name,protocol:row.protocol,endpoint:row.endpoint||"",
-            online:!!row.online,route:Bindings.routeSignature(row),points}
+            online:!!row.online,state:row.state||"",lastError:row.lastError||"",route:Bindings.routeSignature(row),points}
     })
 }
 function schema(devices) {

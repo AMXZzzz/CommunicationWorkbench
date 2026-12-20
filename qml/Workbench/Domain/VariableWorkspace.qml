@@ -108,7 +108,7 @@ QtObject {
             notify("设备离线、点位不存在或变量不允许写入");return false
         }
         var result=store.formatInput(target.kind,String(input),target.decimals)
-        if(result.error){validation(key,result.error);notify(result.error);return false}
+        if(result.error){receipt?.rejected?.("InvalidValue",result.error);validation(key,result.error);notify(result.error);return false}
         validation(key,"")
         return live.request(target,"write",result.value,!!receipt,Math.max(0,Number(pulseMs)||0),receipt,source)
     }

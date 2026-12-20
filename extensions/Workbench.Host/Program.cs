@@ -7,10 +7,10 @@ using Workbench.SDK;
 
 namespace Workbench.Host;
 
-internal static class Program
+internal static partial class Program
 {
     private static TextWriter output=null!;
-    private static readonly ConcurrentDictionary<int,TaskCompletionSource<string>> Pending=new();
+    private static readonly ConcurrentDictionary<int,TaskCompletionSource<CommunicationResult>> Pending=new();
     private static int sequence;
     private static Extension? extension;
     private static Dispatcher dispatcher=null!;
@@ -18,11 +18,11 @@ internal static class Program
 
     internal static void Send(object packet) => output.WriteLine(JsonSerializer.Serialize(packet));
 
-    private static async Task<string> Request(object body)
+    private static async Task<CommunicationResult> Request(object body)
     {
         Session.Stop.Token.ThrowIfCancellationRequested();
         var ticket=Interlocked.Increment(ref sequence);
-        var task=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var task=new TaskCompletionSource<CommunicationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         Pending[ticket]=task;
         try
         {
@@ -51,12 +51,13 @@ internal static class Program
                 {
                     if (Pending.TryGetValue(packet.GetProperty("ticket").GetInt32(),out var pending))
                     {
-                        var error=packet.Text("error");
-                        if (error.Length>0) pending.TrySetException(new InvalidOperationException(error));
-                        else pending.TrySetResult(packet.Text("value"));
+                        var result=Result(packet);
+                        Notify(e=>Completed(e,result));
+                        if (result.Success) pending.TrySetResult(result);
+                        else pending.TrySetException(new CommunicationException(result));
                     }
                 }
-                else if (op=="devices") DeviceCatalog.Load(packet.GetProperty("devices"));
+                else if (op=="devices") UpdateDevices(packet.GetProperty("devices"));
                 else if (op=="running") Session.Running=packet.GetProperty("ids").Deserialize<string[]>()!;
                 else dispatcher.InvokeAsync(()=>Session.Callback(()=>Dispatch(packet)));
             }
@@ -70,8 +71,9 @@ internal static class Program
         switch(p.Text("op"))
         {
             case "event": Events.Receive(p.Text("topic"),JsonSerializer.Deserialize<JsonElement>(p.Text("payload"))); break;
-            case "reading": Variables.GetById(p.Text("key")).Update(p.GetProperty("value").GetString()); break;
-            case "frame": ((RawChannel)Variables.GetById(p.Text("key"))).Frame(p.Text("text")); break;
+            case "reading": case "frame": case "channelError":
+                if (extension!=null && stopping==0) Reading(extension,p);
+                break;
         }
     }
 
@@ -87,6 +89,7 @@ internal static class Program
         try
         {
             extension=(Extension)Activator.CreateInstance(type)!;
+            ObserveOverrides(type);
             await extension.OnStartAsync();
             if (stopping==0) Send(new {op="started"});
         }

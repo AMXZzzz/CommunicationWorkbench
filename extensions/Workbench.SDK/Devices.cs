@@ -21,6 +21,9 @@ public class Device
     public bool IsConnected => DeviceCatalog.GetById(Id).connected;
     /// <summary>此设备配置的全部变量，包括自由协议通道。</summary>
     public IReadOnlyList<Variable> Variables => DeviceCatalog.GetById(Id).points;
+    /// <summary>当前连接异常的工作台诊断信息。连接正常时为空。</summary>
+    public string LastError => DeviceCatalog.GetById(Id).lastError;
+    private volatile string lastError="";
     private volatile bool connected;
     private readonly Variable[] points;
 
@@ -36,8 +39,9 @@ public class Device
         var source = DeviceCatalog.GetById(id);
         Id = id; Name = source.Name; Protocol = source.Protocol; Endpoint = source.Endpoint; points = source.points;
     }
-    internal void SetOnline(bool value)
+    internal void SetOnline(bool value,string reason)
     {
+        lastError=reason;
         connected=value;
         if(!value) foreach(var point in points) point.Invalidate();
     }
@@ -58,8 +62,8 @@ public class DeviceCatalog
     /// <summary>将设备配置添加到工作台并返回新设备。</summary>
     public static async Task<Device> AddAsync(DeviceConfig config)
     {
-        var id = await Session.Request(new { op="add", config }).ConfigureAwait(false);
-        return GetById(id);
+        var result = await Session.Request(new { op="add", config }).ConfigureAwait(false);
+        return GetById(result.Value);
     }
     internal static void Load(JsonElement values)
     {
@@ -68,7 +72,7 @@ public class DeviceCatalog
         {
             var id = item.Text("id");
             next[id] = devices.TryGetValue(id, out var prior) ? prior : new Device(item);
-            next[id].SetOnline(item.GetProperty("online").GetBoolean());
+            next[id].SetOnline(item.GetProperty("online").GetBoolean(), item.Text("state") is "reconnecting" or "error" ? item.Text("lastError") : "");
         }
         devices = next;
         Variables.Load(next.Values.SelectMany(d => d.Variables));
@@ -121,18 +125,27 @@ public abstract class Variable
         Decimals=item.GetProperty("decimals").GetInt32();
     }
     /// <summary>向设备请求读取普通变量。自由协议通道请订阅 FrameReceived。</summary>
-    public async Task<object> ReadAsync() => Parse(await Session.Request(new { op="read", key=Id }).ConfigureAwait(false));
+    public async Task<object> ReadAsync() => Parse((await ReadWithResultAsync().ConfigureAwait(false)).Value);
+    /// <summary>读取普通变量并返回回执，Value 为工作台读数文本。失败抛出 CommunicationException。</summary>
+    public Task<CommunicationResult> ReadWithResultAsync() => Session.Request(new { op="read", key=Id });
     /// <summary>向设备写入普通变量。自由协议通道请使用 SendAsync。</summary>
-    public Task WriteAsync(object value) => Session.Request(new { op="write", key=Id,
+    public Task WriteAsync(object value) => WriteWithResultAsync(value);
+    /// <summary>写入普通变量并返回回执，Value 为提交值，不代表设备回读。失败抛出 CommunicationException。</summary>
+    public Task<CommunicationResult> WriteWithResultAsync(object value) => Session.Request(new { op="write", key=Id,
         value=value is byte[] b ? Convert.ToHexString(b) : Convert.ToString(value, CultureInfo.InvariantCulture) });
     internal abstract object Parse(string text);
     internal void Invalidate() => cached=null;
-    internal void Update(string? value)
+    internal bool Update(string? value, out object? next)
     {
-        var next = value == null ? null : Parse(value);
-        if (Equals(cached,next) || (cached is byte[] a && next is byte[] b && a.AsSpan().SequenceEqual(b))) return;
+        next = value == null ? null : Parse(value);
+        if (Equals(cached,next) || (cached is byte[] a && next is byte[] b && a.AsSpan().SequenceEqual(b))) return false;
         cached = next;
-        Changed?.Invoke(next);
+        if (Changed is {} handler)
+        {
+            var snapshot=next;
+            Session.Callback(()=>handler(snapshot));
+        }
+        return true;
     }
     internal static Variable Create(string device, JsonElement item)
     {
@@ -146,7 +159,7 @@ public abstract class Variable
             "Bool" => new Variable<bool>(device,item), "Hex" => new Variable<byte[]>(device,item),
             "自由协议" => new RawChannel(device,item), _ => new Variable<string>(device,item)
         };
-        point.Update(item.GetProperty("value").GetString());
+        point.Update(item.GetProperty("value").GetString(),out _);
         return point;
     }
 }
@@ -188,7 +201,9 @@ public sealed class RawChannel : Variable<string>
     /// <summary>通过已打开的自由协议通道发送文本或十六进制报文。发送前请等待 StartAsync 完成。</summary>
     /// <param name="text">要发送的文本或十六进制字节串。</param>
     /// <param name="hex">为 true 时按十六进制解析，例如 02 41 03。默认发送文本。</param>
-    public Task SendAsync(string text, bool hex=false) => Session.Request(new { op="rawSend", key=Id, text, hex });
+    public Task SendAsync(string text, bool hex=false) => SendWithResultAsync(text,hex);
+    /// <summary>发送后返回回执，Value 为发送字节数文本，不代表对端已处理。失败抛出 CommunicationException。</summary>
+    public Task<CommunicationResult> SendWithResultAsync(string text, bool hex=false) => Session.Request(new { op="rawSend", key=Id, text, hex });
 }
 
 internal static class JsonFields

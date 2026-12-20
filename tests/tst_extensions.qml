@@ -21,12 +21,24 @@ TestCase {
         function readVariable(id,token,row){variableResult(id,token,"read",row.key==="v3"?"12.7":"42","")}
         function writeVariable(id,token,row,value){last=id+"/"+row.address+"="+value;++writes;variableResult(id,token,"write","","")}
         function startRaw(id,token,row){rawStateChanged(id,token,true,"")}
-        function sendRaw(id,token,value,hex){rawFrame(id,token,value,"");rawSent(id,token,value.length,"")}
+        property var held:null
+        function sendRaw(id,token,value,hex){
+            if(value==="hold"){held={id,token};return}
+            rawFrame(id,token,value,"41")
+            rawSent(id,token,value.length,"")
+            if(held){
+                rawFrame(held.id,held.token,"xyz","78 79 7A")
+                rawFrame(held.id,held.token,"xyz","78 79 7A")
+                rawSent(held.id,held.token,4,"")
+                held=null
+            }
+        }
         function stopRaw(id,token){rawStateChanged(id,token,false,"")}
     }
     QtObject {
         id:store
         property string filePath:"local-test.json"
+        function appendLog(level,source,message){}
         function loadAlarmHistory(){return []}
         function save(doc){return ""}
     }
@@ -131,20 +143,40 @@ TestCase {
             "public override async Task OnStartAsync(){",
             "Devices.一号线.速度.ValueChanged += n => Log.Info(\"callback=\"+n);",
             "short n=await Devices.一号线.速度.ReadAsync();",
+            'var result=await Devices.一号线.速度.ReadWithResultAsync();',
+            'if(result.Success && result.Ticket>0 && result.ElapsedMs>=0) Log.Info("read="+result.Value);',
             "decimal temp=await Devices.一号线.温度.ReadAsync(); Log.Info(\"temp=\"+temp.ToString(System.Globalization.CultureInfo.InvariantCulture));",
             "await Devices.二号线.目标.WriteAsync((short)(n+1));",
             "try { await Devices.一号线.速度.WriteAsync((short)9); } catch(InvalidOperationException){ Log.Info(\"denied\"); }",
+            'try { await Devices.二号线.目标.WriteWithResultAsync("bad"); } catch(CommunicationException e){Log.Info("bad="+e.Result.Error!.Code);}',
             "Events.Publish(\"扫码完成\",\"ABC123\"); }",
+            'int samples,changes;',
+            'public override void OnSample(Sample p){if(p.Variable.Id=="v1")Log.Info("sample="+(++samples));}',
+            'public override void OnValueChanged(Sample p){if(p.Variable.Id=="v1")Log.Info("changed="+(++changes));}',
+            'public override void OnCommunicationCompleted(CommunicationResult r){if(r.Success)Log.Info("ok="+r.Operation+"/"+r.VariableId);}',
+            'public override void OnWriteCompleted(CommunicationResult r){Log.Info("write="+r.Address+"/"+r.Success);}',
+            'public override void OnError(Error e){Log.Info("fault="+e.Code+"/"+e.DeviceId+"/"+e.VariableId+"/"+e.Message);}',
             "public override void OnStop(){Log.Info(\"stopped-hook\");} }"].join("\n"))
         toggle(0)
         phase("Collector","运行中")
         tryVerify(()=>seen("收到条码 ABC123"),3000)
+        tryVerify(()=>seen("fault=AccessDenied/one/v1/变量权限"))
+        verify(seen("write=40002/True"))
+        verify(seen("write=40001/False"))
+        verify(seen("ok=read/v1"))
+        verify(seen("read=42"))
+        verify(seen("bad=InvalidValue"))
+        verify(seen("sample=2"))
+        verify(seen("changed=1"))
+        verify(!seen("changed=2"))
         verify(seen("denied"))
         verify(seen("callback=42"))
         verify(seen("temp=12.7"))
         compare(wire.last,"two/40002=43")
         compare(wire.writes,1)
         const live=session.variables.live
+        live.applyReading(session.variables.rowFor("v1"),"","模拟超时",Date.now(),true,true)
+        tryVerify(()=>seen("fault=PollFailed/one/v1/模拟超时"))
         const key=live.wireSignature(session.variables.rowFor("v2"))
         compare(session.journal.lastWrite(key).project,"Collector")
         compare(session.journal.lastWrite(key).input,"43")
@@ -172,7 +204,9 @@ TestCase {
         verify(seen("扫码枪-added"))
         compare(session.devicesData.length,3)
         compare(session.devicesData[2].autoConnect,false)
+        session.devicesData=session.devicesData.concat([Object.assign({},session.devicesData[2],{id:"printer",name:"打印机",endpoint:"127.0.0.1:9001"})])
         const rows=session.variables.exportConfig()
+        rows.push({key:"print",name:"打印",deviceId:"printer",kind:"自由协议",access:"RAW"})
         rows.push({key:"raw",name:"扫码",deviceId:session.devicesData[2].id,kind:"自由协议",access:"RAW"})
         session.variables.loadConfig(rows)
         phase("Collector","已停止")
@@ -182,16 +216,55 @@ TestCase {
         source([
             "using Workbench.SDK; class Scanner : Extension { public override async Task OnStartAsync(){",
             "var ch=Devices.扫码枪.扫码; ch.FrameReceived += OnScan;",
-            "await ch.StartAsync(); await ch.SendAsync(\"xyz\"); }",
+            'var other=Devices.打印机.打印;',
+            'await Task.WhenAll(ch.StartAsync(),other.StartAsync());',
+            'try {await ch.StartAsync();}catch(CommunicationException e){Log.Info("busy="+e.Result.Error!.Code);}',
+            'var results=await Task.WhenAll(ch.SendWithResultAsync("hold"),other.SendWithResultAsync("A"));',
+            'Log.Info("counts="+results[0].Value+"/"+results[1].Value); }',
+            'int frames;',
+            'public override void OnFrameReceived(RawFrame f){if(f.Channel.Id=="raw")Log.Info("frames="+(++frames)+":"+f.Hex);}',
+            'public override void OnDeviceDisconnected(Device d)=>Log.Info("down="+d.Id);',
+            'public override void OnDeviceConnected(Device d)=>Log.Info("up="+d.Id);',
+            'public override void OnError(Error e)=>Log.Info("error="+e.Code+":"+e.Message);',
             "private void OnScan(string barcode) => Events.Publish(\"扫码完成\", barcode);",
             "public override void OnStop() => Devices.扫码枪.扫码.FrameReceived -= OnScan; }"
         ].join("\n"))
         toggle(0)
         phase("Collector","运行中")
         tryVerify(()=>seen("收到条码 xyz"))
+        tryVerify(()=>seen("frames=2:78 79 7A"))
+        verify(seen("counts=4/1"))
+        verify(seen("busy=ChannelBusy"))
+        const channels=session.variables.live.rawChannels
+        compare(channels.size,2)
+        wire.deviceStateChanged("printer","reconnecting","连接中断")
+        tryVerify(()=>seen("down=printer") && seen("error=Connection:连接中断"))
+        compare(channels.size,1)
+        wire.deviceStateChanged("printer","online","")
+        tryVerify(()=>seen("up=printer"))
+        const scanner=channels.get(session.devicesData[2].id)
+        wire.rawFrame(scanner.id,scanner.token,"xyz","78 79 7A")
+        tryVerify(()=>seen("frames=3:78 79 7A"))
+        verify(testDisk.write(ui.disk.root()+"/MesReporter/MesReporter/MesReporter.cs",[
+            'using Workbench.SDK; class Independent : Extension {',
+            'public override async Task OnStartAsync(){',
+            'try {await Devices.扫码枪.扫码.StopAsync();}catch(CommunicationException e){Log.Info("owner="+e.Result.Error!.Code);}',
+            'var ch=Devices.打印机.打印;',
+            'await ch.StartAsync(); await ch.StopAsync(); await ch.StartAsync();',
+            'await ch.SendAsync("B"); } }'
+        ].join("\n")))
+        toggle(2)
+        phase("MesReporter","运行中")
+        verify(seen("owner=ChannelBusy"))
+        compare(channels.size,2)
         toggle(0)
         phase("Collector","已停止")
+        compare(channels.size,1)
+        compare(channels.get("printer").client.owner.id,"MesReporter")
+        toggle(2)
+        phase("MesReporter","已停止")
         verify(!session.variables.live.terminal)
+        compare(channels.size,0)
         compare(ui.engine.status("Traceability"),"运行中")
         toggle(1)
         phase("Traceability","已停止")

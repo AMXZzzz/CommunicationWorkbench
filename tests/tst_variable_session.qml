@@ -271,6 +271,38 @@ TestCase {
         transport.deviceStateChanged("line","online","")
         wait(120);compare(transport.calls.length,6)
     }
+    function test_raw_owners_and_late_replies(){
+        const original=routes
+        try {
+            routes=original.concat(["neighbor","other"].map(id=>Object.assign({},original[0],{id})))
+            points.load(["line","neighbor","other"].map(id=>Object.assign(record(id,"自由协议",""),{deviceId:id})))
+            const sdk={owner:"Collector"}
+            verify(session.beginRaw(points.lookup("line"),sdk))
+            verify(!session.beginRaw(points.lookup("neighbor")))
+            verify(session.beginRaw(points.lookup("other")))
+            const old=session.rawChannels.get("line")
+            const manual=session.terminal
+            transport.rawStateChanged("line",old.token,true,"")
+            transport.rawStateChanged("other",manual.token,true,"")
+            session.endRaw(old)
+            transport.rawStateChanged("line",old.token,false,"")
+            verify(session.beginRaw(points.lookup("line"),sdk))
+            const fresh=session.rawChannels.get("line")
+            transport.rawStateChanged("line",fresh.token,true,"")
+            transport.rawStateChanged("line",old.token,false,"late")
+            transport.rawFrame("line",old.token,"stale","")
+            verify(points.lookup("line").value!=="stale")
+            compare(session.rawChannels.get("line").token,fresh.token)
+            compare(session.terminal.token,manual.token)
+            session.endRaw()
+            transport.rawStateChanged("other",manual.token,false,"")
+            verify(!session.terminal)
+            compare(session.rawChannels.size,1)
+        } finally {
+            session.reset()
+            routes=original
+        }
+    }
     function test_shared_capture_waits_for_peer_pulse() {
         const original=routes
         try {

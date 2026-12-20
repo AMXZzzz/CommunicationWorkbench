@@ -15,6 +15,23 @@ public abstract class Extension
     public virtual Task OnStartAsync() { OnStart(); return Task.CompletedTask; }
     /// <summary>工程停止时执行的异步清理逻辑。默认调用 OnStop。</summary>
     public virtual Task OnStopAsync() { OnStop(); return Task.CompletedTask; }
+
+    /// <summary>设备从离线变为在线时触发。启动时已在线的设备请查询 IsConnected。</summary>
+    public virtual void OnDeviceConnected(Device device) { }
+    /// <summary>设备从在线变为离线时触发，包括连接中断和主动断开。</summary>
+    public virtual void OnDeviceDisconnected(Device device) { }
+    /// <summary>普通变量每次成功采集时触发，包含轮询和主动读取。相同值也会触发。</summary>
+    public virtual void OnSample(Sample point) { }
+    /// <summary>普通变量或自由协议缓存收到不同的有效值时触发。相同值不重复触发。</summary>
+    public virtual void OnValueChanged(Sample point) { }
+    /// <summary>每帧自由协议报文触发一次，含通道、文本、原始十六进制和时间。</summary>
+    public virtual void OnFrameReceived(RawFrame frame) { }
+    /// <summary>本工程普通变量写入结束时触发，包括拒绝和失败。成功仅表示写入回执成功。</summary>
+    public virtual void OnWriteCompleted(CommunicationResult result) { }
+    /// <summary>本工程 SDK 请求收到回执时触发，包括读写、连接、设备添加和自由协议收发。</summary>
+    public virtual void OnCommunicationCompleted(CommunicationResult result) { }
+    /// <summary>请求失败、轮询失败、连接异常或通道异常关闭时触发。请求异常仍需由调用方捕获。</summary>
+    public virtual void OnError(Error error) { }
 }
 
 /// <summary>当前扩展工程的信息。</summary>
@@ -80,7 +97,7 @@ public sealed record ExtensionInfo(string Name)
 internal static class Session
 {
     internal static Action<object> Send = _ => throw new InvalidOperationException("未连接工作台");
-    internal static Func<object,Task<string>> Request = _ => throw new InvalidOperationException("未连接工作台");
+    internal static Func<object,Task<CommunicationResult>> Request = _ => throw new InvalidOperationException("未连接工作台");
     internal static readonly CancellationTokenSource Stop = new();
     internal static volatile string[] Running = [];
     internal static void Callback(Action action)

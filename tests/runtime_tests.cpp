@@ -915,6 +915,53 @@ private slots:
         runtime.disconnectAll();
         QTRY_COMPARE(states.last()[1].toString(),"offline");
     }
+    void independentRawTcpChannels()
+    {
+        QTcpServer left,right;
+        QVERIFY(left.listen(QHostAddress::LocalHost,0));
+        QVERIFY(right.listen(QHostAddress::LocalHost,0));
+        WorkbenchRuntime runtime;
+        QSignalSpy states(&runtime,&WorkbenchRuntime::deviceStateChanged);
+        QSignalSpy sessions(&runtime,&WorkbenchRuntime::rawStateChanged);
+        QSignalSpy frames(&runtime,&WorkbenchRuntime::rawFrame);
+        QSignalSpy sent(&runtime,&WorkbenchRuntime::rawSent);
+        const auto connectPeer=[&](QString id, QTcpServer &server) {
+            runtime.connectDevice(id,{{"protocol","raw-tcp"},{"endpoint","127.0.0.1:"+QString::number(server.serverPort())}});
+        };
+        connectPeer("left",left);
+        connectPeer("right",right);
+        QTRY_VERIFY(left.hasPendingConnections() && right.hasPendingConnections());
+        auto *a=left.nextPendingConnection();
+        auto *b=right.nextPendingConnection();
+        QTRY_COMPARE(std::count_if(states.begin(),states.end(),[](const auto &s){return s[1].toString()=="online";}),2);
+        runtime.startRaw("left","a",{{"rxEnd","0D"}});
+        runtime.startRaw("right","b",{{"rxEnd","0A"}});
+        QTRY_COMPARE(sessions.size(),2);
+        QVERIFY(sessions[0][2].toBool() && sessions[1][2].toBool());
+        a->write("L"); b->write("R\nR\n");
+        QTRY_COMPARE(frames.size(),2);
+        for(const auto &frame:frames){
+            QCOMPARE(frame[0].toString(),"right");
+            QCOMPARE(frame[1].toString(),"b");
+            QCOMPARE(frame[2].toString(),"R");
+        }
+        a->write("1\r");
+        QTRY_COMPARE(frames.size(),3);
+        QCOMPARE(frames.last()[2].toString(),"L1");
+        runtime.sendRaw("left","a","41",true);
+        runtime.sendRaw("right","b","B",false);
+        QTRY_COMPARE(sent.size(),2);
+        QTRY_VERIFY(a->bytesAvailable() && b->bytesAvailable());
+        QCOMPARE(a->readAll(),QByteArray("A"));
+        QCOMPARE(b->readAll(),QByteArray("B"));
+        a->abort();
+        QTRY_VERIFY(!runtime.rawOwnsTransport("left"));
+        QVERIFY(runtime.rawOwnsTransport("right"));
+        b->write("ok\n");
+        QTRY_COMPARE(frames.size(),4);
+        QCOMPARE(frames.last()[2].toString(),"ok");
+        runtime.disconnectAll();
+    }
     void rawTcpBoundaries()
     {
         QTcpServer server;

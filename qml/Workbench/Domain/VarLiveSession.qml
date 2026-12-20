@@ -13,7 +13,12 @@ QtObject {
     property var lanes: new Map()
     property int pollGeneration: 0
     property bool stopping: false
+    // The manual/remote console has one selection. SDK sessions share its transport locks.
     property var terminal: null
+    readonly property var rawChannels: new Map()
+    signal channelState(var channel,bool active,string error)
+    signal channelSent(var channel,int count,string error)
+    signal channelFrame(var channel,string text,string hex)
     property double lastAgeTick: 0
     signal notice(string message)
     // Log-only messages: background polling failures and recoveries, once per state change.
@@ -23,7 +28,7 @@ QtObject {
     signal terminalBytes(double count)
     signal terminalPreview(string text,string hex)
     signal terminalSent(int count, string error)
-    signal readingApplied(string key,string value,bool failed)
+    signal readingApplied(string key,string value,string error,double sampledAt,bool polling)
 
     function device(row) {
         if(!row || row.device<0)return null
@@ -53,15 +58,23 @@ QtObject {
             for(const cb of list) if(cb) cb(error||"")
         }
     }
+    function rawBusy(id) {
+        for(const other of rawChannels.keys())if(sameChannel(other,id))return true
+        return false
+    }
     function request(row, op, value, quiet, pulseMs, receipt, source) {
         if(stopping)return false
         const d=device(row)
-        if(row.kind!=="自由协议" && !String(row.address||"").trim()){if(!quiet)notice("请先在变量配置中填写设备地址");return false}
+        if(row.kind!=="自由协议" && !String(row.address||"").trim()){
+            receipt?.rejected?.("InvalidConfig","未填写设备地址")
+            if(!quiet)notice("请先在变量配置中填写设备地址")
+            return false
+        }
         if(!runtime || !d || !d.online || row.kind==="自由协议" || (op==="read" ? row.access==="WO" : row.access==="RO")){
             if(!quiet)notice("设备离线或变量权限不允许该操作")
             return false
         }
-        if(terminal && sameChannel(terminal.id,d.id)){if(!quiet)notice("自由协议收发期间，常规读写暂停");return false}
+        if(rawBusy(d.id)){if(!quiet)notice("自由协议收发期间，常规读写暂停");return false}
         const l=lane(d.id)
         const signature=wireSignature(row)
         if(op==="read") {
@@ -76,8 +89,13 @@ QtObject {
                 return true
             }
         }
-        if(l.queue.length>=64){if(!quiet)notice(row.name+" · 设备队列已满，请稍后重试");return false}
+        if(l.queue.length>=64){
+            receipt?.rejected?.("QueueFull","设备队列已满，请稍后重试")
+            if(!quiet)notice(row.name+" · 设备队列已满，请稍后重试")
+            return false
+        }
         if(op==="write" && (l.active?.pulseMs>0 && l.active.key===row.key || l.queue.some(q=>q.key===row.key && q.pulseMs>0))){
+            receipt?.rejected?.("PulsePending","上一次脉冲尚未完成")
             if(!quiet)notice(row.name+" · 上一次脉冲尚未完成")
             return false
         }
@@ -92,16 +110,7 @@ QtObject {
     }
     function dispatch(d,l) {
         if(!runtime || !d.online || l.active)return
-        if(terminal && terminal.id===d.id && l.queue.length===0){
-            if(terminal.phase==="waiting"){
-                const raw=store.lookup(terminal.key)
-                if(!raw || wireSignature(raw)!==terminal.signature){endRaw();return}
-                terminal.phase="starting"
-                terminal.framing=JSON.stringify([raw.rxStart,raw.rxEnd,raw.txStart,raw.txEnd,raw.split!==false])
-                runtime.startRaw(d.id,terminal.token,raw.split===false ? Object.assign({},raw,{rxStart:"",rxEnd:""}) : raw)
-            }
-            return
-        }
+        const channel=rawChannels.get(d.id)
         while(l.queue.length) {
             const q=l.queue.shift(),row=store.lookup(q.key)
             if(!row || q.signature!==wireSignature(row) || (q.receipt?.valid && !q.receipt.valid())){
@@ -113,6 +122,12 @@ QtObject {
             else runtime.writeVariable(d.id,q.token,row,q.input)
             return
         }
+        if(channel?.phase!=="waiting")return
+        const raw=store.lookup(channel.key)
+        if(!raw || wireSignature(raw)!==channel.signature){endRaw(channel);return}
+        channel.phase="starting"
+        channel.framing=JSON.stringify([raw.rxStart,raw.rxEnd,raw.txStart,raw.txEnd,raw.split!==false])
+        runtime.startRaw(d.id,channel.token,raw.split===false ? Object.assign({},raw,{rxStart:"",rxEnd:""}) : raw)
     }
     function processResult(id, token, operation, value, error) {
         const l=lanes.get(id)
@@ -145,15 +160,15 @@ QtObject {
             })
             for(const q of removed){report(q,"点位已改变");if(q.op==="write")notice("点位已改变，已取消待发写入")}
         })
-        if(terminal) {
-            const r=store.lookup(terminal.key)
-            if(!r || wireSignature(r)!==terminal.signature || !device(r)?.online)endRaw()
-            else if(terminal.phase==="active" && typeof runtime.updateRawOptions==="function"){
+        for(const channel of Array.from(rawChannels.values())) {
+            const r=store.lookup(channel.key)
+            if(!r || wireSignature(r)!==channel.signature || !device(r)?.online)endRaw(channel)
+            else if(channel.phase==="active" && typeof runtime.updateRawOptions==="function"){
                 const config=JSON.stringify([r.rxStart,r.rxEnd,r.txStart,r.txEnd,r.split!==false])
-                if(config!==terminal.framing){
-                    terminal.framing=config
-                    const preview=runtime.updateRawOptions(terminal.id,terminal.token,r)
-                    if(preview && preview.hex!==undefined)terminalPreview(preview.text,preview.hex)
+                if(config!==channel.framing){
+                    channel.framing=config
+                    const preview=runtime.updateRawOptions(channel.id,channel.token,r)
+                    if(!channel.client && preview && preview.hex!==undefined)terminalPreview(preview.text,preview.hex)
                 }
             }
         }
@@ -181,49 +196,65 @@ QtObject {
         if(pending.some(q=>q.op==="write"))notice(reason+"，队列中的待发写入已取消")
     }
     function reset() {
-        if(terminal)endRaw()
-        terminal=null
+        for(const channel of Array.from(rawChannels.values())){
+            endRaw(channel)
+            if(rawChannels.get(channel.id)===channel)finishRaw(channel,"工程已切换")
+        }
         lanes.forEach((l,id)=>cancelLane(id,"点表或工程已切换",false))
     }
-    function linkState(id,state) {
+    function linkState(id,state,message) {
         if(!runtime)return
         if(state==="online"){Qt.callLater(pump);return}
         cancelLane(id,"设备已断开",state==="reconnecting" || state==="connecting")
-        if(terminal && terminal.id===id){
-            terminal=null;terminalState(false,false,"设备已断开",true)
-        }
+        const channel=rawChannels.get(id)
+        if(channel)finishRaw(channel,message||"设备已断开")
         store.markDeviceOffline(id)
     }
-    function beginRaw(row) {
+    function beginRaw(row,client=null) {
         const d=device(row)
-        if(!runtime || !d?.online || terminal)return false
+        if(!runtime || !d?.online || (!client && terminal) || rawBusy(d.id))return false
         for(const [other,l] of lanes){
             if(other!==d.id && sameChannel(other,d.id) && (l.active?.pulseMs>0 || l.queue.some(job=>job.pulseMs>0))){
                 notice("同一串口的另一个工站仍有脉冲待复位，请在复位后开始收发")
                 return false
             }
         }
-        terminal={id:d.id,key:row.key,token:"raw/"+(++serial),signature:wireSignature(row),phase:"waiting"}
-        terminalState(false,true,"正在取得设备通道",false)
+        const channel={id:d.id,key:row.key,token:"raw/"+(++serial),signature:wireSignature(row),phase:"waiting",client}
+        rawChannels.set(d.id,channel)
+        if(!client){
+            terminal=channel
+            terminalState(false,true,"正在取得设备通道",false)
+        }
         dispatch(d,lane(d.id))
         return true
     }
-    function endRaw() {
-        const active=terminal
+    function finishRaw(channel,error) {
+        rawChannels.delete(channel.id)
+        if(!channel.client){
+            terminal=null
+            terminalState(false,false,error||"已停止收发",!!error)
+        }
+        channelState(channel,false,error)
+        Qt.callLater(pump)
+    }
+    function endRaw(active=terminal) {
         if(!active || active.phase==="stopping")return
-        if(active.phase==="waiting" || !runtime) {
-            terminal=null;terminalState(false,false,"已停止收发",false)
-        } else {
-            active.phase="stopping";terminalState(false,true,"正在停止收发",false)
+        if(active.phase==="waiting" || !runtime)finishRaw(active,"")
+        else {
+            active.phase="stopping"
+            if(!active.client)terminalState(false,true,"正在停止收发",false)
             runtime.stopRaw(active.id,active.token)
         }
     }
-    function sendRaw(payload,hex) {
-        if(!terminal || terminal.phase!=="active" || !runtime)return
-        runtime.sendRaw(terminal.id,terminal.token,payload,hex)
+    function sendRaw(payload,hex,channel=terminal) {
+        if(!channel || channel.phase!=="active" || !runtime)return
+        runtime.sendRaw(channel.id,channel.token,payload,hex)
     }
-    function isRawReply(id,key) { return !!terminal && terminal.id===id && terminal.token===key }
-    function applyReading(row,value,error,now,quiet) {
+    function rawReply(id,token) {
+        const channel=rawChannels.get(id)
+        return channel?.token===token?channel:null
+    }
+    function applyReading(row,value,error,now,quiet,polling=false) {
         if(quiet && !!error!==!!row.error)
             logged(error ? row.name+" / "+row.address+" · 轮询失败："+error : row.name+" / "+row.address+" · 轮询已恢复",error?"WRN":"INF")
         const awaitingRead=!!row.awaitingRead && !!error
@@ -231,7 +262,7 @@ QtObject {
             value:String(error||value),error:!!error,stale:awaitingRead,awaitingRead:awaitingRead,lastReadAt:error?0:now}
         if(!error)patch.lastReadValue=String(value)
         store.update(row.key,patch)
-        readingApplied(row.key,String(value),!!error)
+        readingApplied(row.key,String(value),error||"",now,polling)
     }
     function syncPolling(){
         ++pollGeneration
@@ -258,7 +289,7 @@ QtObject {
     readonly property Connections events:Connections {
         target:session.runtime
         ignoreUnknownSignals:true
-        function onRawBytesReceived(id,token,size){if(session.isRawReply(id,token))session.terminalBytes(size)}
+        function onRawBytesReceived(id,token,size){if(session.terminal?.id===id && session.terminal.token===token)session.terminalBytes(size)}
         function onPulseNotice(id,token,message){
             const q=session.lanes.get(id)?.active
             if(q && q.token===token)session.notice(q.label+" · "+message)
@@ -267,28 +298,34 @@ QtObject {
             if(generation!==session.pollGeneration)return
             const r=session.store.lookup(key)
             if(!r || r.deviceId!==id || !session.device(r)?.online || !r.poll)return
-            session.applyReading(r,value,error,Number(sampledAt),true)
+            session.applyReading(r,value,error,Number(sampledAt),true,true)
         }
         function onVariableResult(id,token,operation,value,error){session.processResult(id,token,operation,value,error)}
-        function onDeviceStateChanged(id,state,message){session.linkState(id,state)}
+        function onDeviceStateChanged(id,state,message){session.linkState(id,state,message)}
         function onRawStateChanged(id,token,active,error){
-            if(!session.isRawReply(id,token))return
-            if(active && session.terminal.phase==="stopping")return
-            if(active && !error)session.terminal.phase="active"
-            else session.terminal=null
-            session.terminalState(active && !error,false,error || (active?"收发中":"已停止收发"),!!error)
-            if(active && !error)session.invalidate()
-            if(!active)Qt.callLater(session.pump)
+            const channel=session.rawReply(id,token)
+            if(!channel)return
+            if(!active || error){session.finishRaw(channel,error);return}
+            if(channel.phase==="stopping")return
+            channel.phase="active"
+            if(!channel.client)session.terminalState(true,false,"收发中",false)
+            session.channelState(channel,true,"")
+            session.invalidate()
         }
         function onRawFrame(id,token,text,hex) {
-            if(!session.isRawReply(id,token) || session.terminal.phase!=="active")return
-            const row=session.store.lookup(session.terminal.key)
-            if(!row || session.wireSignature(row)!==session.terminal.signature)return
+            const channel=session.rawReply(id,token)
+            if(channel?.phase!=="active")return
+            const row=session.store.lookup(channel.key)
+            if(!row || session.wireSignature(row)!==channel.signature)return
             session.store.update(row.key,{value:row.rxHex ? hex : text,observedAt:Date.now(),updated:session.store.clock(),age:"0.0s",error:false,stale:false,awaitingRead:false})
-            session.terminalFrame(text,hex)
+            if(!channel.client)session.terminalFrame(text,hex)
+            session.channelFrame(channel,text,hex)
         }
         function onRawSent(id,token,count,error){
-            if(session.isRawReply(id,token) && session.terminal.phase==="active")session.terminalSent(count,error)
+            const channel=session.rawReply(id,token)
+            if(channel?.phase!=="active")return
+            if(!channel.client)session.terminalSent(count,error)
+            else session.channelSent(channel,count,error)
         }
     }
 }
