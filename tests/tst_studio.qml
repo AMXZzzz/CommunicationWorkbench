@@ -82,7 +82,7 @@ TestCase {
         const docs=ui.disk.root()+"/Inspection/Workbench.SDK.xml"
         verify(testDisk.read(docs).includes("M:Workbench.SDK.RawChannel.StartAsync"))
         verify(testDisk.read(docs).includes("M:Workbench.SDK.Extension.OnSample"))
-        verify(testDisk.read(docs).includes("M:Workbench.SDK.RawChannel.SendWithResultAsync"))
+        verify(testDisk.read(docs).includes("M:Workbench.SDK.RawChannel.SendAsync"))
         verify(testDisk.write(docs,""))
         verify(testDisk.write(path,"// external edit"))
         verify(ui.prepare())

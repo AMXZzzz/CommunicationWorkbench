@@ -22,8 +22,8 @@ public sealed record CommunicationResult(int Ticket, string Operation, string De
     public bool Success => Error is null;
 }
 
-/// <summary>工作台拒绝请求或通信失败。兼容原有 InvalidOperationException 捕获方式。</summary>
-public sealed class CommunicationException : InvalidOperationException
+/// <summary>工作台拒绝请求或通信失败。可通过 Result 查询失败详情。</summary>
+public sealed class CommunicationException : Exception
 {
     /// <summary>失败请求的完整回执，包含错误分类、点位、请求号和耗时。</summary>
     public CommunicationResult Result { get; }

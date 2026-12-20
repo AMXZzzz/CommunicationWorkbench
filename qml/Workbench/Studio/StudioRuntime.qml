@@ -44,7 +44,8 @@ QtObject {
         plans=next
         plansChangedByUser()
     }
-    function binding() {return compiler.fingerprint({schema:Code.schema(Code.snapshot(studio))})}
+    // Authorizations and startup plans are bound to the SDK contract as well as the device map.
+    function binding() {return compiler.fingerprint({sdk:2,schema:Code.schema(Code.snapshot(studio))})}
     function hashFor(index) {
         const d=deployments[studio.projects[index].id]
         return d && d.binding===binding() ? compiler.fingerprint({version:d.version,binding:d.binding}) : ""
@@ -158,8 +159,8 @@ QtObject {
         const hash=debugBuild?"":hashFor(index)
         if(!deployment || (!debugBuild && !hash) || (expected && expected!==hash)) {
             setStatus(id,"失败")
-            audit(id,"启动","编译版本或绑定已变化，未启动",true)
-            report(id,"请先检查绑定并重新编译。","WRN")
+            audit(id,"启动","SDK、编译版本或设备绑定已变化，请重新编译并授权",true)
+            report(id,"请先检查 SDK 和设备绑定并重新编译。","WRN")
             setPlan(id,"")
             reply(ticket,{error:"请先检查绑定并重新编译"})
             return

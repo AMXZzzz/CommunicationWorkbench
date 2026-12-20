@@ -46,9 +46,9 @@ public class Device
         if(!value) foreach(var point in points) point.Invalidate();
     }
     /// <summary>向工作台请求连接设备。通过 IsConnected 确认在线状态。</summary>
-    public Task ConnectAsync() => Session.Request(new { op="connect", id=Id });
+    public Task<CommunicationResult> ConnectAsync() => Session.Request(new { op="connect", id=Id });
     /// <summary>向工作台请求断开设备连接。</summary>
-    public Task DisconnectAsync() => Session.Request(new { op="disconnect", id=Id });
+    public Task<CommunicationResult> DisconnectAsync() => Session.Request(new { op="disconnect", id=Id });
 }
 
 /// <summary>查询工作台设备或添加新设备。</summary>
@@ -128,10 +128,8 @@ public abstract class Variable
     public async Task<object> ReadAsync() => Parse((await ReadWithResultAsync().ConfigureAwait(false)).Value);
     /// <summary>读取普通变量并返回回执，Value 为工作台读数文本。失败抛出 CommunicationException。</summary>
     public Task<CommunicationResult> ReadWithResultAsync() => Session.Request(new { op="read", key=Id });
-    /// <summary>向设备写入普通变量。自由协议通道请使用 SendAsync。</summary>
-    public Task WriteAsync(object value) => WriteWithResultAsync(value);
     /// <summary>写入普通变量并返回回执，Value 为提交值，不代表设备回读。失败抛出 CommunicationException。</summary>
-    public Task<CommunicationResult> WriteWithResultAsync(object value) => Session.Request(new { op="write", key=Id,
+    public Task<CommunicationResult> WriteAsync(object value) => Session.Request(new { op="write", key=Id,
         value=value is byte[] b ? Convert.ToHexString(b) : Convert.ToString(value, CultureInfo.InvariantCulture) });
     internal abstract object Parse(string text);
     internal void Invalidate() => cached=null;
@@ -173,7 +171,7 @@ public class Variable<T> : Variable
     /// <summary>向设备读取普通变量并返回指定类型的值。自由协议通道请订阅 FrameReceived。</summary>
     public new async Task<T> ReadAsync() => (T)await base.ReadAsync().ConfigureAwait(false);
     /// <summary>向设备写入指定类型的值。自由协议通道请使用 SendAsync。</summary>
-    public Task WriteAsync(T value) => base.WriteAsync(value!);
+    public Task<CommunicationResult> WriteAsync(T value) => base.WriteAsync(value!);
     /// <summary>收到与缓存不同的有效值时触发，回调参数为新值。</summary>
     public event Action<T>? ValueChanged;
     internal override object Parse(string text)
@@ -195,15 +193,13 @@ public sealed class RawChannel : Variable<string>
     public event Action<string>? FrameReceived;
     internal void Frame(string text) => FrameReceived?.Invoke(text);
     /// <summary>打开自由协议通道并开始接收报文。请先连接设备并订阅 FrameReceived。</summary>
-    public Task StartAsync() => Session.Request(new { op="rawStart", key=Id });
+    public Task<CommunicationResult> StartAsync() => Session.Request(new { op="rawStart", key=Id });
     /// <summary>停止收发并释放当前工程占用的自由协议通道。</summary>
-    public Task StopAsync() => Session.Request(new { op="rawStop", key=Id });
-    /// <summary>通过已打开的自由协议通道发送文本或十六进制报文。发送前请等待 StartAsync 完成。</summary>
+    public Task<CommunicationResult> StopAsync() => Session.Request(new { op="rawStop", key=Id });
+    /// <summary>通过已打开的通道发送报文，回执 Value 为发送字节数文本，不代表对端已处理。失败抛出 CommunicationException。</summary>
     /// <param name="text">要发送的文本或十六进制字节串。</param>
     /// <param name="hex">为 true 时按十六进制解析，例如 02 41 03。默认发送文本。</param>
-    public Task SendAsync(string text, bool hex=false) => SendWithResultAsync(text,hex);
-    /// <summary>发送后返回回执，Value 为发送字节数文本，不代表对端已处理。失败抛出 CommunicationException。</summary>
-    public Task<CommunicationResult> SendWithResultAsync(string text, bool hex=false) => Session.Request(new { op="rawSend", key=Id, text, hex });
+    public Task<CommunicationResult> SendAsync(string text, bool hex=false) => Session.Request(new { op="rawSend", key=Id, text, hex });
 }
 
 internal static class JsonFields

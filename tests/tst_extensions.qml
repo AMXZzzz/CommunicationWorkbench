@@ -146,9 +146,10 @@ TestCase {
             'var result=await Devices.一号线.速度.ReadWithResultAsync();',
             'if(result.Success && result.Ticket>0 && result.ElapsedMs>=0) Log.Info("read="+result.Value);',
             "decimal temp=await Devices.一号线.温度.ReadAsync(); Log.Info(\"temp=\"+temp.ToString(System.Globalization.CultureInfo.InvariantCulture));",
-            "await Devices.二号线.目标.WriteAsync((short)(n+1));",
-            "try { await Devices.一号线.速度.WriteAsync((short)9); } catch(InvalidOperationException){ Log.Info(\"denied\"); }",
-            'try { await Devices.二号线.目标.WriteWithResultAsync("bad"); } catch(CommunicationException e){Log.Info("bad="+e.Result.Error!.Code);}',
+            'var receipt=await Devices.二号线.目标.WriteAsync((short)(n+1));',
+            'Log.Info("submitted="+receipt.Value);',
+            "try { await Devices.一号线.速度.WriteAsync((short)9); } catch(CommunicationException){ Log.Info(\"denied\"); }",
+            'try { await Variables.GetById("v2").WriteAsync("bad"); } catch(CommunicationException e){Log.Info("bad="+e.Result.Error!.Code);}',
             "Events.Publish(\"扫码完成\",\"ABC123\"); }",
             'int samples,changes;',
             'public override void OnSample(Sample p){if(p.Variable.Id=="v1")Log.Info("sample="+(++samples));}',
@@ -161,6 +162,7 @@ TestCase {
         phase("Collector","运行中")
         tryVerify(()=>seen("收到条码 ABC123"),3000)
         tryVerify(()=>seen("fault=AccessDenied/one/v1/变量权限"))
+        verify(seen("submitted=43"))
         verify(seen("write=40002/True"))
         verify(seen("write=40001/False"))
         verify(seen("ok=read/v1"))
@@ -219,7 +221,7 @@ TestCase {
             'var other=Devices.打印机.打印;',
             'await Task.WhenAll(ch.StartAsync(),other.StartAsync());',
             'try {await ch.StartAsync();}catch(CommunicationException e){Log.Info("busy="+e.Result.Error!.Code);}',
-            'var results=await Task.WhenAll(ch.SendWithResultAsync("hold"),other.SendWithResultAsync("A"));',
+            'var results=await Task.WhenAll(ch.SendAsync("hold"),other.SendAsync("A"));',
             'Log.Info("counts="+results[0].Value+"/"+results[1].Value); }',
             'int frames;',
             'public override void OnFrameReceived(RawFrame f){if(f.Channel.Id=="raw")Log.Info("frames="+(++frames)+":"+f.Hex);}',
@@ -310,6 +312,13 @@ TestCase {
         verify(!button.visible)
         ui.engine.operatorToggle(1)
         verify(!ui.engine.workers.has("Traceability"))
+        const deployed=ui.engine.deployments
+        const invalid=Object.assign({},deployed.Traceability,{binding:"previous-sdk"})
+        ui.engine.deployments=Object.assign({},deployed,{Traceability:invalid})
+        compare(ui.engine.hashFor(1),"")
+        ui.engine.start(1,"previous-approval")
+        verify(!ui.engine.workers.has("Traceability"))
+        ui.engine.deployments=deployed
         const meta=Object.assign({},ui.info(1),{approved:ui.engine.hashFor(1)})
         ui.updateInfo(1,meta)
         verify(testDisk.write(ui.disk.root()+"/Traceability/Traceability/Traceability.cs","// unbuilt edit"))

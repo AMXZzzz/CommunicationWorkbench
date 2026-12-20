@@ -4,6 +4,8 @@
 
 **只打开、编译和运行可信工程。** MSBuild 可以执行构建脚本。每个工程在独立的本机进程中运行，拥有当前 Windows 用户的文件和网络权限，能够读写现场设备。进程隔离不提供安全沙箱。请先在离线工程调试。
 
+从 v1.0.15 起，工作台使用 SDK 2.0。扩展工程需要由工程师在「扩展开发」中同步 SDK、重新编译并检查运行结果，按需重新授权现场启停。原有 SDK 编译产物、启动计划和授权不能直接运行。用户源码保留。
+
 ## 首次使用
 
 1. 开发机安装 Windows x64 .NET SDK 10 或 11、桌面版 VS Code 和微软 C# 扩展 `ms-dotnettools.csharp`。首次构建可能需要还原 .NET 10 Windows 桌面目标包。运行机只启动已经部署的版本时，需要与 `extensions/Workbench.Host.runtimeconfig.json` 匹配的 .NET Desktop Runtime。
@@ -121,7 +123,7 @@ public sealed class TwoScanners : Extension
 
 ### 定位一次通信失败
 
-保留原有的 `ReadAsync`、`WriteAsync`、`SendAsync`。需要完整回执时使用 `ReadWithResultAsync()`、`WriteWithResultAsync(value)` 或 `SendWithResultAsync(text, hex)`。下面的方法可放在入口类中。
+`ReadAsync()` 返回变量值，`ReadWithResultAsync()` 返回完整读取回执。写入和发送直接使用 `var result = await point.WriteAsync(value);` 或 `var result = await channel.SendAsync(text, hex);` 获取回执。下面的方法可放在入口类中。
 
 ```csharp
 private async Task ReadSpeedAsync()
@@ -141,7 +143,7 @@ private async Task ReadSpeedAsync()
 
 `Ticket` 在本次工程进程内关联请求与回执。`Timestamp` 是回执时间，`ElapsedMs` 包含工作台排队和处理时间。`Value` 在读取时为读数文本，写入时为提交值，发送时为发送字节数文本。写入成功后如需确认现场结果，请另行回读。通道发送完成不保证对端已处理。
 
-请求失败时，调用方收到 `CommunicationException`，原来的 `catch (InvalidOperationException)` 仍能捕获。错误回调另行通知，不能替代调用处的异常处理。工程停止时待处理请求可能取消，已发出的指令无法撤回。
+请求失败时，调用方收到 `CommunicationException`。错误回调另行通知，不能替代调用处的异常处理。工程停止时待处理请求可能取消，已发出的指令无法撤回。
 
 | 错误分类 | 含义 |
 | --- | --- |

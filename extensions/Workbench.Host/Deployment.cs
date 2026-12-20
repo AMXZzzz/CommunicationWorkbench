@@ -16,7 +16,14 @@ internal sealed class Deployment(string assembly) : AssemblyLoadContext
     private readonly AssemblyDependencyResolver resolver = new(assembly);
     protected override Assembly? Load(AssemblyName name)
     {
-        if (name.Name == typeof(Extension).Assembly.GetName().Name) return typeof(Extension).Assembly;
+        var sdk = typeof(Extension).Assembly;
+        var identity = sdk.GetName();
+        if (name.Name == identity.Name)
+        {
+            if (name.Version != identity.Version)
+                throw new FileLoadException($"扩展引用的 SDK {name.Version} 与当前 SDK {identity.Version} 不一致，请重新编译工程");
+            return sdk;
+        }
         var path = resolver.ResolveAssemblyToPath(name);
         return path == null ? null : LoadFromAssemblyPath(path);
     }
@@ -68,7 +75,12 @@ internal sealed class Deployment(string assembly) : AssemblyLoadContext
         if (version.Length!=64 || !version.All(Uri.IsHexDigit) || Digest(root)!=version)
             throw new InvalidDataException("编译文件已变化，请工程师重新编译");
         var dll = Path.Combine(root,input.Text("id")+".dll");
-        var types = new Deployment(dll).LoadFromAssemblyPath(dll).GetTypes();
+        var assembly = new Deployment(dll).LoadFromAssemblyPath(dll);
+        var sdk = typeof(Extension).Assembly.GetName();
+        var reference = assembly.GetReferencedAssemblies().FirstOrDefault(a=>a.Name==sdk.Name);
+        if (reference!=null && reference.Version!=sdk.Version)
+            throw new InvalidDataException($"工程引用 SDK {reference.Version}，当前为 {sdk.Version}，请重新编译并授权");
+        var types = assembly.GetTypes();
         var entries = types.Where(t => !t.IsAbstract && typeof(Extension).IsAssignableFrom(t)).ToArray();
         if (entries.Length==1) return entries[0];
         throw new InvalidOperationException("每个工程需要一个继承 Workbench.SDK.Extension 的非抽象入口类");
