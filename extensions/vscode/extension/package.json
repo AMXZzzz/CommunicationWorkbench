@@ -3,7 +3,7 @@
   "displayName": "通讯调试工具 · Workbench",
   "description": "管理本机 Qt 扩展工程，查看设备、变量与事件，编译和调试 C# 扩展。",
   "publisher": "communication-workbench",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "engines": {
     "vscode": "^1.90.0"
   },
@@ -102,6 +102,13 @@
         "enablement": "workbenchQt.active"
       },
       {
+        "command": "workbenchQt.monitorEvents",
+        "title": "在 Qt 中监控事件",
+        "category": "通讯调试工具",
+        "enablement": "workbenchQt.active",
+        "icon": "$(pulse)"
+      },
+      {
         "command": "workbenchQt.findEvent",
         "title": "查找事件发布与订阅",
         "category": "通讯调试工具",
@@ -147,6 +154,16 @@
         }
       ],
       "view/item/context": [
+        {
+          "command": "workbenchQt.monitorEvents",
+          "when": "view == workbenchQt.projects && viewItem =~ /^(eventGroup|topic)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "workbenchQt.monitorEvents",
+          "when": "view == workbenchQt.projects && viewItem =~ /^(eventGroup|topic|topicPublisher|topicSubscriber)$/",
+          "group": "1_events@1"
+        },
         {
           "command": "workbenchQt.build",
           "when": "view == workbenchQt.projects && viewItem == project",
@@ -224,6 +241,11 @@
         }
       ],
       "editor/context": [
+        {
+          "command": "workbenchQt.monitorEvents",
+          "when": "workbenchQt.active && editorLangId == csharp",
+          "group": "navigation@9"
+        },
         {
           "command": "workbenchQt.locate",
           "when": "workbenchQt.active && editorLangId == csharp",

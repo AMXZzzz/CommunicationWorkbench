@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.18 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.19 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -63,6 +63,7 @@ endif()
 # Application Executable
 # ============================================================================
 set(studio_sources
+    src/studio/eventhistory.h src/studio/eventhistory.cpp
     src/platform/avatarcrop.cpp src/platform/avatarcrop.h
     src/studio/extensionprocess.h src/studio/extensionprocess.cpp
     src/studio/studiotypes.h src/studio/studiotypes.cpp src/studio/extensionworkspace.cpp src/studio/extensionworkspace.h

@@ -105,7 +105,7 @@ async function activate(context){
     let devices=[],projectItems=[],groups=[],events=[],refreshId=0
     function render(){
         groups=[tree('扩展工程','solutions','layers',''+projectItems.length,projectItems),
-            tree('现场设备','group','server',''+devices.length,devices),tree('事件','group','radio-tower',''+events.length,events)]
+            tree('现场设备','group','server',''+devices.length,devices),tree('事件','eventGroup','radio-tower',''+events.length,events)]
         notify.fire()
     }
     async function refresh() {
@@ -133,6 +133,11 @@ async function activate(context){
         if(action==='refresh')return Promise.all([refresh(),links.refresh()])
         if(action==='registration')return links.registration(item?.site)
         if(action==='new')return send('new')
+        if(action==='monitorEvents'){
+            const topic=item?.contextValue==='eventGroup'?'':item?.contextValue==='topic'?item.label:
+                item?.site?.name || links.nameAt(window.activeTextEditor) || ''
+            return send('monitorEvents',undefined,{topic})
+        }
         if(action==='findEvent'){
             const editor=window.activeTextEditor
             const label=item?.contextValue==='topic'?item.label:links.nameAt(editor)||editor?.document.getText(editor.selection)

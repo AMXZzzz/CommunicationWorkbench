@@ -124,6 +124,15 @@ public sealed class Receiver : Extension
     public override void OnStop() => Log.Info("user stopped");
 }`)
         waitForLog("begin/4")
+        const history=ui.engine.history
+        const data=()=>history.snapshot("检测完成","Collector","","").rows
+        tryVerify(()=>data().length===5 && data()[0].state==="排队中")
+        compare(data().map(r=>r.state),["排队中","执行中","回调返回","回调异常","回调返回"])
+        const error=history.detail(data()[3].seq).deliveries[0]
+        compare(error.detail,"sample failure")
+        compare(error.method,"Process")
+        verify(error.ms>0)
+        compare(history.snapshot("复检完成","","issue","").rows[0].state,"类型不符")
         const text=messages()
         verify(text.includes("sync:ok") && !text.includes("cancelled:ok"))
         verify(text.includes("事件「复检完成」类型不匹配"))
@@ -143,6 +152,7 @@ public sealed class Receiver : Extension
         verify(ui.updateTopics(rows).includes("停止"))
         stop()
         waitForLog("handler cancelled")
+        compare(data().map(r=>r.state),["已中断","已中断","回调返回","回调异常","回调返回"])
         waitForLog("user stopped")
         verify(!messages().includes("begin/5"))
         compare(ui.updateTopics(rows),"")
@@ -164,6 +174,7 @@ public sealed class Slow : Extension
 }`)
         waitForLog("事件「产品到位」队列已满（1 条）")
         waitForLog("bounded:True")
+        tryVerify(()=>ui.engine.history.snapshot("产品到位","","issue","队列已满").rows.length>=6)
         stop()
         compare(messages().split("bounded:True").length,2)
     }

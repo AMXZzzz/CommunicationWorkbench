@@ -108,7 +108,9 @@ internal static partial class Program
                 else extension?.OnAlarmCleared(alarm);
                 break;
             case "event":
-                if (stopping==0) Events.Receive(p.Text("topic"),p.Text("valueType"),JsonSerializer.Deserialize<JsonElement>(p.Text("payload")));
+                if (stopping==0) Events.Receive(p.Text("topic"),p.Text("valueType"),
+                    JsonSerializer.Deserialize<JsonElement>(p.Text("payload")),
+                    p.TryGetProperty("trace",out var trace) ? trace.GetInt64() : 0);
                 break;
             case "reading": case "frame": case "channelError":
                 if (extension!=null && stopping==0) Reading(extension,p);

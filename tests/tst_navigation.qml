@@ -26,6 +26,16 @@ TestCase {
     }
     function cleanupTestCase(){if(ui){ui.engine.shutdown();ui.close()}}
     function ask(data){return JSON.parse(testDisk.ask(ui.disk.root(),JSON.stringify(data)))}
+    function test_02_monitor(){
+        const result=ask({op:"monitorEvents",topic:"扫码完成"})
+        compare(Object.keys(result),["ok"])
+        verify(result.ok)
+        tryVerify(()=>ui.monitor?.visible===true)
+        compare(ui.monitor.topic,"扫码完成")
+        verify(ask({op:"monitorEvents"}).ok)
+        compare(ui.monitor.topic,"")
+        ui.monitor.close()
+    }
     function test_01_binding() {
         compare(ask({op:"list"}).projects.length,3)
         verify(ask({op:"locate",device:"two",key:"v1"}).error)

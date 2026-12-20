@@ -107,17 +107,35 @@ TestCase {
         const key=session.variables.live.wireSignature(session.variables.rowFor("demo-barcode"))
         compare(session.journal.lastWrite(key).project,"Traceability")
         tryVerify(()=>messages().includes("已发布「扫码完成」 PCB-000002") && messages().includes("收到条码 PCB-000002"))
+        const history=ui.engine.history
+        const scans=kind=>history.snapshot("扫码完成","",kind,"").rows
+        tryVerify(()=>scans("returned").length===3)
+        const delivered=scans("returned")
+        compare(delivered.map(r=>r.preview).reverse(),codes)
+        verify(delivered[1].seq!==delivered[2].seq)
+        for(const row of delivered){
+            compare(row.publisher,"Collector")
+            compare(row.receivers,["Traceability"])
+            const d=history.detail(row.seq)
+            compare(d.deliveries.length,1)
+            compare(d.deliveries[0].method,"OnBarcode")
+            compare(d.value,row.preview)
+        }
         // A stopped subscriber misses this scan. Restarting must not replay it or duplicate writes.
         ui.engine.stop("Traceability")
         tryVerify(()=>!ui.engine.workers.has("Traceability"))
         trigger("模拟扫码")
         tryVerify(()=>messages().includes("已发布「扫码完成」 PCB-000003"))
+        tryVerify(()=>scans("none").length===1)
+        compare(scans("none")[0].preview,"PCB-000003")
         start("Traceability")
         trigger("模拟扫码")
         tryVerify(()=>messages().includes("条码 PCB-000004 已写入测试 PLC 400101，回读一致"))
         compare(operations.length,8)
         compare(operations[6].value,"PCB-000004")
         compare(operations[7].value,"PCB-000004")
+        tryVerify(()=>scans("returned").length===4)
+        compare(scans("").length,5)
         ui.engine.stop("Collector")
         tryVerify(()=>!session.variables.live.rawChannels.size && !bridge.actions.length)
     }

@@ -48,6 +48,25 @@ ApplicationWindow {
         onPlansChangedByUser:win.save()
         onCompleted:(ticket,result)=>files.respond(ticket,result)
     }
+    readonly property string monitorUser:editing ? (access?.user||"") : ""
+    readonly property var monitor:monitorLoader.item
+    Loader {
+        id:monitorLoader
+        active:false
+        sourceComponent:EventMonitorWindow {studio:win}
+    }
+    function openEventMonitor(topic="") {
+        if(!editing || loadFailed || workspace.stopping || engine.quitting)return
+        monitorLoader.active=true
+        monitor.openTopic(topic)
+    }
+    function resetMonitor() {
+        if(monitor)monitor.close()
+        monitorLoader.active=false
+        engine.history.pause(false)
+        engine.history.clear()
+    }
+    onMonitorUserChanged:if(initialized)resetMonitor()
     ExtensionWorkspace {
         id:files
         onRequested:(ticket,data)=>win.request(ticket,data)
@@ -213,6 +232,10 @@ ApplicationWindow {
     function request(ticket,data) {
         const fail=error=>files.respond(ticket,{error})
         if(!editing || loadFailed || workspace.stopping)return fail("请先在 Qt 登录工程师账号")
+        if(data.op==="monitorEvents"){
+            openEventMonitor(String(data.topic||""))
+            return files.respond(ticket,{ok:true})
+        }
         if(data.op==="locate"){
             const device=devices.findIndex(d=>d.row.id===data.device)
             if(device<0 || (data.key && workspace.variables.rowFor(data.key)?.device!==device))return fail("绑定已变化，请刷新")
@@ -252,6 +275,7 @@ ApplicationWindow {
         confirm.open()
     }
     onEditingChanged:if(initialized && !editing){
+        resetMonitor()
         workspaceReady=false
         if(codeAction==="prepare")codeAction=""
         else if(codeAction)files.cancelCode()
@@ -333,9 +357,11 @@ ApplicationWindow {
         RowLayout {
             spacing:10
             Ink {text:"扩展工程";font.pixelSize:21;font.bold:true}
-            Ink {text:win.projects.length+" 个解决方案";color:"#a4b4ca";Layout.fillWidth:true;Layout.minimumWidth:0}
+            Ink {text:win.projects.length+(win.width<830?" 个":" 个解决方案");color:"#a4b4ca";Layout.fillWidth:true;Layout.minimumWidth:0}
             Tool {objectName:"editTopics";text:"事件定义";hint:"为所有扩展生成强类型 Topics 目录"
                 enabled:win.editing && !win.loadFailed;onClicked:topicDialog.edit()}
+            Tool {objectName:"monitorEvents";text:"事件监控";hint:"查看运行时数据和订阅回执"
+                enabled:win.editing && !win.loadFailed;onClicked:win.openEventMonitor()}
             Tool {text:"新建工程";onClicked:createDialog.open()}
             Tool {objectName:"installCodePlugin";text:win.codeAction==="install"?"正在安装…":"安装 VS Code 插件"
                 enabled:win.editing && !win.codeAction;onClicked:win.openCode(true)}

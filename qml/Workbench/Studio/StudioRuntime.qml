@@ -7,6 +7,7 @@ QtObject {
     required property var studio
     readonly property var workspace: studio.workspace
     readonly property StudioBridge bridge:StudioBridge {runtime:engine}
+    readonly property EventHistory history:EventHistory {}
     readonly property var vars: workspace.variables
     readonly property var live: vars.live
     readonly property var workers: new Map()
@@ -217,6 +218,7 @@ QtObject {
     }
     function shutdown() {
         quitting=true
+        studio.resetMonitor()
         workers.forEach(w=>stop(w.id))
         builds.forEach(p=>p.stop())
     }
@@ -241,8 +243,15 @@ QtObject {
             w.ticket=0
             report(w.id,"工程已启动")
             broadcast({op:"running",ids:running()})
-        } else if(p.op==="event") {audit(w.id,"事件","发布 "+p.topic);broadcast(p)}
-        else if(p.op==="request") {
+        } else if(p.op==="event") {
+            audit(w.id,"事件","发布 "+p.topic)
+            const targets=[]
+            if(studio.editing)workers.forEach(target=>{if(!target.stopped)targets.push(target.id)})
+            p.trace=targets.length?history.capture(w.id,p,targets):0
+            broadcast(p)
+        } else if(p.op==="eventReport") {
+            if(studio.editing)history.report(w.id,p)
+        } else if(p.op==="request") {
             const b=p.body
             const row=vars.rowFor(b.key)
             const device=live.device(row) || workspace.devicesData.find(d=>d.id===b.id)
@@ -300,6 +309,7 @@ QtObject {
         if(!ok)reply(done.problem?.message||"读写被拒绝，请检查设备状态","",done.problem?.code||"Rejected")
     }
     function release(w) {
+        history.release(w.id)
         bridge.release(w)
         for(const channel of Array.from(live.rawChannels.values()))
             if(channel.client?.owner===w)live.endRaw(channel)

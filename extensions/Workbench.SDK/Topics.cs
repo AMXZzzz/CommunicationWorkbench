@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Threading.Channels;
 
@@ -53,7 +54,7 @@ public static class Events
     public static IDisposable Subscribe<T>(string topic, Action<T> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        return Register(topic, typeof(T), value => handler(value.Deserialize<T>()!));
+        return Register(topic, typeof(T), handler.Method.Name, value => handler(value.Deserialize<T>()!));
     }
 
     /// <summary>异步订阅指定名称的事件。每个订阅按顺序处理，异常不影响后续消息。</summary>
@@ -63,59 +64,96 @@ public static class Events
     public static IDisposable Subscribe<T>(string topic, Func<T, Task> handler, int capacity)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        var queue = Channel.CreateBounded<JsonElement>(new BoundedChannelOptions(capacity) { SingleReader = true });
-        return Register(topic, typeof(T), value => {
-            if (!queue.Writer.TryWrite(value)) Log.Error($"事件「{topic}」队列已满（{capacity} 条），本条未处理");
-        }, queue, value => handler(value.Deserialize<T>()!));
+        ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
+        return Register(topic, typeof(T), handler.Method.Name, null, capacity, value => handler(value.Deserialize<T>()!));
     }
 
-    private static Listener Register(string name, Type type, Action<JsonElement> deliver,
-        Channel<JsonElement>? queue = null, Func<JsonElement, Task>? handler = null)
+    private static Listener Register(string name, Type type, string method, Action<JsonElement>? deliver,
+        int capacity = 0, Func<JsonElement, Task>? handler = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         lock (Gate)
         {
             Session.Stop.Token.ThrowIfCancellationRequested();
             if (!Listeners.TryGetValue(name, out var list)) Listeners.Add(name, list = []);
-            var listener = new Listener(name, type, deliver, queue);
+            var listener = new Listener(name, type, method, deliver, capacity);
             list.Add(listener);
-            if (queue != null) listener.Start(queue.Reader, handler!);
+            if (handler != null) listener.Start(handler);
             return listener;
         }
     }
 
-    private sealed class Listener(string name, Type type, Action<JsonElement> deliver,
-        Channel<JsonElement>? queue) : IDisposable
+    // One trace per publication. A slot identifies one callback in this project's snapshot.
+    // Only the editor requests receipts. Neither the payload nor handler return values are re-sent.
+    private readonly record struct Delivery(long Trace, int Slot, int Count, JsonElement Value)
     {
+        internal void Report(string state, string method, string detail = "", long start = 0)
+        {
+            if (Trace == 0 || Session.Stop.IsCancellationRequested) return;
+            Session.Send(new { op="eventReport", trace=Trace, slot=Slot, count=Count, state, method,
+                detail=detail.Length>512 ? detail[..512]+"…" : detail,
+                ms=start==0 ? 0 : Stopwatch.GetElapsedTime(start).TotalMilliseconds });
+        }
+    }
+
+    private sealed class Listener(string name, Type type, string method, Action<JsonElement>? deliver,
+        int capacity) : IDisposable
+    {
+        private readonly Channel<Delivery>? queue = capacity==0 ? null :
+            Channel.CreateBounded<Delivery>(new BoundedChannelOptions(capacity) { SingleReader = true });
         private volatile bool disposed;
         internal Task Completion { get; private set; } = Task.CompletedTask;
 
-        internal void Receive(string valueType, JsonElement value)
+        internal void Receive(string valueType, Delivery item)
         {
-            if (disposed || Session.Stop.IsCancellationRequested) return;
+            if (disposed || Session.Stop.IsCancellationRequested) { item.Report("cancelled",method); return; }
             if (valueType != type.FullName)
             {
+                item.Report("mismatch",method,$"发布 {valueType}，订阅 {type.FullName}");
                 Log.Error($"事件「{name}」类型不匹配，发布 {valueType}，订阅 {type.FullName}");
                 return;
             }
-            try { deliver(value); }
-            catch (Exception error) { Log.Error($"事件「{name}」处理失败 · {error.Message}"); }
+            if (queue != null)
+            {
+                if (queue.Writer.TryWrite(item)) item.Report("queued",method);
+                else if (disposed) item.Report("cancelled",method);
+                else
+                {
+                    item.Report("full",method,$"容量 {capacity} 条，本条未入队");
+                    Log.Error($"事件「{name}」队列已满（{capacity} 条），本条未处理");
+                }
+                return;
+            }
+            item.Report("running",method);
+            var start = Stopwatch.GetTimestamp();
+            try { deliver!(item.Value); }
+            catch (Exception error) { Fail(item,error,start); return; }
+            item.Report("returned",method,start:start);
         }
 
-        internal void Start(ChannelReader<JsonElement> reader, Func<JsonElement, Task> handler) =>
-            Completion = RunAsync(reader, handler);
+        private void Fail(Delivery item, Exception error, long start)
+        {
+            item.Report("failed",method,error.Message,start);
+            Log.Error($"事件「{name}」处理失败 · {error.Message}");
+        }
 
-        private async Task RunAsync(ChannelReader<JsonElement> reader, Func<JsonElement, Task> handler)
+        internal void Start(Func<JsonElement, Task> handler) => Completion = RunAsync(handler);
+
+        private async Task RunAsync(Func<JsonElement, Task> handler)
         {
             var stopping = Session.Stop.Token;
             try
             {
-                await foreach (var value in reader.ReadAllAsync(stopping))
+                await foreach (var item in queue!.Reader.ReadAllAsync(stopping))
                 {
-                    if (disposed || stopping.IsCancellationRequested) break;
-                    try { await handler(value); }
+                    if (stopping.IsCancellationRequested) break;
+                    if (disposed) { item.Report("cancelled",method); continue; }
+                    item.Report("running",method);
+                    var start = Stopwatch.GetTimestamp();
+                    try { await handler(item.Value); }
                     catch (OperationCanceledException) when (stopping.IsCancellationRequested) { break; }
-                    catch (Exception error) { Log.Error($"事件「{name}」处理失败 · {error.Message}"); }
+                    catch (Exception error) { Fail(item,error,start); continue; }
+                    item.Report("returned",method,start:start);
                 }
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
@@ -135,11 +173,13 @@ public static class Events
         }
     }
 
-    internal static void Receive(string topic, string valueType, JsonElement value)
+    internal static void Receive(string topic, string valueType, JsonElement value, long trace)
     {
         Listener[] listeners;
         lock (Gate) listeners = Listeners.TryGetValue(topic, out var list) ? list.ToArray() : [];
-        foreach (var listener in listeners) listener.Receive(valueType, value);
+        if (listeners.Length==0) new Delivery(trace,0,0,value).Report("none","");
+        for (var i=0;i<listeners.Length;++i)
+            listeners[i].Receive(valueType,new Delivery(trace,i+1,listeners.Length,value));
     }
 
     internal static async Task StopAsync()
