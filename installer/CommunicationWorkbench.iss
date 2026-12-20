@@ -10,10 +10,10 @@
 #define SrcDir         "..\out\Release"
 
 #ifndef AppVersion
-  #define AppVersion     "1.0.17"
+  #define AppVersion     "1.0.18"
 #endif
 #ifndef AppVersionNum
-  #define AppVersionNum  "1.0.17.0"
+  #define AppVersionNum  "1.0.18.0"
 #endif
 
 [Setup]

@@ -4,6 +4,7 @@ const net = require('node:net')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const crypto = require('node:crypto')
+const {registerEvents} = require('./eventLinks')
 const {window, workspace, commands} = vscode
 const prefix = 'workbenchQt.'
 const exclude = '**/{bin,obj,.git}/**'
@@ -15,7 +16,7 @@ function request(root, data) {
         const fail = () => reject(Error('Qt 未响应，请以工程师账号打开对应现场工程的「扩展开发」。'))
         let response = ''
         socket.setEncoding('utf8')
-        socket.setTimeout(120000,()=>socket.destroy())
+        socket.setTimeout(data.op==='list'?2500:120000,()=>socket.destroy())
         socket.once('connect',()=>socket.write(JSON.stringify(data)+'\n'))
         socket.on('data',text=>{
             response += text
@@ -74,27 +75,6 @@ async function resolveItem(devices) {
     }
 }
 
-function eventReferences(text) {
-    const matches=[]
-    for(const m of text.matchAll(/\bTopics\s*\.\s*@?([\w\u4e00-\u9fff]+)\s*\.\s*(Publish|Subscribe)\s*\(/g))
-        matches.push({name:m[1],role:m[2]==='Publish'?'发布':'订阅'})
-    for(const m of text.matchAll(/\bEvents\s*\.\s*(Publish|Subscribe)\s*(?:<([^()\n]*?)>)?\s*\(\s*"([^"\n]+)"/g))
-        matches.push({name:m[3],role:m[1]==='Publish'?'发布':'订阅'+(m[2]?' · '+m[2]:'')})
-    return matches
-}
-
-async function topics() {
-    const found=new Map()
-    for(const file of await workspace.findFiles('**/*.cs',exclude)){
-        const text=(await workspace.fs.readFile(file)).toString()
-        for(const {name,role} of eventReferences(text)){
-            if(!found.has(name))found.set(name,new Set())
-            found.get(name).add(role)
-        }
-    }
-    return [...found].map(([name,roles])=>tree(name,'topic','radio-tower',[...roles].join(' / ')))
-}
-
 async function insert(item,action) {
     const editor=window.activeTextEditor
     if(!editor || editor.document.languageId!=='csharp')throw Error('请先打开目标 C# 源文件')
@@ -122,10 +102,15 @@ async function activate(context){
     const output=window.createOutputChannel('通讯调试工具')
     const send=(op,id,extra)=>request(root,{op,id,...extra})
     const folders=()=> (workspace.workspaceFolders||[]).filter(f=>path.dirname(f.uri.fsPath)===root)
-    let devices=[],projectItems=[],groups=[],refreshId=0
+    let devices=[],projectItems=[],groups=[],events=[],refreshId=0
+    function render(){
+        groups=[tree('扩展工程','solutions','layers',''+projectItems.length,projectItems),
+            tree('现场设备','group','server',''+devices.length,devices),tree('事件','group','radio-tower',''+events.length,events)]
+        notify.fire()
+    }
     async function refresh() {
         const ticket=++refreshId
-        const [raw,events,status]=await Promise.all([fs.readFile(catalog,'utf8'),topics(),send('list').catch(()=>null)])
+        const [raw,status]=await Promise.all([fs.readFile(catalog,'utf8'),send('list').catch(()=>null)])
         if(ticket!==refreshId)return
         devices=expand(JSON.parse(raw))
         projectItems=folders().map(folder=>{
@@ -133,26 +118,26 @@ async function activate(context){
             const state=status?.projects.find(p=>p.id===name)?.state||'未连接'
             return tree(name,'project',state==='运行中'?'play-circle':'project',state,null,{folder,project:name})
         })
-        groups=[tree('扩展工程','solutions','layers',''+projectItems.length,projectItems),
-            tree('现场设备','group','server',''+devices.length,devices),tree('事件','group','radio-tower',''+events.length,events)]
-        notify.fire()
+        render()
     }
     const report=e=>window.showErrorMessage('Workbench · '+e.message)
+    const links=registerEvents(context,folders,tree,items=>{events=items;render()},report)
     const watch=workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(root),'devices.json'))
     let timer
     const later=()=>{clearTimeout(timer);timer=setTimeout(()=>refresh().catch(report),450)}
     context.subscriptions.push(output,notify,watch,watch.onDidChange(later),watch.onDidCreate(later),
-        workspace.onDidChangeWorkspaceFolders(later),workspace.onDidSaveTextDocument(doc=>{if(doc.languageId==='csharp')later()}),
+        workspace.onDidChangeWorkspaceFolders(later),
         {dispose:()=>clearTimeout(timer)},
         window.registerTreeDataProvider('workbenchQt.projects',{onDidChangeTreeData:notify.event,getTreeItem:i=>i,getChildren:item=>item?item.children:groups}))
     async function run(action,item){
-        if(action==='refresh')return refresh()
+        if(action==='refresh')return Promise.all([refresh(),links.refresh()])
+        if(action==='registration')return links.registration(item?.site)
         if(action==='new')return send('new')
         if(action==='findEvent'){
             const editor=window.activeTextEditor
-            const label=item?.contextValue==='topic'?item.label:editor?.document.getText(editor.selection) ||
-                eventReferences(editor?.document.lineAt(editor.selection.active.line).text||'')[0]?.name
+            const label=item?.contextValue==='topic'?item.label:links.nameAt(editor)||editor?.document.getText(editor.selection)
             const topic=label || await window.showInputBox({prompt:'事件名'})
+            if(links.has(topic))return links.owners(topic)
             if(topic){
                 const name=topic.replace(/[.*+?^$()|[\]\\]/g,'\\$&')
                 const query='Topics\\s*\\.\\s*@?'+name+'\\s*\\.\\s*(Publish|Subscribe)|"'+name+'"'
@@ -199,7 +184,8 @@ async function activate(context){
     context.subscriptions.push(vscode.debug.onDidTerminateDebugSession(session=>{
         if(session.name.startsWith('Workbench · '))later()
     }))
-    await refresh()
     await commands.executeCommand('setContext','workbenchQt.active',true)
+    void links.refresh()
+    await refresh()
 }
 module.exports={activate,request,expand,resolveItem}

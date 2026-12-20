@@ -27,6 +27,7 @@
 ## 查看和改用真实设备
 
 - 在「扩展开发 → 事件定义」查看 `扫码完成`，类型为 `string`。在 VS Code 输入 `Topics.` 选择同一个事件。
+- 在 VS Code 的「通讯调试工具 → 事件 → 扫码完成」中，点击 `Collector.OnScan` 查看发布位置，点击 `Traceability.OnBarcode` 查看写入与回读逻辑。右键订阅方可查看注册语句。点击代码上方的发布方或订阅方数量也可以跳转。
 - [Collector.cs](Collector.cs) 使用 `FrameReceived` 接收每帧，通过 `Topics.扫码完成.Publish(barcode)` 发布。仅独立模拟工程定义 `BARCODE_DEMO`，普通工程使用 Qt 中已连接的设备。
 - [Traceability.cs](Traceability.cs) 通过 `Topics.扫码完成.Subscribe(OnBarcode)` 订阅。SDK 等待异步方法完成写入和回读后再处理下一条。默认最多排队 64 条，队列满时拒绝新条码并报错。停止时自动取消订阅，期间错过的条码不会补发。未配置可读写的「测试PLC.条码」时只记录条码。
 - [BarcodeToPlc.cs](BarcodeToPlc.cs) 负责收帧、写入与核对，关键调用是 `await target.WriteAsync(barcode)` 和 `await target.ReadAsync()`。点位和地址来自 Qt 变量配置。

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.17 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.18 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -72,10 +72,17 @@ option(WORKBENCH_CSHARP "Build the optional C# extension host on Windows" ${WIN3
 if(WORKBENCH_CSHARP)
     find_program(DOTNET_CLI dotnet REQUIRED)
     set(host_dir "${CMAKE_CURRENT_BINARY_DIR}/dotnet/$<CONFIG>")
+    set(vsix_dir "${CMAKE_CURRENT_BINARY_DIR}/vsix/$<CONFIG>")
     add_custom_target(workbench_host
         COMMAND "${DOTNET_CLI}" publish "${CMAKE_CURRENT_SOURCE_DIR}/extensions/Workbench.Host"
                 --nologo -c Release -o "${host_dir}" -p:NuGetAudit=false
-        COMMAND "${CMAKE_COMMAND}" -E tar cf "${host_dir}/Workbench.vsix" --format=zip
+        COMMAND "${DOTNET_CLI}" publish "${CMAKE_CURRENT_SOURCE_DIR}/extensions/Workbench.EventIndex"
+                --nologo -c Release -o "${vsix_dir}/extension/analyzer" -p:NuGetAudit=false
+                -p:PublishDocumentationFiles=false -p:CopyOutputSymbolsToPublishDirectory=false
+        COMMAND "${CMAKE_COMMAND}" -E rm -f "${vsix_dir}/extension/analyzer/Workbench.SDK.pdb"
+        COMMAND "${CMAKE_COMMAND}" -E copy "[Content_Types].xml" extension.vsixmanifest "${vsix_dir}/"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory extension "${vsix_dir}/extension"
+        COMMAND "${CMAKE_COMMAND}" -E chdir "${vsix_dir}" "${CMAKE_COMMAND}" -E tar cf "${host_dir}/Workbench.vsix" --format=zip
                 "[Content_Types].xml" extension.vsixmanifest extension
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/extensions/vscode"
         VERBATIM)
@@ -155,6 +162,13 @@ if(WORKBENCH_BUILD_TESTS)
     get_filename_component(test_qt_bin "${test_qmake}" DIRECTORY)
     set(test_reports "${CMAKE_CURRENT_BINARY_DIR}/Testing")
     file(MAKE_DIRECTORY "${test_reports}")
+    if(WORKBENCH_CSHARP)
+        find_program(WORKBENCH_NODE node)
+        if(WORKBENCH_NODE)
+            add_test(NAME workbench_event_links COMMAND "${WORKBENCH_NODE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/event_links.cjs" "${vsix_dir}/extension")
+        endif()
+    endif()
 
     # 1. C++ Model + 4000-pt Performance Gate Tests
     qt_add_executable(workbench_model_tests tests/model_tests.cpp)
