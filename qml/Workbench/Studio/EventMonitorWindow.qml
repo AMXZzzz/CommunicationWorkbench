@@ -69,7 +69,7 @@ ApplicationWindow {
         revision=history.revision()
         const kind=["","pending","returned","issue","none"][statusBox.currentIndex]||""
         const data=history.snapshot(topic,project,kind,search.text.trim())
-        const nextTopics=options(studio.topics.map(t=>t.name),data.topics,topic)
+        const nextTopics=options([],data.topics,topic)
         const nextProjects=options(studio.projects.map(p=>p.id),data.projects,project)
         if(JSON.stringify(topics)!==JSON.stringify(nextTopics))topics=nextTopics
         if(JSON.stringify(projects)!==JSON.stringify(nextProjects))projects=nextProjects
@@ -114,11 +114,6 @@ ApplicationWindow {
             return who+"\n"+d.state+ms+(d.detail?"  ·  "+d.detail:"")
         }).join("\n\n")
     }
-    onVisibleChanged:studio.disk.monitorTopics(visible)
-    Connections {
-        target:win.studio
-        function onTopicsChanged(){if(win.visible && !win.paused)win.refresh()}
-    }
     onClosing:if(paused)freeze(false)
     ListModel {id:records}
     Timer {
@@ -162,9 +157,6 @@ ApplicationWindow {
             Picker {
                 id:topicBox;objectName:"topicFilter";Layout.preferredWidth:Math.min(200,win.width*0.19)
                 model:["全部事件"].concat(win.topics)
-                readonly property var definition:win.studio.topics.find(t=>t.name===win.topic)
-                ToolTip.visible:hovered
-                ToolTip.text:definition ? definition.name+" · "+definition.type+(definition.note?"\n"+definition.note:"") : "事件在 Shared/Topics.cs 中维护"
                 onActivated:i=>{win.topic=win.topics[i-1]||"";win.filter()}
             }
             Picker {

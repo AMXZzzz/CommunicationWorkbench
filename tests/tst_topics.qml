@@ -3,8 +3,6 @@ import QtQuick.Controls
 import QtTest
 import Workbench.Shell
 import "../qml/Workbench/Studio"
-import "../qml/Workbench/Studio/Bindings.js" as Code
-import Workbench.Editor
 
 TestCase {
     name:"ExtensionTopics"
@@ -22,7 +20,7 @@ TestCase {
         session.applyDocument({devices:[],variables:[],lines:[],templates:[]})
         session.workspaceReady=true
         verify(ui.prepare())
-        shared=ui.disk.root()+"/Shared/Topics.cs"
+        entry=ui.disk.root()+"/Collector/Collector/Collector.cs"
     }
     function messages(){
         const result=[]
@@ -33,7 +31,7 @@ TestCase {
         tryVerify(()=>messages().includes(text),6000,text)
     }
     function start(source,expected="运行中"){
-        verify(testDisk.write(ui.disk.root()+"/Collector/Collector/Collector.cs","using Workbench.SDK;\n"+source))
+        verify(testDisk.write(entry,"using Workbench.SDK;\n"+source))
         ui.toggleProject(0)
         tryVerify(()=>["运行中","失败"].includes(ui.engine.status("Collector")),45000)
         compare(ui.engine.status("Collector"),expected,messages())
@@ -42,98 +40,77 @@ TestCase {
         ui.engine.stop("Collector")
         tryVerify(()=>!ui.engine.workers.size)
     }
-    property string shared
-    property string original
-    ExtensionWorkspace {id:older}
+    property string entry
     function test_01_catalog(){
         verify(!findChild(ui.contentItem,"editTopics"))
-        original=testDisk.read(shared)
-        verify(original.includes("Topic<string> 扫码完成 = new(nameof(扫码完成))"))
-        const source=original.trim().slice(0,-1)+
-            '    /// <summary>第二次检验</summary>\n    public static readonly Topic<string> 复检完成 = new(nameof(复检完成));\n}\n'
-        verify(testDisk.write(shared,source))
-        verify(ui.prepare())
-        compare(testDisk.read(shared),source)
+        const root=ui.disk.root()
+        compare(testDisk.read(root+"/Shared/Topics.cs"),"")
         for(const id of ["Collector","Traceability","MesReporter"]){
-            const root=ui.disk.root()+"/"+id
-            verify(!testDisk.read(root+"/Workbench.g.cs").includes("class Topics"))
-            const project=testDisk.read(root+"/"+id+"/"+id+".csproj")
-            compare(project.split("../../Shared/Topics.cs").length,2)
-            const xml=testDisk.read(root+"/Workbench.SDK.xml")
+            const path=root+"/"+id+"/"
+            const code=testDisk.read(path+id+"/"+id+".cs")
+            const project=testDisk.read(path+id+"/"+id+".csproj")
+            verify(!testDisk.read(path+"Workbench.g.cs").includes("class Topics"))
+            verify(!project.includes("Shared") && !project.includes("ProjectReference"))
+            verify(!code.includes("Topics."))
+            compare(code.includes('private static readonly Topic<string> 扫码完成 = new("扫码完成");'),id!=="MesReporter")
+            const xml=testDisk.read(path+"Workbench.SDK.xml")
             verify(xml.includes("按接收顺序逐条等待异步回调"))
             verify(xml.includes("每帧触发一次"))
         }
         ui.openEventMonitor()
-        tryVerify(()=>ui.monitor.topics.includes("复检完成"),10000,messages())
-        const topic=ui.topics.find(t=>t.name==="复检完成")
-        compare(topic.note,"第二次检验")
-        compare(topic.type,"string")
-        verify(testDisk.write(shared,original))
-        tryVerify(()=>!ui.monitor.topics.includes("复检完成") && ui.monitor.topics.includes("扫码完成"),10000)
-        verify(testDisk.write(shared,source))
-        tryVerify(()=>ui.monitor.topics.includes("复检完成"),10000)
+        compare(ui.monitor.topics.length,0)
+        ui.openEventMonitor("待发布事件")
+        compare(ui.monitor.topics,["待发布事件"])
         ui.resetMonitor()
-    }
-    function test_01_existing_definitions(){
-        compare(older.initialize("",true),"")
-        const rows=[{name:"上料完成",type:"byte[]",note:"<A> & B\n</summary>\u2028class Injected {}"}]
-        const path=older.root()+"/Shared/Topics.cs"
-        compare(older.initializeTopics(Code.initialTopics(rows)),"")
-        const code=testDisk.read(path)
-        verify(code.includes("Topic<byte[]> 上料完成 = new(nameof(上料完成))"))
-        verify(code.includes("&lt;A&gt; &amp; B &lt;/summary&gt; class Injected {}"))
-        verify(!code.includes("扫码完成"))
-        compare(older.initializeTopics("replacement"),"")
-        compare(testDisk.read(path),code)
-        verify(!Code.initialTopics([]).includes("Topic<"))
-        const invalid=rows.concat(rows)
-        let rejected=false
-        try{Code.initialTopics(invalid)}catch(e){rejected=true}
-        verify(rejected)
     }
     function test_01_export(){
         const target=ui.disk.root()+"/.."
-        compare(ui.disk.exportSource("file:///"+target,"Collector"),"")
-        compare(testDisk.read(target+"/Collector/Shared/Topics.cs"),testDisk.read(shared))
-        const project=testDisk.read(target+"/Collector/Collector/Collector.csproj")
-        verify(project.includes('Include="../Shared/Topics.cs"'))
-        verify(!project.includes("../../Shared"))
+        for(const id of ["Collector","Traceability"]){
+            compare(ui.disk.exportSource("file:///"+target,id),"")
+            const copy=target+"/"+id+"/"+id+"/"+id
+            compare(testDisk.read(copy+".cs"),testDisk.read(ui.disk.root()+"/"+id+"/"+id+"/"+id+".cs"))
+            verify(testDisk.read(copy+".cs").includes("Topic<string> 扫码完成"))
+            const project=testDisk.read(copy+".csproj")
+            verify(project.includes("../Workbench.SDK.dll") && !project.includes("Shared"))
+            compare(testDisk.read(target+"/"+id+"/Shared/Topics.cs"),"")
+        }
     }
     function test_01_preserve_project(){
-        const path=ui.disk.root()+"/Collector/Collector/Collector.csproj"
-        const existing=testDisk.read(path).replace(/.*Shared\/Topics.cs.*\n/,"")
-            .replace("</Project>","  <!-- 自定义引用 -->\n</Project>")
-        verify(!existing.includes("Shared/Topics.cs"))
-        verify(testDisk.write(path,existing))
+        const path=entry+"proj"
+        const code=testDisk.read(entry)
+        const custom=testDisk.read(path).replace("</Project>",'  <PropertyGroup><Company>现场</Company></PropertyGroup>\n</Project>')
+        const link='<ItemGroup><Compile Include="../../Shared/Topics.cs" Link="Topics.cs" /></ItemGroup>'
+        verify(testDisk.write(path,custom.replace("</Project>",link+"</Project>")))
         verify(ui.prepare())
-        const linked=testDisk.read(path)
-        verify(linked.includes("<!-- 自定义引用 -->"))
-        compare(linked.split("../../Shared/Topics.cs").length,2)
+        compare(testDisk.read(path),custom)
         verify(ui.prepare())
-        compare(testDisk.read(path),linked)
+        compare(testDisk.read(path),custom)
+        compare(testDisk.read(entry),code)
     }
     function test_02_compile_time(){
-        start('public class Bad:Extension {public override void OnStart(){Topics.扫码完成.Publish(123); Topics.未知.Publish("x");}}',"失败")
+        start('public class Bad:Extension {private static readonly Topic<string> 扫码完成 = new("扫码完成"); public override void OnStart(){扫码完成.Publish(123); 未知.Publish("x");}}',"失败")
         verify(messages().includes("CS1503"),messages())
-        verify(messages().includes("CS0117"),messages())
+        verify(messages().includes("CS0103"),messages())
     }
     function test_03_serial_and_stop(){
         start(`
 public sealed class Receiver : Extension
 {
+    private static readonly Topic<string> 复检完成 = new("复检完成");
+    private static readonly Topic<int> 检测完成 = new("检测完成");
     public override void OnStart()
     {
-        Topics.复检完成.Subscribe(text => Log.Info("sync:" + text));
-        var cancelled = Topics.复检完成.Subscribe(text => Log.Info("cancelled:" + text));
+        复检完成.Subscribe(text => Log.Info("sync:" + text));
+        var cancelled = 复检完成.Subscribe(text => Log.Info("cancelled:" + text));
         cancelled.Dispose();
-        Topics.复检完成.Publish("ok");
+        复检完成.Publish("ok");
         Events.Publish("复检完成", 99);
-        Topics.检测完成.Subscribe(Process);
-        Topics.检测完成.Publish(1);
-        Topics.检测完成.Publish(2);
-        Topics.检测完成.Publish(3);
-        Topics.检测完成.Publish(4);
-        Topics.检测完成.Publish(5);
+        检测完成.Subscribe(Process);
+        检测完成.Publish(1);
+        检测完成.Publish(2);
+        检测完成.Publish(3);
+        检测完成.Publish(4);
+        检测完成.Publish(5);
     }
 
     private async Task Process(int value)
@@ -173,7 +150,7 @@ public sealed class Receiver : Extension
         }
         const hash=ui.engine.hashFor(0)
         // Editing a source file does not alter the running version or its startup plan.
-        verify(testDisk.write(shared,original))
+        verify(testDisk.write(entry,"// 未编译的编辑"))
         verify(ui.prepare())
         compare(ui.engine.hashFor(0),hash)
         stop()
@@ -183,36 +160,46 @@ public sealed class Receiver : Extension
         verify(!messages().includes("begin/5"))
         compare(ui.engine.hashFor(0),hash)
     }
-    function test_03_shared_rebuild(){
-        start('public sealed class Probe:Extension {public override void OnStart(){Log.Info(Topics.扫码完成.Name);}}')
+    function test_03_independent_rebuild(){
+        const code='public sealed class Probe:Extension {private static readonly Topic<string> 扫码完成 = new("扫码完成"); public override void OnStart(){Log.Info(扫码完成.Name);}}'
+        start(code)
         const first=ui.engine.deployments.Collector
+        const peer=ui.disk.root()+"/Traceability/Traceability/Traceability.cs"
+        const saved=testDisk.read(peer)
+        verify(testDisk.write(peer,"public class Broken {"))
+        const old=ui.engine.workers.get("Collector")
+        ui.engine.restart(0)
+        tryVerify(()=>ui.engine.workers.get("Collector")!==old && ui.engine.status("Collector")==="运行中",45000)
+        compare(ui.engine.deployments.Collector.sourceHash,first.sourceHash)
+        verify(messages().includes("复用版本 "+first.version.slice(0,12)))
         const worker=ui.engine.workers.get("Collector")
-        verify(testDisk.write(shared,"public class Broken {"))
+        verify(testDisk.write(entry,"public class Broken {"))
         ui.engine.restart(0)
         tryVerify(()=>!ui.engine.builds.size,45000)
         verify(ui.engine.workers.get("Collector")===worker)
         compare(ui.engine.deployments.Collector.version,first.version)
         verify(messages().includes("原版本继续运行"))
-        verify(testDisk.write(shared,original.replace("new(nameof(扫码完成))",'new("新条码")')))
+        verify(testDisk.write(entry,"using Workbench.SDK;\n"+code.replace('"扫码完成"','"新条码"')))
         ui.engine.restart(0)
         tryVerify(()=>ui.engine.workers.get("Collector")!==worker && ui.engine.status("Collector")==="运行中",45000)
         waitForLog("新条码")
         verify(ui.engine.deployments.Collector.sourceHash!==first.sourceHash)
         verify(ui.engine.deployments.Collector.version!==first.version)
         stop()
-        verify(testDisk.write(shared,original))
+        verify(testDisk.write(peer,saved))
     }
     function test_04_capacity(){
         start(`
 public sealed class Slow : Extension
 {
+    private static readonly Topic<bool> 产品到位 = new("产品到位");
     public override void OnStart()
     {
-        Topics.产品到位.Subscribe(async present => {
+        产品到位.Subscribe(async present => {
             Log.Info("bounded:" + present);
             await Task.Delay(-1, Stopping);
         }, capacity: 1);
-        for(int i=0;i<8;++i) Topics.产品到位.Publish(true);
+        for(int i=0;i<8;++i) 产品到位.Publish(true);
     }
 }`)
         waitForLog("事件「产品到位」队列已满（1 条）")

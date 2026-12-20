@@ -67,17 +67,11 @@ function buildGraph(results){
     const topics=new Map()
     const files=new Map()
     const topicFor=name=>{
-        if(!topics.has(name))topics.set(name,{name,types:new Set(),note:'',publish:[],subscribe:[]})
+        if(!topics.has(name))topics.set(name,{name,types:new Set(),definitions:[],publish:[],subscribe:[]})
         return topics.get(name)
     }
     for(const [root,{definitions,sites}] of results){
-        for(const def of definitions){
-            const topic=topicFor(def.name)
-            topic.note=def.note
-            topic.declaration=def.declaration
-            topic.types.add(def.type)
-        }
-        for(const site of sites){
+        function add(site){
             const topic=topicFor(site.name)
             topic.types.add(site.type)
             const entry={...site,root,project:path.basename(root)}
@@ -86,6 +80,9 @@ function buildGraph(results){
             if(!files.has(file))files.set(file,[])
             files.get(file).push(entry)
         }
+        for(const def of definitions)
+            add({...def,role:'definitions',call:def.declaration,target:def.declaration,endLine:def.declaration.line})
+        for(const site of sites)add(site)
     }
     return {topics,files}
 }

@@ -35,8 +35,8 @@
 
 | Windows x64 | 适用场景 |
 | --- | --- |
-| [下载安装版 v1.0.22](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.22/CommunicationWorkbench-Setup-1.0.22.exe) | 长期部署，可选开机启动和托盘运行 |
-| [下载便携版 v1.0.22](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.22/CommunicationWorkbench-Windows-x64-1.0.22.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
+| [下载安装版 v1.0.23](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.23/CommunicationWorkbench-Setup-1.0.23.exe) | 长期部署，可选开机启动和托盘运行 |
+| [下载便携版 v1.0.23](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.23/CommunicationWorkbench-Windows-x64-1.0.23.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
 | [查看所有版本](https://github.com/AMXZzzz/CommunicationWorkbench/releases) | 查看变更说明、历史安装包和在线更新清单 |
 
 已有客户端可在 **系统设置 → 关于与更新 → 立即检查更新** 中升级。默认更新源为 `github:AMXZzzz/CommunicationWorkbench`。工厂内网可托管安装包和 `latest.json`，将清单中的 `url` 指向同一安装包的内网地址，保留对应的 SHA-256 和文件大小。
@@ -90,7 +90,7 @@
 
 正式工程启动成功后，工作台下次打开会自动恢复该版本。操作员只能在运行中心启动工程师已授权的版本。仅保存源文件不会改变现场运行版本，切换编译版本或更改设备、产线绑定后需要重新审核。
 
-**v1.0.22 沿用 SDK 2.2。** 请更新 Workbench 插件到 1.3.0 并重新加载 VS Code 窗口。[资源管理器](docs/CSharp-Extensions.md#源码编译与运行)中展开工程即可看到源码，默认隐藏 `.csproj`。要编辑项目文件，可在「通讯调试工具 → 扩展工程」中右键工程打开。
+**v1.0.23 沿用 SDK 2.2。** 请更新 Workbench 插件到 1.4.0 并重新加载 VS Code 窗口。[资源管理器](docs/CSharp-Extensions.md#源码编译与运行)中展开工程即可看到源码，默认隐藏 `.csproj`。要编辑项目文件，可在「通讯调试工具 → 扩展工程」中右键工程打开。
 
 在「扩展开发 → 事件监控」[查看运行时事件和数据](docs/CSharp-Extensions.md#运行时事件监控与数据查看)，也可从[事件关系树或代码](docs/CSharp-Extensions.md#查看事件的发布方和订阅方)直接打开对应事件。
 
@@ -102,10 +102,12 @@
 
 打开[扫码写入 PLC 示例](examples/BarcodeToPlc/README.md)，先启动「扫码追溯」，再启动「数据采集」。点击「扩展操作 → 模拟扫码」即可看到完整流程。
 
-1. [Collector](examples/BarcodeToPlc/Collector.cs) 接收扫码枪的每一帧，用 `Topics.扫码完成.Publish(barcode)` 发布。相同条码连续扫两次会发布两次。
-2. [Traceability](examples/BarcodeToPlc/Traceability.cs) 用 `Topics.扫码完成.Subscribe(OnBarcode)` 订阅，按顺序写入测试 PLC 的 400101–400116，读回一致后记录成功。
+1. [Collector](examples/BarcodeToPlc/Collector.cs) 接收扫码枪的每一帧，用 `扫码完成.Publish(barcode)` 发布。相同条码连续扫两次会发布两次。
+2. [Traceability](examples/BarcodeToPlc/Traceability.cs) 用 `扫码完成.Subscribe(OnBarcode)` 订阅，按顺序写入测试 PLC 的 400101–400116，读回一致后记录成功。
 
-在 VS Code 的 [Shared/Topics.cs](examples/BarcodeToPlc/Shared/Topics.cs) 中统一声明事件和中文说明。所有扩展工程直接引用同一份源码。输入 `Topics.` 选择事件，编译器检查参数类型。SDK 自动排队执行异步回调，工程停止时解除订阅。详见[跨工程事件](docs/CSharp-Extensions.md#跨工程事件)。
+两个入口类各自声明 `private static readonly Topic<string> 扫码完成 = new("扫码完成");`，按事件名和数据类型配对。每个工程可独立编译、导出和重启。插件能跨工程跳转，并在同名事件类型不一致时提示。
+
+**从 v1.0.22 升级**时，工作台会解除自动添加的共享引用，保留原文件。已有工程请将用到的事件移入各自入口类，并将 `Topics.扫码完成` 改为 `扫码完成`。详见[跨工程事件](docs/CSharp-Extensions.md#跨工程事件)。
 
 在 VS Code 打开「通讯调试工具 → 事件 → 扫码完成」，点击发布方可定位 `Collector.OnScan`，点击订阅方可查看 `Traceability.OnBarcode`。代码上方的「1 个发布方 | 1 个订阅方」也可以点击。查看关系时无需启动扩展或连接设备。
 
@@ -246,7 +248,7 @@ CommunicationWorkbench.exe --page mes --theme starry-town    # 启动直达指�
 - [C# 扩展开发与调试](docs/CSharp-Extensions.md)
 - [Qt 串口仿真对比](docs/Qt串口仿真对比.md)
 - [WebMaster 与 Qt 性能实测及原始数据](docs/WebMaster与Qt性能实测.md)
-- [v1.0.22 更新说明](docs/releases/1.0.22.txt)
+- [v1.0.23 更新说明](docs/releases/1.0.23.txt)
 - [v1.0.21 更新说明](docs/releases/1.0.21.txt)
 - [v1.0.20 更新说明](docs/releases/1.0.20.txt)
 - [v1.0.19 更新说明](docs/releases/1.0.19.txt)

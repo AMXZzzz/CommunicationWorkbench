@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.22 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.23 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -81,7 +81,6 @@ if(WORKBENCH_CSHARP)
                 --nologo -c Release -o "${vsix_dir}/extension/analyzer" -p:NuGetAudit=false
                 -p:PublishDocumentationFiles=false -p:CopyOutputSymbolsToPublishDirectory=false
         COMMAND "${CMAKE_COMMAND}" -E rm -f "${vsix_dir}/extension/analyzer/Workbench.SDK.pdb"
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${vsix_dir}/extension/analyzer" "${host_dir}/analyzer"
         COMMAND "${CMAKE_COMMAND}" -E copy "[Content_Types].xml" extension.vsixmanifest "${vsix_dir}/"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory extension "${vsix_dir}/extension"
         COMMAND "${CMAKE_COMMAND}" -E chdir "${vsix_dir}" "${CMAKE_COMMAND}" -E tar cf "${host_dir}/Workbench.vsix" --format=zip
@@ -93,12 +92,11 @@ function(workbench_stage_host target)
     if(WORKBENCH_CSHARP)
         qt_add_resources(${target} extension_examples PREFIX "/"
             FILES examples/BarcodeToPlc/BarcodeToPlc.cs examples/BarcodeToPlc/DemoDevices.cs
-                  examples/BarcodeToPlc/Collector.cs examples/BarcodeToPlc/Traceability.cs
-                  examples/BarcodeToPlc/Shared/Topics.cs)
+                  examples/BarcodeToPlc/Collector.cs examples/BarcodeToPlc/Traceability.cs)
         add_custom_target(${target}_extensions
+            COMMAND "${CMAKE_COMMAND}" -E copy_directory "${host_dir}" "$<TARGET_FILE_DIR:${target}>/extensions"
             COMMAND "${CMAKE_COMMAND}" "-Ddest=$<TARGET_FILE_DIR:${target}>/extensions"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/extensions/cleanup-legacy.cmake"
-            COMMAND "${CMAKE_COMMAND}" -E copy_directory "${host_dir}" "$<TARGET_FILE_DIR:${target}>/extensions"
             DEPENDS workbench_host VERBATIM)
         add_dependencies(${target} ${target}_extensions)
     endif()
@@ -303,9 +301,6 @@ if(WIN32)
                 "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/README.md"
                 "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/打开扫码示例.cmd"
                 "$<TARGET_FILE_DIR:CommunicationWorkbench>/examples/BarcodeToPlc"
-            COMMAND "${CMAKE_COMMAND}" -E copy_directory
-                "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/Shared"
-                "$<TARGET_FILE_DIR:CommunicationWorkbench>/examples/BarcodeToPlc/Shared"
             VERBATIM
         )
     endif()

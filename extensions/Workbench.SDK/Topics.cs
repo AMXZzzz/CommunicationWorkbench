@@ -4,14 +4,14 @@ using System.Threading.Channels;
 
 namespace Workbench.SDK;
 
-/// <summary>跨工程的强类型事件。输入 Topics. 选择在 Shared/Topics.cs 中声明的事件。</summary>
+/// <summary>跨工程的强类型事件。在各自工程中声明，收发双方约定相同的事件名和数据类型。</summary>
 /// <typeparam name="T">发布值和订阅回调共用的数据类型。</typeparam>
 public sealed class Topic<T>
 {
     /// <summary>各工程用来传递消息的事件名称。</summary>
     public string Name { get; }
 
-    /// <summary>按名称声明事件。建议在 Shared/Topics.cs 中用 nameof 指定事件名。</summary>
+    /// <summary>按名称声明事件。例如在入口类中声明 private static readonly Topic&lt;string&gt; 扫码完成 = new("扫码完成");</summary>
     public Topic(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -36,7 +36,7 @@ public sealed class Topic<T>
     public IDisposable Subscribe(Func<T, Task> handler, int capacity) => Events.Subscribe(Name, handler, capacity);
 }
 
-/// <summary>按运行时名称发布和订阅事件。固定事件可直接使用强类型 Topics。</summary>
+/// <summary>按运行时名称发布和订阅事件。固定事件可用本工程的 Topic&lt;T&gt; 字段。</summary>
 public static class Events
 {
     private static readonly object Gate = new();

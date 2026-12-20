@@ -10,10 +10,10 @@
 #define SrcDir         "..\out\Release"
 
 #ifndef AppVersion
-  #define AppVersion     "1.0.22"
+  #define AppVersion     "1.0.23"
 #endif
 #ifndef AppVersionNum
-  #define AppVersionNum  "1.0.22.0"
+  #define AppVersionNum  "1.0.23.0"
 #endif
 
 [Setup]
@@ -62,6 +62,17 @@ Type: files; Name: "{app}\extensions\Microsoft.CodeAnalysis*.dll"
 Type: files; Name: "{app}\extensions\Humanizer.dll"
 Type: files; Name: "{app}\extensions\Microsoft.DiaSymReader.dll"
 Type: files; Name: "{app}\extensions\System.Composition.*.dll"
+; v1.0.22 also installed the VS Code analyzer next to the host.
+Type: files; Name: "{app}\extensions\analyzer\Microsoft.CodeAnalysis.dll"
+Type: files; Name: "{app}\extensions\analyzer\Microsoft.CodeAnalysis.CSharp.dll"
+Type: files; Name: "{app}\extensions\analyzer\ThirdPartyNotices.rtf"
+Type: files; Name: "{app}\extensions\analyzer\Workbench.EventIndex.deps.json"
+Type: files; Name: "{app}\extensions\analyzer\Workbench.EventIndex.dll"
+Type: files; Name: "{app}\extensions\analyzer\Workbench.EventIndex.runtimeconfig.json"
+Type: files; Name: "{app}\extensions\analyzer\Workbench.SDK.dll"
+Type: dirifempty; Name: "{app}\extensions\analyzer"
+Type: files; Name: "{app}\examples\BarcodeToPlc\Shared\Topics.cs"; Check: OriginalTopicsExample
+Type: dirifempty; Name: "{app}\examples\BarcodeToPlc\Shared"
 
 [Files]
 Source: "{#SrcDir}\*"; DestDir: "{app}"; \
@@ -91,6 +102,21 @@ Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; \
     Flags: nowait postinstall; Check: ShouldRestartAfterUpdate
 
 [Code]
+function OriginalTopicsExample(): Boolean;
+var
+  Name, Hash: String;
+begin
+  { Only the unmodified bundled example (LF or CRLF). Never touch a field workspace. }
+  Result := False;
+  Name := ExpandConstant('{app}\examples\BarcodeToPlc\Shared\Topics.cs');
+  if FileExists(Name) then
+  begin
+    Hash := Lowercase(GetSHA256OfFile(Name));
+    Result := (Hash = '51baa5b75d6da838b1785351219c414bf10b9093b2b64ce7efc371ca0e6f3383') or
+              (Hash = '60f4c44ddc0477ca83d005c75ca536e8f5d5147ce29b6e1435b90d9d4bce7f49');
+  end;
+end;
+
 function ShouldRestartAfterUpdate(): Boolean;
 var
   I: Integer;

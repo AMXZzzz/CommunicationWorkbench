@@ -57,28 +57,24 @@ static class Indexer
             var root = tree.GetRoot();
             var model = code.GetSemanticModel(tree);
             if (tree.FilePath == "Workbench.g.cs") continue;
-            if (tree.FilePath == "Shared/Topics.cs")
+            foreach (var symbol in root.DescendantNodes()
+                .Where(node => node is VariableDeclaratorSyntax { Parent.Parent: FieldDeclarationSyntax } or PropertyDeclarationSyntax)
+                .Select(node => model.GetDeclaredSymbol(node)))
             {
-                foreach (var symbol in root.DescendantNodes()
-                    .Where(node => node is VariableDeclaratorSyntax or PropertyDeclarationSyntax)
-                    .Select(node => model.GetDeclaredSymbol(node)))
+                if (symbol == null) continue;
+                var type = symbol switch
                 {
-                    if (symbol is not { IsStatic: true, ContainingType.Name: "Topics" }) continue;
-                    var type = symbol switch
-                    {
-                        IFieldSymbol { IsReadOnly: true } field => field.Type,
-                        IPropertySymbol { SetMethod: null } property => property.Type,
-                        _ => null
-                    };
-                    if (type is not INamedTypeSymbol { Name: "Topic", Arity: 1, ContainingAssembly.Name: "Workbench.SDK" } topic)
-                        continue;
-                    var name = TopicName(Initializer(symbol, code), code);
-                    if (string.IsNullOrWhiteSpace(name)) continue;
-                    var xml = symbol.GetDocumentationCommentXml();
-                    var note = string.IsNullOrEmpty(xml) ? "" : XElement.Parse(xml).Element("summary")?.Value.Trim() ?? "";
-                    definitions.Add(new(name, TypeName(topic.TypeArguments[0]), note, LocationInfo.From(symbol.Locations[0])));
-                }
-                continue;
+                    IFieldSymbol { IsReadOnly: true } field => field.Type,
+                    IPropertySymbol { SetMethod: null } property => property.Type,
+                    _ => null
+                };
+                if (type is not INamedTypeSymbol { Name: "Topic", Arity: 1, ContainingAssembly.Name: "Workbench.SDK" } topic)
+                    continue;
+                var name = TopicName(Initializer(symbol, code), code);
+                if (string.IsNullOrWhiteSpace(name)) continue;
+                var xml = symbol.GetDocumentationCommentXml();
+                var note = string.IsNullOrEmpty(xml) ? "" : XElement.Parse(xml).Element("summary")?.Value.Trim() ?? "";
+                definitions.Add(new(name, TypeName(topic.TypeArguments[0]), note, LocationInfo.From(symbol.Locations[0])));
             }
             foreach (var call in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
             {

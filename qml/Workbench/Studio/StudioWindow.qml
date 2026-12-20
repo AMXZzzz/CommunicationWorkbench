@@ -18,9 +18,6 @@ ApplicationWindow {
     readonly property string path:workspace.projectStore?.filePath || ""
     readonly property var devices:Catalog.entries(workspace.devicesData,true)
     property var projects:Catalog.templates()
-    property var topics:[]
-    property bool sharedReady:false
-    property var pendingTopics:null
     property var metadata:({})
     property bool loadFailed:false
     property bool initialized:false
@@ -71,7 +68,6 @@ ApplicationWindow {
     onMonitorUserChanged:if(initialized)resetMonitor()
     ExtensionWorkspace {
         id:files
-        onTopicsRead:rows=>win.topics=rows
         onRequested:(ticket,data)=>win.request(ticket,data)
         onMessage:text=>win.log("VS Code",text)
         onCodeFinished:error=>{
@@ -105,8 +101,7 @@ ApplicationWindow {
     }
     function save() {
         if(!persistent || !materialized || loadFailed)return
-        const state={custom:projects.slice(3).map(p=>p.id),metadata,plans:engine.plans,deployments:engine.deployments,sharedReady}
-        if(!sharedReady && pendingTopics!==null)state.topics=pendingTopics
+        const state={custom:projects.slice(3).map(p=>p.id),metadata,plans:engine.plans,deployments:engine.deployments}
         storage.setValue("workspaceV3",JSON.stringify(state))
         storage.setValue("runAtStartup",Object.keys(engine.plans).length>0)
         storage.setValue("hasDelegatedTasks",projects.some((p,i)=>!!info(i).approved))
@@ -120,8 +115,6 @@ ApplicationWindow {
             if(!Catalog.validId(p.id)||names.has(p.id.toLowerCase()))throw Error("无效工程名 "+p.id)
             names.add(p.id.toLowerCase())
         }
-        sharedReady=!!state?.sharedReady
-        pendingTopics=sharedReady?null:state?.topics??null
         metadata=state?.metadata||{}
         materialized=!!state?.deployments
         if(materialized){
@@ -165,14 +158,6 @@ ApplicationWindow {
                     metadata=Object.assign({},metadata,{[example]:{name:"扫码写入 PLC",purpose:"接收扫码枪报文，写入测试 PLC 并回读核对",author:"",version:"",approved:""}})
                 }
                 materialized=true
-                save()
-            }
-            if(!sharedReady){
-                const seed=pendingTopics===null?"":Code.initialTopics(pendingTopics)
-                const error=files.initializeTopics(seed)
-                if(error)throw Error(error)
-                pendingTopics=null
-                sharedReady=true
                 save()
             }
             const devices=Code.snapshot(win,true)
@@ -348,7 +333,7 @@ ApplicationWindow {
             spacing:10
             Ink {text:"扩展工程";font.pixelSize:21;font.bold:true}
             Ink {text:win.projects.length+(win.width<830?" 个":" 个解决方案");color:"#a4b4ca";Layout.fillWidth:true;Layout.minimumWidth:0}
-            Tool {objectName:"monitorEvents";text:"事件监控";hint:"查看 Shared/Topics.cs 中的事件、运行数据和订阅回执"
+            Tool {objectName:"monitorEvents";text:"事件监控";hint:"查看运行时的事件数据和订阅回执"
                 enabled:win.editing && !win.loadFailed;onClicked:win.openEventMonitor()}
             Tool {text:"新建工程";onClicked:createDialog.open()}
             Tool {objectName:"installCodePlugin";text:win.codeAction==="install"?"正在安装…":"安装 VS Code 插件"
@@ -361,7 +346,7 @@ ApplicationWindow {
             text:win.initialized?files.root()+"/Workbench.code-workspace":""
             background:Rectangle {color:"#172131";radius:5}
         }
-        Ink {text:"在 VS Code 的 Shared/Topics.cs 中编辑事件。保存后启动或重启工程即可按需编译。运行中的工程可读写设备，下次打开时会自动恢复。"
+        Ink {text:"事件在各自工程的 C# 代码中声明。保存后启动或重启工程即可按需编译。运行中的工程可读写设备，下次打开时会自动恢复。"
             Layout.fillWidth:true;color:"#c3cfe0";wrapMode:Text.Wrap}
         ListView {
             id:list

@@ -49,14 +49,7 @@ internal sealed class Deployment(string assembly) : AssemblyLoadContext
     private static string Digest(string root, bool source = false)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        // The linked event source lives beside the solutions, outside Inputs(root).
-        // Hash it before and after publishing, just like the extension's own code.
-        var topics = Path.GetFullPath(Path.Combine(root, "..", "Shared", "Topics.cs"));
-        if (source && !File.Exists(topics))
-            throw new FileNotFoundException("找不到 Shared/Topics.cs，请恢复共享事件源码后重新编译。");
-        var files = source
-            ? Inputs(root).Append(topics)
-            : Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories);
+        var files = source ? Inputs(root) : Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories);
         foreach (var file in files.Order(StringComparer.Ordinal))
         {
             if (source && File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint)) return "";

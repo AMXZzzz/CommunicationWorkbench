@@ -13,9 +13,7 @@
 #include <QSaveFile>
 #include <QRegularExpression>
 #include <QStandardPaths>
-#include <QTemporaryFile>
 #include <QTimer>
-#include <QXmlStreamReader>
 #include <QtConcurrentRun>
 
 namespace {
@@ -27,37 +25,6 @@ bool updateFile(const QString &path,const QByteArray &bytes)
     old.close();
     QSaveFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(bytes)==bytes.size() && file.commit();
-}
-
-// Add a linked source to existing projects without serializing the user's MSBuild
-// file again. An exported solution has its own Shared folder at solution level.
-QString linkTopics(const QString &path, bool exporting=false)
-{
-    QFile project(path);
-    if(!project.open(QIODevice::ReadOnly))return "无法读取项目文件 "+path;
-    auto bytes=project.readAll();
-    project.close();
-    const auto source=QStringLiteral("../../Shared/Topics.cs");
-    QXmlStreamReader xml(bytes);
-    bool linked=false;
-    while(!xml.atEnd()){
-        xml.readNext();
-        if(xml.isStartElement() && xml.name()==u"Compile"
-           && QDir::fromNativeSeparators(xml.attributes().value("Include").toString())==source)
-            linked=true;
-    }
-    const auto end=bytes.lastIndexOf("</Project>");
-    if(xml.hasError() || end<0)return "请检查项目文件格式 "+path;
-    if(linked && !exporting)return {};
-    if(linked){
-        bytes.replace("../../Shared/Topics.cs","../Shared/Topics.cs");
-        bytes.replace("..\\..\\Shared\\Topics.cs","..\\Shared\\Topics.cs");
-    } else {
-        const auto relative=exporting ? "../Shared/Topics.cs" : "../../Shared/Topics.cs";
-        bytes.insert(end,QByteArray("  <ItemGroup><Compile Include=\"")+relative+
-                     "\" Link=\"Topics.cs\" /></ItemGroup>"+(bytes.contains("\r\n")?"\r\n":"\n"));
-    }
-    return updateFile(path,bytes)?QString():"无法链接 Shared/Topics.cs 到 "+path;
 }
 
 QString codePath()
@@ -81,33 +48,9 @@ ExtensionWorkspace::ExtensionWorkspace(QObject *parent):QObject(parent)
     connect(&m_codeJob,&QFutureWatcher<QString>::finished,this,[this] {
         emit codeFinished(m_codeJob.isCanceled() ? QStringLiteral("操作已取消") : m_codeJob.result());
     });
-    m_debounce.setSingleShot(true);
-    m_debounce.setInterval(250);
-    const auto schedule=[this]{m_pending=true;m_debounce.start();};
-    connect(&m_watcher,&QFileSystemWatcher::directoryChanged,this,schedule);
-    connect(&m_watcher,&QFileSystemWatcher::fileChanged,this,schedule);
-    connect(&m_debounce,&QTimer::timeout,this,&ExtensionWorkspace::readTopics);
-    connect(&m_index,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
-        if(m_monitor && error==QProcess::FailedToStart)emit message("无法启动事件分析，请检查 .NET 环境");
-    });
-    connect(&m_index,&QProcess::finished,this,[this](int code){
-        const auto result=QJsonDocument::fromJson(m_index.readAllStandardOutput()).object();
-        if(!m_monitor)return;
-        if(m_pending){m_debounce.start();return;}
-        if(code || !result.value("definitions").isArray()){
-            emit message("无法读取 Shared/Topics.cs "+result.value("error").toString());
-            return;
-        }
-        emit topicsRead(result.value("definitions").toArray().toVariantList());
-    });
 }
 
-ExtensionWorkspace::~ExtensionWorkspace()
-{
-    cancelCode();
-    monitorTopics(false);
-    if(m_index.state()!=QProcess::NotRunning){m_index.kill();m_index.waitForFinished(500);}
-}
+ExtensionWorkspace::~ExtensionWorkspace() { cancelCode(); }
 
 QString ExtensionWorkspace::initialize(const QString &project,bool isolated)
 {
@@ -169,62 +112,6 @@ QString ExtensionWorkspace::create(const QString &id,const QVariantList &entries
     return SolutionExporter().write(QUrl::fromLocalFile(m_root),id,entries).value("error").toString();
 }
 
-QString ExtensionWorkspace::initializeTopics(const QString &seed)
-{
-    const auto folder=m_root+"/Shared";
-    if(m_root.isEmpty() || !QDir().mkpath(folder))return "无法创建 Shared 目录";
-    const QFileInfo dest(folder+"/Topics.cs");
-    if(dest.exists())return dest.isFile()?QString():"Shared/Topics.cs 不是文件";
-    auto text=seed.toUtf8();
-    if(text.isEmpty()){
-        QFile example(":/examples/BarcodeToPlc/Shared/Topics.cs");
-        if(!example.open(QIODevice::ReadOnly))return "找不到 Shared/Topics.cs 示例";
-        text=example.readAll();
-    }
-    // Unlike the generated bindings this is user source. Publish once, without
-    // replacing any file created by the editor while we were preparing it.
-    QTemporaryFile file(folder+"/.topics-XXXXXX");
-    if(!file.open() || file.write(text)!=text.size() || !file.flush() || !file.rename(dest.filePath()))
-        return "无法创建 Shared/Topics.cs "+file.errorString();
-    file.setAutoRemove(false);
-    return {};
-}
-
-void ExtensionWorkspace::monitorTopics(bool enabled)
-{
-    m_monitor=enabled;
-    if(enabled){
-        m_pending=true;
-        readTopics();
-    }else{
-        m_debounce.stop();
-        const auto paths=m_watcher.files()+m_watcher.directories();
-        if(!paths.isEmpty())m_watcher.removePaths(paths);
-    }
-}
-
-void ExtensionWorkspace::readTopics()
-{
-    if(!m_monitor || m_index.state()!=QProcess::NotRunning)return;
-    m_pending=false;
-    const auto directory=m_root+"/Shared";
-    QFile file(directory+"/Topics.cs");
-    // Watch both paths because editors may replace the file on save.
-    if(!m_watcher.directories().contains(directory))m_watcher.addPath(directory);
-    if(!file.open(QIODevice::ReadOnly)){
-        emit topicsRead({});
-        emit message("无法读取 "+file.fileName());
-        return;
-    }
-    if(!m_watcher.files().contains(file.fileName()))m_watcher.addPath(file.fileName());
-    // Parse saved text with the same Roslyn indexer as VS Code. Never build or run user code.
-    const QJsonObject sources{{"Shared/Topics.cs",QString::fromUtf8(file.readAll())}};
-    m_index.setWorkingDirectory(sdkPath()+"analyzer");
-    m_index.start("dotnet",{"Workbench.EventIndex.dll"});
-    m_index.write(QJsonDocument(sources).toJson(QJsonDocument::Compact)+'\n');
-    m_index.closeWriteChannel();
-}
-
 QString ExtensionWorkspace::refresh(const QStringList &ids,const QString &generated,const QVariantList &devices)
 {
     if(m_root.isEmpty()) return "工作区未初始化";
@@ -237,8 +124,18 @@ QString ExtensionWorkspace::refresh(const QStringList &ids,const QString &genera
     for(const auto &id:ids) {
         const auto base=m_root+"/"+id+"/";
         if(!QFileInfo::exists(base+id+".sln"))return "解决方案缺失 "+base+id+".sln";
-        const auto problem=linkTopics(base+id+"/"+id+".csproj");
-        if(!problem.isEmpty())return problem;
+        // Remove only the link that Workbench 1.0.22 inserted. Leave the old
+        // source on disk and do not rewrite user C# or custom MSBuild items.
+        QFile project(base+id+"/"+id+".csproj");
+        if(!project.open(QIODevice::ReadOnly))return "无法读取项目文件 "+project.fileName();
+        auto xml=project.readAll();
+        project.close();
+        const QByteArray link=R"(<ItemGroup><Compile Include="../../Shared/Topics.cs" Link="Topics.cs" /></ItemGroup>)";
+        if(xml.contains(link)){
+            xml.replace(link,"");
+            if(!updateFile(project.fileName(),xml))return "无法移除旧事件引用 "+id;
+            emit message(id+" 已移除共享事件引用。若源码仍使用 Topics，请在入口类中声明所需的 Topic<T>。");
+        }
         if(!updateFile(base+"Workbench.g.cs",generated.toUtf8()) ||
            !updateFile(base+"Workbench.SDK.dll",bytes) ||
            !updateFile(base+"Workbench.SDK.xml",comments)) return "无法更新 SDK 或设备绑定 "+id;
@@ -269,8 +166,6 @@ QString ExtensionWorkspace::refresh(const QStringList &ids,const QString &genera
     QJsonArray folders;
     for(const auto &id:ids)
         folders.append(QJsonObject{{"path",showSolution?id:id+"/"+id}});
-    // Keep a project first: dotnet.defaultSolution is relative to the first workspace folder.
-    folders.append(QJsonObject{{"path","Shared"}});
 
     // C# Dev Kit uses the Explorer exclusions for project discovery. Give it a
     // solution relative to the opened folders, independent of the build .sln files.
@@ -318,11 +213,6 @@ QString ExtensionWorkspace::exportSource(const QUrl &folder,const QString &id)
         if(it.fileInfo().isDir() ? !QDir().mkpath(temp.filePath(name)) : !QFile::copy(file,temp.filePath(name)))
             return "导出失败 "+name;
     }
-    if(!QDir(temp.path()).mkdir("Shared")
-       || !QFile::copy(m_root+"/Shared/Topics.cs",temp.filePath("Shared/Topics.cs")))
-        return "无法导出 Shared/Topics.cs";
-    const auto problem=linkTopics(temp.filePath(id+"/"+id+".csproj"),true);
-    if(!problem.isEmpty())return problem;
     if(!QDir().rename(temp.path(),target.filePath(id)))return "无法写入导出目录";
     temp.setAutoRemove(false);
     return {};

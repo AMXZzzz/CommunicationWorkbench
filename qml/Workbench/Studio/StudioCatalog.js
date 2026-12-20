@@ -6,23 +6,6 @@ function identifier(label) {
     const name = String(label).trim().replace(/[^a-zA-Z0-9_\u4e00-\u9fff]/g, "_")
     return /^[0-9]/.test(name) || keywords.has(name) ? "_" + name : name || "_"
 }
-const topicTypes = ["string","bool","int","short","ushort","uint","long","ulong","float","double","decimal","byte[]"]
-function topicProblem(rows) {
-    if(!Array.isArray(rows))return "事件定义格式错误"
-    const seen=new Set()
-    for(const row of rows){
-        const name=row?.name
-        if(typeof name!=="string" || !/^[a-zA-Z_\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,63}$/.test(name))
-            return "名称可用中文、字母、下划线及数字，不能以数字开头，最多 64 字"
-        if(keywords.has(name) || /^(Topics|Equals|GetType|GetHashCode|ToString|ReferenceEquals|Finalize|MemberwiseClone)$/.test(name))
-            return "请避开 C# 保留名称「"+name+"」"
-        if(seen.has(name))return "事件名称重复「"+name+"」"
-        seen.add(name)
-        if(!topicTypes.includes(row.type))return "事件「"+name+"」的数据类型无效"
-        if(typeof row.note!=="string")return "请检查事件「"+name+"」的说明"
-    }
-    return ""
-}
 function entries(rows, device) {
     const names = new Set(device?["Devices","GetById","GetAll","AddAsync"]:["Name","Id","Variables","IsConnected","Protocol","Endpoint","ConnectAsync","DisconnectAsync"])
     return rows.map(row => {
@@ -51,7 +34,7 @@ function templates() {
 
 function validId(id) {
     return typeof id==="string" && /^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(id)
-        && !/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]|__proto__|prototype|constructor|Extensions_|Shared)$/i.test(id)
+        && !/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]|__proto__|prototype|constructor|Extensions_)$/i.test(id)
 }
 function entry(id){
     return "using Workbench.SDK;\n\nnamespace Workshop;\n\npublic sealed class "+id+" : Extension\n{\n    public override void OnStart()\n    {\n        Log.Info(\"工程已启动\");\n    }\n\n    public override void OnStop()\n    {\n        Log.Info(\"工程已停止\");\n    }\n}\n"

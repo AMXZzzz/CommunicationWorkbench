@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "1.0.22",
-    [string]$VersionNum = "1.0.22.0",
+    [string]$Version = "1.0.23",
+    [string]$VersionNum = "1.0.23.0",
     [string]$Notes = "例行版本更新与体验优化。",
     [string]$BaseUrl = ""
 )
@@ -10,7 +10,7 @@ $releaseDir = Join-Path $root "out\Release"
 
 foreach ($req in @("CommunicationWorkbench.exe", "qt.conf", "Qt6Core.dll", "extensions/Workbench.SDK.dll", "extensions/Workbench.SDK.xml", "使用说明.md", "sdk\protocolplugin.h",
                    "CSharp-Extensions.md", "examples/BarcodeToPlc/打开扫码示例.cmd", "examples/BarcodeToPlc/BarcodeToPlc.json",
-                   "extensions/Workbench.vsix", "extensions/analyzer/Workbench.EventIndex.dll", "examples/BarcodeToPlc/Shared/Topics.cs",
+                   "extensions/Workbench.vsix",
                    "examples/BarcodeToPlc/Collector.cs", "examples/BarcodeToPlc/Traceability.cs",
                    "examples/BarcodeToPlc/BarcodeToPlc.cs", "examples/BarcodeToPlc/DemoDevices.cs", "examples/BarcodeToPlc/README.md")) {
     $full = Join-Path $releaseDir $req

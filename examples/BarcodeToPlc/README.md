@@ -28,10 +28,11 @@
 
 ## 查看和改用真实设备
 
-- 在 VS Code 打开 [Shared/Topics.cs](Shared/Topics.cs)，两个工程共用这里声明的 `Topic<string> 扫码完成`。按 Shift+F12 查看收发双方。
+- 两个入口类分别声明 `private static readonly Topic<string> 扫码完成 = new("扫码完成");`。事件名和数据类型需一致，可在各自的入口类中使用不同的字段名。
+- 从 v1.0.22 升级的已有工程请参照两个示例更新声明和调用，工作台会保留原有源码。
 - 在 VS Code 的「通讯调试工具 → 事件 → 扫码完成」中，点击 `Collector.OnScan` 查看发布位置，点击 `Traceability.OnBarcode` 查看写入与回读逻辑。右键订阅方可查看注册语句。点击代码上方的发布方或订阅方数量也可以跳转。
-- [Collector.cs](Collector.cs) 使用 `FrameReceived` 接收每帧，通过 `Topics.扫码完成.Publish(barcode)` 发布。仅独立模拟工程定义 `BARCODE_DEMO`，普通工程使用 Qt 中已连接的设备。
-- [Traceability.cs](Traceability.cs) 通过 `Topics.扫码完成.Subscribe(OnBarcode)` 订阅。SDK 等待异步方法完成写入和回读后再处理下一条。默认最多排队 64 条，队列满时拒绝新条码并报错。停止时自动取消订阅，期间错过的条码不会补发。未配置可读写的「测试PLC.条码」时只记录条码。
+- [Collector.cs](Collector.cs) 使用 `FrameReceived` 接收每帧，通过 `扫码完成.Publish(barcode)` 发布。仅独立模拟工程定义 `BARCODE_DEMO`，普通工程使用 Qt 中已连接的设备。
+- [Traceability.cs](Traceability.cs) 通过 `扫码完成.Subscribe(OnBarcode)` 订阅。SDK 等待异步方法完成写入和回读后再处理下一条。默认最多排队 64 条，队列满时拒绝新条码并报错。停止时自动取消订阅，期间错过的条码不会补发。未配置可读写的「测试PLC.条码」时只记录条码。
 - [BarcodeToPlc.cs](BarcodeToPlc.cs) 负责收帧、写入与核对，关键调用是 `await target.WriteAsync(barcode)` 和 `await target.ReadAsync()`。点位和地址来自 Qt 变量配置。
 - [DemoDevices.cs](DemoDevices.cs) 仅提供本机测试服务和模拟扫码按钮。两个端口都必须空闲。测试 PLC 只响应上表指定的寄存器范围。
 - 换用真实设备前先停止示例。另建现场工程并配置扫码枪的分帧、PLC 的可写地址、字符串长度和字节序，确认整个寄存器范围可用于测试。使用内置的两个工程，连接好设备再启动。已有工作区不会自动覆盖用户代码，可对照上述两个文件更新入口类。

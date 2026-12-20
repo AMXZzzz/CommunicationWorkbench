@@ -75,7 +75,6 @@ QVariantMap SolutionExporter::write(const QUrl &parent, const QString &id, const
             "    <ImplicitUsings>enable</ImplicitUsings>\n"
             "  </PropertyGroup>\n"
             "  <ItemGroup><Compile Include=\"../Workbench.g.cs\" Link=\"Generated/Workbench.g.cs\" /></ItemGroup>\n"
-            "  <ItemGroup><Compile Include=\"../../Shared/Topics.cs\" Link=\"Topics.cs\" /></ItemGroup>\n"
             "  <ItemGroup><Reference Include=\"Workbench.SDK\"><HintPath>../Workbench.SDK.dll</HintPath></Reference></ItemGroup>\n"
             "</Project>\n"))) return fail("无法创建解决方案或项目文件");
     if (!QFile::copy(QCoreApplication::applicationDirPath()+"/extensions/Workbench.SDK.dll",root.filePath("Workbench.SDK.dll")))
