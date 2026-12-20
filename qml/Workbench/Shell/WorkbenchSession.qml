@@ -15,6 +15,7 @@ QtObject {
     property bool stopping:false
     property string saveProblem:""
     property var importedAlarmHistory:[]
+    property string extensionExample:""
     property var devicesData:[]
     property var lineRecords:[]
     property var templateRecords:[]
@@ -44,7 +45,7 @@ QtObject {
         readingRevision:session.variables.readingRevision;rowPositions:session.variables.rowPositions
         historySeed:session.importedAlarmHistory
         historyStore:session.transientPreview?null:session.projectStore
-        submitWrite:(key,value,pulseMs,receipt,actor)=>session.variables.requestCommand(key,value,pulseMs,receipt,{name:actor?"MES · "+actor:"MES 控制"})
+        submitWrite:(key,value,pulseMs,receipt,actor)=>session.variables.requestCommand(key,value,pulseMs,receipt,actor?.id?{id:actor.id,name:actor.name}:{name:actor?"MES · "+actor:"MES 控制"})
         requestConnection:id=>session.connection(session.devicesData.findIndex(d=>d.id===id),true)
         onNotify:(message,level)=>session.showNotice(message,level,"MES 控制")
     }
@@ -74,6 +75,7 @@ QtObject {
         const data={format:"CommunicationWorkbench",version:1,devices:devicesData.map(deviceConfig),
                 variables:variables.exportConfig(),lines:session.lineRecords,templates:session.templateRecords}
         if(importedAlarmHistory.length)data.importedAlarmHistory=importedAlarmHistory
+        if(extensionExample)data.extensionExample=extensionExample
         return data
     }
     // A rejected edit must never change a connection, a polling plan or a published model.
@@ -103,6 +105,7 @@ QtObject {
         workflow.resetSession()
         data=JSON.parse(JSON.stringify(data))
         importedAlarmHistory=data.importedAlarmHistory||[]
+        extensionExample=data.extensionExample==="BarcodeToPlc" ? data.extensionExample : ""
         devicesData=data.devices.map(d=>Object.assign(deviceConfig(d),{online:false,state:"未连接"}))
         variables.loadConfig(data.variables)
         lineRecords=normalizeRemoteLines(data.lines)

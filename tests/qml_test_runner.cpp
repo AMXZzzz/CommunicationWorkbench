@@ -10,6 +10,8 @@
 #include <QtQuickTest>
 
 #include "fieldscheduler.h"
+#include "fieldservice.h"
+#include <QTcpServer>
 #include "../src/studio/studiotypes.h"
 #include "logbuffermodel.h"
 #include "variabletablemodel.h"
@@ -19,6 +21,13 @@ class QmlTestSetup final : public QObject
     Q_OBJECT
     QTemporaryDir data;
 public:
+    Q_INVOKABLE QObject *createFieldService() { return new FieldService(this); }
+    Q_INVOKABLE QStringList loopbackEndpoints() {
+        QTcpServer scanner, plc;
+        if (!scanner.listen(QHostAddress::LocalHost) || !plc.listen(QHostAddress::LocalHost)) return {};
+        return {QStringLiteral("127.0.0.1:%1").arg(scanner.serverPort()),
+                QStringLiteral("127.0.0.1:%1").arg(plc.serverPort())};
+    }
     Q_INVOKABLE bool write(const QString &path,const QString &text) {
         QFile f(path);
         return f.open(QFile::WriteOnly|QFile::Truncate) && f.write(text.toUtf8())==text.toUtf8().size();

@@ -6,6 +6,7 @@ QtObject {
     id: engine
     required property var studio
     readonly property var workspace: studio.workspace
+    readonly property StudioBridge bridge:StudioBridge {runtime:engine}
     readonly property var vars: workspace.variables
     readonly property var live: vars.live
     readonly property var workers: new Map()
@@ -45,7 +46,8 @@ QtObject {
         plansChangedByUser()
     }
     // Authorizations and startup plans are bound to the SDK contract as well as the device map.
-    function binding() {return compiler.fingerprint({sdk:2,schema:Code.schema(Code.snapshot(studio))})}
+    function lineBinding() {return compiler.fingerprint({lines:Code.lineSchema(workspace.lineRecords)})}
+    function binding() {return compiler.fingerprint({sdk:"2.1",lines:lineBinding(),schema:Code.schema(Code.snapshot(studio))})}
     function hashFor(index) {
         const d=deployments[studio.projects[index].id]
         return d && d.binding===binding() ? compiler.fingerprint({version:d.version,binding:d.binding}) : ""
@@ -91,7 +93,7 @@ QtObject {
             busyIds=Array.from(builds.keys())
             process.destroy()
             if(quitting)return
-            if(!studio.editing || owner!==(studio.access?.user||"") || stamp!==binding())failure="账号或设备配置已变化，请重新编译"
+            if(!studio.editing || owner!==(studio.access?.user||"") || stamp!==binding())failure="账号或现场配置已变化，请重新编译"
             if(w && (w.stopped || workers.get(id)!==w))failure="工程已停止，操作已取消"
             if(!result?.version || error || failure){
                 const reason=failure||error||"未生成编译文件"
@@ -159,14 +161,14 @@ QtObject {
         const hash=debugBuild?"":hashFor(index)
         if(!deployment || (!debugBuild && !hash) || (expected && expected!==hash)) {
             setStatus(id,"失败")
-            audit(id,"启动","SDK、编译版本或设备绑定已变化，请重新编译并授权",true)
-            report(id,"请先检查 SDK 和设备绑定并重新编译。","WRN")
+            audit(id,"启动","SDK、编译版本或现场绑定已变化，请重新编译并授权",true)
+            report(id,"请先检查 SDK 和现场绑定并重新编译。","WRN")
             setPlan(id,"")
             reply(ticket,{error:"请先检查绑定并重新编译"})
             return
         }
         const process=factory.createObject(engine)
-        const w={id,process,hash,schema,ticket,debug:!!debugBuild,stopped:false,actor:actor||(expected?"自动启动":"开发者启动")}
+        const w={id,process,hash,schema,lines:lineBinding(),ticket,debug:!!debugBuild,stopped:false,actor:actor||(expected?"自动启动":"开发者启动")}
         audit(id,"启动",w.actor+" · "+deployment.version.slice(0,12))
         workers.set(id,w)
         setStatus(id,debugBuild?"等待调试":"启动中")
@@ -225,6 +227,7 @@ QtObject {
             return
         }
         if(w.stopped || quitting || workspace.stopping)return
+        if(bridge.receive(w,p))return
         if(p.op==="attach" && w.debug){
             w.pid=p.pid
             reply(w.ticket,{pid:p.pid})
@@ -297,6 +300,7 @@ QtObject {
         if(!ok)reply(done.problem?.message||"读写被拒绝，请检查设备状态","",done.problem?.code||"Rejected")
     }
     function release(w) {
+        bridge.release(w)
         for(const channel of Array.from(live.rawChannels.values()))
             if(channel.client?.owner===w)live.endRaw(channel)
     }
@@ -336,6 +340,13 @@ QtObject {
     }
     readonly property Connections sessionEvents:Connections {
         target:engine.workspace
+        function onLineRecordsChanged(){
+            engine.studio.refreshSoon()
+            const lines=engine.lineBinding()
+            engine.workers.forEach(w=>{
+                if(!w.stopped && w.lines!==lines)engine.stop(w.id,"产线绑定已改变，请重新检查工程")
+            })
+        }
         function onDevicesDataChanged(){engine.syncConfig()}
         function onStoppingChanged(){if(engine.workspace.stopping)engine.shutdown()}
     }

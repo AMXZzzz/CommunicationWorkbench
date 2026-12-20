@@ -64,6 +64,19 @@ QString ExtensionWorkspace::initialize(const QString &project,bool isolated)
     return {};
 }
 
+QVariantList ExtensionWorkspace::exampleSources(const QString &id) const
+{
+    // Field documents can select a built-in example, never supply executable source or paths.
+    if (id != QStringLiteral("BarcodeToPlc")) return {};
+    QVariantList files;
+    for (const auto &name : {QStringLiteral("BarcodeToPlc.cs"), QStringLiteral("DemoDevices.cs")}) {
+        QFile file(QStringLiteral(":/examples/BarcodeToPlc/") + name);
+        if (!file.open(QIODevice::ReadOnly)) return {};
+        files.append(QVariantMap{{"path", name}, {"source", QString::fromUtf8(file.readAll())}});
+    }
+    return files;
+}
+
 QString ExtensionWorkspace::initializeSources(const QStringList &ids,const QVariantList &projects)
 {
     if(m_root.isEmpty() || ids.size()!=projects.size())return "工程列表无效";

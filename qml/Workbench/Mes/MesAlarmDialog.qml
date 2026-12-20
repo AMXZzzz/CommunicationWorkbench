@@ -28,6 +28,7 @@ Drawer {
     readonly property int warnings: active.filter(a => a.severity === "warning").length
     readonly property string singleLine: active.length && active.every(a => a.lineId === active[0].lineId) ? active[0].lineId : ""
     readonly property string resetHint: !active.length ? "当前没有活动报警"
+        : active.some(a => !a.lineId) ? "未关联产线的报警由来源工程解除，产线报警请分别处理"
         : !singleLine ? "多条产线有报警，请分别复位"
         : workflow.resetBlockReason(singleLine, "") || ("复位对象 · " + active[0].lineName)
     readonly property var records: new Map((past ? workflow.history : active).map(a => [entryId(a), a]))
@@ -112,7 +113,7 @@ Drawer {
                 historyEntry: drawer.past
                 expanded: drawer.detail === modelData
                 observedAt: drawer.workflow.downtime[alarm.lineId]?.at || Date.now()
-                resetHint: drawer.past ? "" : drawer.workflow.resetBlockReason(alarm.lineId, alarm.stationId)
+                resetHint: drawer.past || !alarm.lineId ? "" : drawer.workflow.resetBlockReason(alarm.lineId, alarm.stationId)
                 onToggleDetail: drawer.detail = expanded ? "" : modelData
                 onAcknowledge: if(drawer.canOperate)drawer.workflow.acknowledge(alarm.key,alarm.raisedAt)
                 onRequestReset: drawer.resetRequested(alarm.lineId, alarm.stationId, modelData)

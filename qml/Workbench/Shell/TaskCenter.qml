@@ -84,9 +84,34 @@ Popup {
                                 confirm.open()
                             }
                         }
-                        Sub {visible:!center.canOperate || !task.info.approved;text:"仅查看"}
+                        Sub {visible:!center.canOperate || !task.info.approved && !(task.worker && center.engine.bridge?.canOperate(task.worker) && buttons.count);text:"仅查看"}
                     }
                     LabelText {Layout.fillWidth:true;text:task.info.purpose||"未填写用途";wrapMode:Text.Wrap;elide:Text.ElideNone}
+                    Flow {
+                        id:commands
+                        Layout.fillWidth:true;spacing:6
+                        visible:buttons.count>0
+                        Repeater {
+                            id:buttons
+                            model:(center.engine?.bridge?.actions||[]).filter(a=>a.worker===task.worker && !a.group)
+                                .map(a=>({key:a.key,id:a.id,title:a.title,busy:a.busy}))
+                            delegate:ShellButton {
+                                id:shortcut
+                                required property var modelData
+                                objectName:"extensionButton_"+task.dataRow.id+"_"+modelData.id
+                                theme:center.theme
+                                enabled:center.canOperate && center.engine.bridge.enabled(modelData)
+                                text:modelData.title+(modelData.busy?" · 执行中":"")
+                                width:Math.min(commands.width,implicitWidth)
+                                contentItem:LabelText {
+                                    id:caption;text:shortcut.text;horizontalAlignment:Text.AlignHCenter
+                                    color:center.theme.accentInk;font.pixelSize:12
+                                }
+                                implicitWidth:Math.max(78,caption.implicitWidth+24)
+                                onClicked:center.engine.bridge.trigger(modelData)
+                            }
+                        }
+                    }
                     Sub {Layout.fillWidth:true;color:task.last?.failed?center.theme.red:center.theme.muted
                         text:task.last?task.last.stamp.slice(11,19)+"   "+task.last.kind+" · "+task.last.message:"暂无操作"}
                 }

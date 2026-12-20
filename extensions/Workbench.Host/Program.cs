@@ -32,6 +32,27 @@ internal static partial class Program
         finally { Pending.TryRemove(ticket,out _); }
     }
 
+    private static readonly ConcurrentDictionary<int,TaskCompletionSource<string>> Calls=new();
+    private static async Task<string> Invoke(object body,CancellationToken cancellation)
+    {
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(Session.Stop.Token,cancellation);
+        linked.Token.ThrowIfCancellationRequested();
+        var ticket=Interlocked.Increment(ref sequence);
+        var call=new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Calls[ticket]=call;
+        try
+        {
+            Send(new {op="invoke",ticket,body});
+            return await call.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!Session.Stop.IsCancellationRequested)
+        {
+            Send(new {op="cancelInvoke",ticket});
+            throw;
+        }
+        finally { Calls.TryRemove(ticket,out _); }
+    }
+
     private static void Receive()
     {
         try
@@ -57,6 +78,14 @@ internal static partial class Program
                         else pending.TrySetException(new CommunicationException(result));
                     }
                 }
+                else if (op=="return")
+                {
+                    if (Calls.TryGetValue(packet.GetProperty("ticket").GetInt32(),out var call))
+                    {
+                        if (packet.Text("code")=="") call.TrySetResult(packet.Text("value"));
+                        else call.TrySetException(new WorkbenchException(packet.Text("code"),packet.Text("error")));
+                    }
+                }
                 else if (op=="devices") UpdateDevices(packet.GetProperty("devices"));
                 else if (op=="running") Session.Running=packet.GetProperty("ids").Deserialize<string[]>()!;
                 else dispatcher.InvokeAsync(()=>Session.Callback(()=>Dispatch(packet)));
@@ -70,6 +99,14 @@ internal static partial class Program
     {
         switch(p.Text("op"))
         {
+            case "service": _=Services.HandleAsync(p); break;
+            case "serviceCancel": Services.Cancel(p.GetProperty("route").GetInt32()); break;
+            case "uiAction": _=UI.RunAsync(p.GetProperty("id").GetInt32()); break;
+            case "alarm": case "alarmCleared":
+                var alarm=p.GetProperty("alarm").Deserialize<Alarm>(Workspace.Json)!;
+                if (p.Text("op")=="alarm") extension?.OnAlarm(alarm);
+                else extension?.OnAlarmCleared(alarm);
+                break;
             case "event": Events.Receive(p.Text("topic"),JsonSerializer.Deserialize<JsonElement>(p.Text("payload"))); break;
             case "reading": case "frame": case "channelError":
                 if (extension!=null && stopping==0) Reading(extension,p);
@@ -115,6 +152,7 @@ internal static partial class Program
             if (args.Contains("--build")) return Deployment.Build(input).GetAwaiter().GetResult();
             Session.Send=Send;
             Session.Request=Request;
+            Session.Invoke=Invoke;
             Project.Name=input.Text("id");
             Project.Directory=input.Text("directory");
             DeviceCatalog.Load(input.GetProperty("devices"));

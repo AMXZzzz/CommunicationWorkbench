@@ -89,9 +89,10 @@ internal static partial class Program
                 e.OnError(new Error("PollFailed",packet.Text("error"),"poll",point.DeviceId,point.Id,point.Address,time));
             return;
         }
-        if ((samples && op=="reading" || changes && changed) && value!=null)
+        if ((point.HasSubscribers || samples && op=="reading" || changes && changed) && value!=null)
         {
             var sample=new Sample(point,value,time);
+            point.Deliver(sample,changed);
             if (samples && op=="reading") Session.Callback(()=>e.OnSample(sample));
             if (changes && changed) Session.Callback(()=>e.OnValueChanged(sample));
         }

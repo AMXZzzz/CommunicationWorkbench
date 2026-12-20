@@ -1,4 +1,5 @@
 module Workbench.Shell
+ExtensionActions 2.0 ExtensionActions.qml
 TaskCenter 2.0 TaskCenter.qml
 AccountLogin 2.0 AccountLogin.qml
 LoginNameInput 2.0 LoginNameInput.qml

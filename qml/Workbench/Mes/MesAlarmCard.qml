@@ -67,7 +67,7 @@ Rectangle {
             Layout.fillWidth: true; visible: card.expanded; spacing: 5
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: card.theme.line }
             Fact { caption: "通讯端点"; value: card.alarm.endpoint || "" }
-            Fact { caption: "触发点位"; value: [card.alarm.variable, card.alarm.address].filter(Boolean).join(" · ") }
+            Fact { caption: "触发点位"; value: card.alarm.extension ? "" : [card.alarm.variable, card.alarm.address].filter(Boolean).join(" · ") }
             Fact { caption: "触发条件"; value: card.alarm.condition || "" }
             Fact { caption: card.alarm.waiting || card.historyEntry ? "记录读值" : "当前读值"; value: String(card.alarm.value ?? "") }
             Fact { caption: "确认时间"; value: card.alarm.ackedAt ? card.stamp(card.alarm.ackedAt) : "" }
@@ -79,7 +79,7 @@ Rectangle {
             Btn { objectName: "alarmDetails"; text: card.expanded ? "收起详情" : "详情"; onClicked: card.toggleDetail() }
             Item { Layout.fillWidth: true }
             Btn { objectName: "alarmAck"; visible: card.canOperate && !card.historyEntry && !card.alarm.ackedAt; text: "确认报警"; onClicked: card.acknowledge() }
-            Btn { objectName: "alarmReset"; visible: card.canOperate && !card.historyEntry; enabled: !card.resetHint
+            Btn { objectName: "alarmReset"; visible: card.canOperate && !card.historyEntry && !!card.alarm.lineId; enabled: !card.resetHint
                 text: card.alarm.stationId ? "工站复位" : "整线复位"; onClicked: card.requestReset() }
         }
         Label { visible: !card.historyEntry && card.expanded && !!card.resetHint; secondary: true; text: card.resetHint }

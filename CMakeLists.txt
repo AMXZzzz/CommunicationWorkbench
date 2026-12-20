@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.15 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.16 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -82,6 +82,8 @@ if(WORKBENCH_CSHARP)
 endif()
 function(workbench_stage_host target)
     if(WORKBENCH_CSHARP)
+        qt_add_resources(${target} extension_examples PREFIX "/"
+            FILES examples/BarcodeToPlc/BarcodeToPlc.cs examples/BarcodeToPlc/DemoDevices.cs)
         add_custom_target(${target}_extensions
             COMMAND "${CMAKE_COMMAND}" "-Ddest=$<TARGET_FILE_DIR:${target}>/extensions"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/extensions/cleanup-legacy.cmake"
@@ -217,7 +219,7 @@ if(WORKBENCH_BUILD_TESTS)
         endif()
         file(GLOB qml_test_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_*.qml")
         foreach(tfile IN LISTS qml_test_files)
-            if(NOT WORKBENCH_CSHARP AND tfile MATCHES "/tst_(extensions|navigation|studio).qml$")
+            if(NOT WORKBENCH_CSHARP AND tfile MATCHES "/tst_(barcode_to_plc|extensions|extension_features|navigation|studio).qml$")
                 continue()
             endif()
             get_filename_component(tname "${tfile}" NAME_WE)
@@ -267,6 +269,14 @@ if(WIN32)
         add_custom_command(TARGET deploy POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                 "${CMAKE_CURRENT_SOURCE_DIR}/docs/CSharp-Extensions.md" "$<TARGET_FILE_DIR:CommunicationWorkbench>"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:CommunicationWorkbench>/examples/BarcodeToPlc"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/BarcodeToPlc.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/BarcodeToPlc.cs"
+                "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/DemoDevices.cs"
+                "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/README.md"
+                "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/打开扫码示例.cmd"
+                "$<TARGET_FILE_DIR:CommunicationWorkbench>/examples/BarcodeToPlc"
             VERBATIM
         )
     endif()

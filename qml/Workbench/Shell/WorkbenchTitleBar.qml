@@ -24,6 +24,7 @@ Rectangle {
     signal toggleFullScreen()
     signal openManual()
     property int onlineCount: 0
+    property var extensionBridge:null
     property int taskCount:0
     property int taskErrors:0
     signal openTasks()
@@ -60,7 +61,7 @@ Rectangle {
             elide: Text.ElideRight
         }
         RowLayout {
-            visible: bar.width - bar.captionButtonsWidth >= (bar.taskCount+bar.taskErrors>0?690:540)
+            visible: bar.width - bar.captionButtonsWidth - (bar.extensionBridge?.actions.length?100:0) >= (bar.taskCount+bar.taskErrors>0?690:540)
             spacing: 6
             Rectangle { implicitWidth: 6; implicitHeight: 6; radius: 3; color: bar.onlineCount ? bar.theme.green : bar.theme.dim }
             Text {
@@ -70,7 +71,7 @@ Rectangle {
             }
         }
         Rectangle {
-            visible: bar.width - bar.captionButtonsWidth >= (bar.taskCount+bar.taskErrors>0?690:540)
+            visible: bar.width - bar.captionButtonsWidth - (bar.extensionBridge?.actions.length?100:0) >= (bar.taskCount+bar.taskErrors>0?690:540)
             Layout.leftMargin: 3
             implicitWidth: 1
             implicitHeight: 15
@@ -79,6 +80,9 @@ Rectangle {
         RowLayout {
             objectName: "titleActionArea"
             spacing: 4
+            ExtensionActions {
+                theme:bar.theme;bridge:bar.extensionBridge;compact:bar.width<920
+            }
             ShellButton {
                 objectName:"taskCenterButton"
                 theme:bar.theme

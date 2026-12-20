@@ -11,6 +11,7 @@ class ExtensionWorkspace : public QObject
 public:
     explicit ExtensionWorkspace(QObject *parent=nullptr);
     Q_INVOKABLE QString initialize(const QString &project, bool isolated);
+    Q_INVOKABLE QVariantList exampleSources(const QString &id) const;
     Q_INVOKABLE QString initializeSources(const QStringList &ids,const QVariantList &projects);
     Q_INVOKABLE QString create(const QString &id, const QVariantList &entries);
     Q_INVOKABLE QString refresh(const QStringList &ids, const QString &generated, const QVariantList &devices);

@@ -4,7 +4,7 @@
 
 **只打开、编译和运行可信工程。** MSBuild 可以执行构建脚本。每个工程在独立的本机进程中运行，拥有当前 Windows 用户的文件和网络权限，能够读写现场设备。进程隔离不提供安全沙箱。请先在离线工程调试。
 
-从 v1.0.15 起，工作台使用 SDK 2.0。扩展工程需要由工程师在「扩展开发」中同步 SDK、重新编译并检查运行结果，按需重新授权现场启停。原有 SDK 编译产物、启动计划和授权不能直接运行。用户源码保留。
+v1.0.16 使用 SDK 2.1。扩展工程需要由工程师在「扩展开发」中同步 SDK、重新编译并检查运行结果，按需重新授权现场启停。原有 SDK 编译产物、启动计划和授权不能直接运行。用户源码保留。
 
 ## 首次使用
 
@@ -24,7 +24,7 @@
 | F9、F5 | 在入口处设置断点，调试当前工程。Qt 编译独立 Debug 版本，宿主最多等待调试器 60 秒。调试会读写真实设备，不加入自动启动 |
 | 停止调试 | 调试器可能直接结束进程。需要执行 OnStop 清理时，先让断点继续运行，再从 Qt 停止 |
 | 编译、Ctrl+Shift+B | 通过 Qt 编译 Release 版本，不启动工程。运行中编译不会打断当前版本，重启后才会切换 |
-| 启动 | 首次启动自动编译。工程内的文件、SDK 或设备绑定变化时重新编译，未变化时校验并复用本机版本。启动成功后保存自动启动计划 |
+| 启动 | 首次启动自动编译。工程内的文件、SDK、设备或产线绑定变化时重新编译，未变化时校验并复用本机版本。启动成功后保存自动启动计划 |
 | 重启 | 先检查并按需编译，成功后停止原进程并启动新版本。编译失败时，原进程、授权及自动启动计划保持不变 |
 | 停止 | 清除自动启动计划，取消待发请求。已经发出的指令无法撤回 |
 | 导出 | 另存一份源码及 SDK，不包含 bin、obj 和已授权部署 |
@@ -37,7 +37,7 @@
 
 ## 现场交接
 
-- 在「属性」填写用途、负责人和版本，编译后可勾选「允许现场人员启停此版本」。操作员可在运行中心确认启停。保存源码不改变已授权产物。切换编译版本或设备绑定失效后需重新审核。
+- 在「属性」填写用途、负责人和版本，编译后可勾选「允许现场人员启停此版本」。操作员可在运行中心确认启停。保存源码不改变已授权产物。切换编译版本或设备、产线绑定失效后需重新审核。
 - 点击标题栏「后台任务」，或进入「系统设置 → 通讯引擎 → 运行中心」。异常会标红，点击任务的「查看记录」筛选。每次启动恢复最近 300 条记录，工程日志目录下的 tasks 日期文件保留最近 30 份。操作记录包括实际写入回执、SDK 读取、自由协议收发、扩展启停与业务日志。业务日志由开发者提供，不能覆盖扩展绕开 SDK 自行执行的网络和文件操作。记录可能包含生产数据，请勿写入凭据。
 - 变量详情仅用成功回执更新最后写入来源、时间和值。记录按设备路由和点位绑定区分，重启后只回溯最近的记录。PLC 程序或其他软件直接修改寄存器不在跟踪范围内。
 
@@ -76,6 +76,110 @@ public sealed class SpeedMonitor : Extension
 - 对自由协议变量使用 `FrameReceived`、`StartAsync()`、`SendAsync(text)`、`StopAsync()`。收发沿用工作台已有的独占通道，使用变量配置的起止符。
 - 另一工程可用 `Events.Subscribe<short>("速度更新", n => Log.Info(n.ToString()))` 订阅并通过返回的 IDisposable 取消订阅。事件只向当前已启动或正在启动的工程广播，不保留历史。通过 `Extensions.Traceability.IsRunning` 查询工程状态。
 - 入口和事件回调在扩展自己的 STA 调度线程执行，可使用 C# 创建 WPF 窗口。请避免长时间阻塞该线程。长任务在后台执行并观察 `Stopping` 取消令牌。在 `OnStop` 或 `OnStopAsync` 中清理资源，停止后不再接受新的设备请求。
+
+## 批量读写与多点订阅
+
+下面的代码可放在 `OnStartAsync()` 中。批量请求按设备并行，同一设备按输入顺序下发，沿用原有通讯队列。每个点位都有独立的 `CommunicationResult`，结果顺序与传入顺序一致。某项被拒绝时，其他项继续执行。批量写入不具备事务性，已写入的值不会回滚。
+
+```csharp
+var speed = Devices.一号线.速度;
+var temp = Devices.二号线.温度;
+using var subscription = Variables.Subscribe(
+    new Variable[] { speed, temp },
+    sample => Log.Info($"{sample.Name} = {sample.Value}"),
+    changesOnly: true);
+
+var values = await Variables.ReadBatchAsync(speed, temp);
+foreach (var item in values.Items)
+    Log.Info($"{item.VariableId} · {item.Error?.Message ?? item.Value}");
+
+var written = await Variables.WriteBatchAsync(
+    (Devices.一号线.目标, 138), (Devices.二号线.目标, 140));
+foreach (var item in written.Items.Where(r => !r.Success))
+    Log.Warn($"{item.VariableId} · {item.Error!.Code}");
+```
+
+`Subscribe` 默认通知每次有效采集和自由协议帧。传入 `changesOnly: true` 只接收值变化。重复点位只注册一次。示例在方法退出时取消订阅，需要长期监听时将返回值保存在字段中，在 `OnStop()` 调用 `Dispose()`。订阅沿用已有采集，不会更改轮询配置。
+
+## 产线、工站与报警
+
+在现场工程配置产线后，输入 `Lines.`，从中文提示中选取产线，再选择 `Stations` 或 `Parameters`。同名成员自动加序号。也可用 `Lines.GetAll()`、`Lines.GetById(id)`、`line.GetStations()`、`line.GetParameters()` 遍历目录。调整产线、工站的控制绑定、状态映射、参数或报警规则后，使用这份共享目录的运行工程会停止，需重新检查、编译并按需授权。只改看板指标不影响扩展。下面各段按需单独使用，控制命令会写入实际设备。
+
+```csharp
+var line = Lines.一号线;
+var station = line.Stations.上板机;
+var snapshot = await station.GetSnapshotAsync();
+Log.Info($"上板机状态 {snapshot.State}，活动报警 {snapshot.Alarms.Length}");
+var width = line.Parameters.一轨宽度;
+var reading = await width.ReadAsync();
+Log.Info(reading.Mixed ? reading.Details : reading.Summary);
+```
+
+| 调用 | 现场行为 |
+| --- | --- |
+| `await line.StartAsync()` | 在 Qt 核对范围和写入目标，确认后下发 |
+| `await station.StopAsync()` | 按该工站的停止配置直接下发 |
+| `await station.ResetAsync()` | 先检查本工站和整线报警是否已确认，再请求现场确认，执行前重新检查 |
+| `await line.CancelHoldAsync()` | 撤销保持补发，保留已经写入的值 |
+| `await width.WriteAsync(138.0)` | 通过整线参数配置下发，工站运行时弹出现场确认 |
+
+启动、停止、复位和参数写入返回 `LineResult`。通过 `Succeeded`、`Success`、`Total` 判断首次写入情况。`Items` 按目标顺序给出工站、设备、变量标识、写入值和失败原因，`Details` 提供中文摘要。实际运行状态由 `GetSnapshotAsync()` 查询。启动和停止沿用工作台的保持规则。扩展退出后撤销该工程的保持和等待连接的操作，已经发出的脉冲由通讯层完成回零。
+
+```csharp
+var station = Lines.一号线.Stations.上板机;
+var alarm = await Alarms.RaiseAsync("扫码失败", station, code: "S01", advice: "检查条码方向");
+if (await UI.ConfirmAsync("已核对该次扫码报警？"))
+    await alarm.AcknowledgeAsync();
+```
+
+- 相同工程、范围和名称的活动报警只保留一次。故障消除后调用 `await Alarms.ClearAsync("扫码失败", station)`。省略范围可发布工程级报警。只能解除本工程发布的报警，停止工程后仍活动的业务报警以「扩展已停止」记入历史。
+- `Alarms.GetActiveAsync()` 和 `Alarms.GetHistoryAsync()` 也能查看现场规则报警。重写 `OnAlarm(Alarm alarm)` 和 `OnAlarmCleared(Alarm alarm)` 接收新增及结束通知。确认只对当前这一次报警有效，恢复又触发时要重新核对。确认不会解除报警。
+
+## 工作台按钮、菜单与通知
+
+在 `OnStart()` 中注册操作。扫码示例假定本工程已启动该自由协议通道。`AddCommand` 同时显示在「运行中心」和标题栏「扩展操作」中。`AddMenuItem` 在标题栏菜单中按组显示。异步处理期间同一入口禁用，返回的 `IDisposable` 可提前移除入口。
+
+```csharp
+UI.AddCommand("重新扫码", async () =>
+{
+    if (!await UI.ConfirmAsync("确认重新扫码？")) return;
+    await Devices.扫码枪.扫码.SendAsync("SCAN");
+    UI.Notify("扫码指令已发送");
+});
+UI.AddMenuItem("维护", "采集状态", () =>
+    UI.ShowMessageAsync(Devices.一号线.IsConnected ? "已连接" : "离线"));
+```
+
+通知直接显示在工作台。对话框需要当前用户有操作权限。工程师可操作运行中的工程，操作员仅可操作已授权的正式运行版本。产线控制、参数下发和报警确认也执行这一检查。账号或授权变化后原弹窗失效。同时仅显示一个扩展对话框，后续请求收到 `WorkbenchException`，其 `Code` 为 `Busy`。现场下发被用户取消时为 `Cancelled`，权限不足时为 `AccessDenied`。
+
+## 工程间服务调用
+
+服务提供方先启动，在 `Traceability` 的 `OnStart()` 注册服务。异步示例假设现场工程目录已有逐行保存条码的 `工单清单.txt`。每个工程内服务名唯一，调用注册对象的 `Dispose()` 后停止接受新请求。
+
+```csharp
+Services.Register<string, bool>("检查条码", code => code.StartsWith("PCB-"));
+Services.RegisterAsync<string, bool>("核对工单", async (barcode, token) =>
+{
+    var path = System.IO.Path.Combine(Project.Directory, "工单清单.txt");
+    var lines = await System.IO.File.ReadAllLinesAsync(path, token);
+    return lines.Contains(barcode);
+});
+```
+
+调用方在异步方法中按工程标识和服务名调用。服务发现使用 `await Services.GetAllAsync()`。请求和返回值使用 JSON 传递，两端约定一致的数据类型。
+
+```csharp
+try
+{
+    bool ok = await Services.CallAsync<bool>(Extensions.Traceability.Name,
+        "检查条码", "PCB-001", TimeSpan.FromSeconds(3), Stopping);
+    Log.Info(ok ? "通过" : "条码无效");
+}
+catch (TimeoutException) { Log.Warn("检查条码超时"); }
+catch (WorkbenchException e) { Log.Warn($"{e.Code} · {e.Message}"); }
+```
+
+默认超时为 10 秒。未注册或提供方退出时返回 `ServiceUnavailable`，服务处理器抛出异常时返回 `ServiceError`。主动取消会抛出 `OperationCanceledException`。超时、调用方取消或退出时通知异步处理器取消，处理器应在耗时操作中使用令牌。已经完成的外部操作无法撤销。工作台不自动重试。需要广播且无需返回值时继续使用 `Events.Publish`。
 
 ## 通信回调与回执
 
@@ -152,6 +256,10 @@ private async Task ReadSpeedAsync()
 | `AccessDenied`、`InvalidValue`、`InvalidConfig`、`InvalidOperation` | 变量权限、输入值、配置或操作类型不符合要求 |
 | `Timeout`、`Transport`、`PollFailed`、`Decode` | 请求超时、底层通信失败、后台轮询失败或数值解析失败 |
 | `Rejected`、`Internal` | 工作台拒绝请求或处理请求时发生内部错误，具体原因见 Message |
+
+## 扫码写入测试 PLC
+
+双击程序目录的 `examples/BarcodeToPlc/打开扫码示例.cmd`，登录工程师账号并启动「扫码写入 PLC」。在主窗口点击「扩展操作 → 模拟扫码」，选中测试 PLC 查看条码回读。第一次扫码应为 `PCB-000001`。本示例使用真实 TCP 收发和本机模拟设备，操作步骤和点位表见程序目录的 `examples/BarcodeToPlc/README.md`。
 
 ## 扫码枪接入「扫码追溯」
 

@@ -32,6 +32,10 @@ public abstract class Extension
     public virtual void OnCommunicationCompleted(CommunicationResult result) { }
     /// <summary>请求失败、轮询失败、连接异常或通道异常关闭时触发。请求异常仍需由调用方捕获。</summary>
     public virtual void OnError(Error error) { }
+    /// <summary>工作台新增报警时触发。已有报警可通过 Alarms.GetActiveAsync 查询。</summary>
+    public virtual void OnAlarm(Alarm alarm) { }
+    /// <summary>报警条件恢复、来源失效或扩展撤销报警时触发，Reason 为结束原因。</summary>
+    public virtual void OnAlarmCleared(Alarm alarm) { }
 }
 
 /// <summary>当前扩展工程的信息。</summary>
@@ -72,17 +76,13 @@ public static class Events
             if (!Listeners.TryGetValue(topic, out var list)) Listeners.Add(topic, list = []);
             list.Add(Deliver);
         }
-        return new Subscription(() => { lock (Gate) Listeners[topic].Remove(Deliver); });
+        return new Registration(() => { lock (Gate) Listeners[topic].Remove(Deliver); });
     }
     internal static void Receive(string topic, JsonElement value)
     {
         Action<JsonElement>[] actions;
         lock (Gate) actions = Listeners.TryGetValue(topic, out var list) ? list.ToArray() : [];
         foreach (var action in actions) Session.Callback(() => action(value));
-    }
-    private sealed class Subscription(Action remove) : IDisposable
-    {
-        public void Dispose() => remove();
     }
 }
 
@@ -98,6 +98,7 @@ internal static class Session
 {
     internal static Action<object> Send = _ => throw new InvalidOperationException("未连接工作台");
     internal static Func<object,Task<CommunicationResult>> Request = _ => throw new InvalidOperationException("未连接工作台");
+    internal static Func<object,CancellationToken,Task<string>> Invoke = (_,_)=>throw new InvalidOperationException("未连接工作台");
     internal static readonly CancellationTokenSource Stop = new();
     internal static volatile string[] Running = [];
     internal static void Callback(Action action)

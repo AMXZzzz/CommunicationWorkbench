@@ -495,6 +495,7 @@ ApplicationWindow {
         theme: t
         pageName: win.names[win.section] || ""
         onlineCount:win.onlineCount
+        extensionBridge:win.studioWindow?.engine?.bridge||null
         taskCount:tasks.active
         taskErrors:tasks.errors
         onOpenTasks:tasks.open()

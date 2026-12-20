@@ -16,6 +16,8 @@ QtObject {
     property var historySeed: []
     property var submitWrite: null
     property var requestConnection: null
+    signal alarmRaised(var alarm)
+    signal alarmEnded(var alarm)
     signal notify(string message,string level)
     readonly property var catalog: Bindings.create(devices,rows,rowPositions)
     property var activeAlarms: []
@@ -51,6 +53,7 @@ QtObject {
         if(error)historyRetryAt=Date.now()+5000
     }
     function resetSession(){
+        for(const id of new Set(activeAlarms.map(a=>a.extension).filter(Boolean)))clearExtensionAlarms(id,"现场工程关闭")
         saveHistory();generation++;initialConnections=[];intents.clear();inFlight.clear()
         holds=[];downtime={};activeAlarms=[];history=[];lastOutcome={};pendingGroups=0;loaded=false;historyDirty=false;historyError=""
     }
@@ -59,12 +62,15 @@ QtObject {
     function observe(now){
         if(!activeWorkspace)return
         if(!loaded){history=Observations.mergeHistory(historyStore?Array.from(historyStore.loadAlarmHistory()||[]):[],historySeed);loaded=true}
-        const observations=Observations.observations(catalog,lines,activeAlarms,now)
-        if(JSON.stringify(observations.active)!==JSON.stringify(activeAlarms))activeAlarms=observations.active
-        if(observations.ended.length){
-            history=Observations.mergeHistory(observations.ended.reverse(),history)
-            historyDirty=true;saveHistory()
+        const rules=activeAlarms.filter(a=>!a.extension)
+        const observations=Observations.observations(catalog,lines,rules,now)
+        const next=observations.active.concat(activeAlarms.filter(a=>a.extension))
+        if(JSON.stringify(next)!==JSON.stringify(activeAlarms)){
+            const prior=new Set(rules.map(Observations.occurrenceId))
+            activeAlarms=next
+            for(const a of observations.active)if(!prior.has(Observations.occurrenceId(a)))alarmRaised(a)
         }
+        recordEnded(observations.ended.reverse())
         const clocks=Object.create(null)
         for(const l of lines)clocks[l.id]=Observations.clock(downtime[l.id],Observations.lineState(catalog,l,now),now)
         downtime=clocks
@@ -77,6 +83,50 @@ QtObject {
             return true
         })
         if(retained.length!==holds.length){for(const h of holds)if(!retained.includes(h))intents.delete(h.identity);holds=retained}
+    }
+    function recordEnded(records) {
+        if(!records.length)return
+        history=Observations.mergeHistory(records,history)
+        historyDirty=true
+        saveHistory()
+        for(const alarm of records)alarmEnded(alarm)
+    }
+    function raiseExtensionAlarm(project,b) {
+        const key=JSON.stringify(["extension",project,b.lineId,b.stationId,b.name])
+        const existing=activeAlarms.find(a=>a.key===key)
+        if(existing)return existing
+        const l=lineBy(b.lineId),s=stationBy(l,b.stationId)
+        const owner=s?.deviceId||l?.masterDeviceId||""
+        const prior=history.find(a=>a.key===key)
+        const alarm={key,extension:project,source:"扩展 · "+project,lineId:b.lineId,lineName:l?.name||"扩展报警",
+            stationId:b.stationId,stationName:Observations.stationName(catalog,s)||project,
+            name:b.name,code:b.code,severity:b.severity,advice:b.advice,deviceId:owner,
+            device:catalog.byDevice[owner]?.name||"",endpoint:"",address:"",variable:project,
+            value:"",condition:"扩展上报",raisedAt:Math.max(Date.now(),(prior?.raisedAt||0)+1),ackedAt:0,waiting:false}
+        activeAlarms=activeAlarms.concat([alarm])
+        alarmRaised(alarm)
+        return alarm
+    }
+    function clearExtensionAlarms(project,reason,scope) {
+        const now=Date.now(),ended=[]
+        const remaining=activeAlarms.filter(a=>{
+            if(a.extension!==project || (scope && (a.lineId!==scope.lineId || a.stationId!==scope.stationId || a.name!==scope.name)))return true
+            ended.push(Object.assign({},a,{endedAt:Math.max(now,a.raisedAt),reason}))
+            return false
+        })
+        if(!ended.length)return false
+        activeAlarms=remaining
+        recordEnded(ended)
+        return true
+    }
+    function releaseExtension(actor){
+        actor.active=false
+        for(const h of holds)if(h.actor===actor)intents.delete(h.identity)
+        holds=holds.filter(h=>h.actor!==actor)
+        const removed=initialConnections.filter(w=>w.target.actor===actor)
+        initialConnections=initialConnections.filter(w=>w.target.actor!==actor)
+        for(const w of removed)w.done("扩展已停止")
+        clearExtensionAlarms(actor.id,"扩展已停止")
     }
     function acknowledge(key,raisedAt){
         if(!activeWorkspace)return "产线监控未就绪"
@@ -92,10 +142,10 @@ QtObject {
         activeAlarms=activeAlarms.map(a=>targets.has(Observations.occurrenceId(a))&&!a.ackedAt?Object.assign({},a,{ackedAt:Date.now()}):a)
         return ""
     }
-    function cancelHold(lineId){
-        const removed=holds.filter(h=>h.lineId===lineId)
+    function cancelHold(lineId,stationId){
+        const removed=holds.filter(h=>h.lineId===lineId && (!stationId || h.stationId===stationId))
         for(const h of removed)intents.delete(h.identity)
-        holds=holds.filter(h=>h.lineId!==lineId)
+        holds=holds.filter(h=>!removed.includes(h))
         if(removed.length)notify((lineBy(lineId)?.name||lineId)+" · 已撤销保持","INF")
     }
     function signature(device,row){return Bindings.signalSignature(device,row)}
@@ -194,7 +244,7 @@ QtObject {
     function scopeName(line,station){
         return station ? line.name+" / "+Observations.stationName(catalog,station) : line.name+" · 整线"
     }
-    function execute(lineId,stationId,command,confirmed,alarmScope,actor){
+    function execute(lineId,stationId,command,confirmed,alarmScope,actor,onComplete){
         if(!activeWorkspace || !Object.hasOwnProperty.call(labels,command))return "现场工程或指令无效"
         if(command!=="stop" && !confirmed)return "请确认现场下发"
         if(command==="reset"){
@@ -212,7 +262,7 @@ QtObject {
             next.push(Object.assign({},t,{since:Date.now(),round:0,nextCheck:Date.now()+5000}))
         }
         holds=next
-        runGroup(list,(lineBy(lineId).name+" · "+labels[command]),serial)
+        runGroup(list,(lineBy(lineId).name+" · "+labels[command]),serial,onComplete)
         return ""
     }
     function parameter(lineId,paramId,value,confirmed,onComplete,actor){
@@ -231,16 +281,18 @@ QtObject {
         const group={serial:serial,title:title,total:list.length,complete:0,success:0,details:[],generation:generation}
         pendingGroups++
         lastOutcome={serial:serial,title:title,total:list.length,complete:0,success:0,details:[]}
-        for(const t of list){
+        const items=[]
+        for(const [index,t] of list.entries()){
             const done=error=>{
                 if(group.generation!==generation)return
                 group.complete++;if(!error)group.success++
+                if(onComplete)items[index]={stationId:t.stationId,name:t.name,deviceId:t.owner,variableId:t.key,value:t.value,error:error||""}
                 group.details.push(t.name+" · "+(error||"已确认"))
                 if(group.serial===lastOutcome.serial)lastOutcome=Object.assign({},group,{details:group.details.slice()})
                 if(group.complete===group.total){
                     pendingGroups--
                     notify(title+" · "+group.success+"/"+group.total+" 已确认，"+group.details.join("；"),group.success===group.total?"INF":"WRN")
-                    if(onComplete)onComplete(group)
+                    if(onComplete)onComplete(group,items)
                 }
             }
             if(!t.wire){done(t.key?"变量不可写或绑定已失效":"未绑定点位");continue}
@@ -253,7 +305,7 @@ QtObject {
     }
     function send(t,done,repeating){
         const version=generation
-        const valid=()=>activeWorkspace && generation===version && sameTarget(t) && (!t.intent || intents.get(t.identity)===t.intent)
+        const valid=()=>activeWorkspace && t.actor?.active!==false && generation===version && sameTarget(t) && (!t.intent || intents.get(t.identity)===t.intent)
             && (!repeating || holds.some(h=>h.identity===t.identity && h.intent===t.intent) && retryDue(t,Date.now()))
             && (t.command!=="reset" || !pendingReset(t.lineId,t.stationId))
         if(!valid()){done("指令已撤销或配置已改变");return}

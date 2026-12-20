@@ -80,7 +80,7 @@ public class DeviceCatalog
 }
 
 /// <summary>按变量标识查询工程中的变量。</summary>
-public static class Variables
+public static partial class Variables
 {
     private static volatile Dictionary<string,Variable> all = new();
     internal static void Load(IEnumerable<Variable> items) => all = items.ToDictionary(p => p.Id);
@@ -114,6 +114,9 @@ public abstract class Variable
     /// <summary>读取缓存值，不发起通信。设备离线或没有有效读数时返回 null。</summary>
     public object? Value => DeviceCatalog.GetById(DeviceId).IsConnected ? cached : null;
     private volatile object? cached;
+    internal event Action<Sample,bool>? Sampled;
+    internal bool HasSubscribers => Sampled!=null;
+    internal void Deliver(Sample sample,bool changed) => Sampled?.Invoke(sample,changed);
     /// <summary>当前是否有有效缓存值。读取 Value 前可先检查此属性。</summary>
     public bool HasValue => Value != null;
     /// <summary>缓存值发生变化时触发，参数为新的缓存值，可能为 null。</summary>

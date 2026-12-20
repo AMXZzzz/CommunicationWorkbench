@@ -1,0 +1,33 @@
+{
+  "format": "CommunicationWorkbench",
+  "version": 1,
+  "extensionExample": "BarcodeToPlc",
+  "devices": [
+    {
+      "id": "demo-scanner", "name": "扫码枪", "protocol": "raw-tcp",
+      "endpoint": "127.0.0.1:19001", "station": 1, "order": "ABCD",
+      "autoConnect": false, "autoReconnect": false, "timeoutMs": 2000
+    },
+    {
+      "id": "demo-plc", "name": "测试PLC", "protocol": "modbus-tcp",
+      "endpoint": "127.0.0.1:1502", "station": 1, "order": "ABCD",
+      "autoConnect": false, "autoReconnect": false, "timeoutMs": 2000
+    }
+  ],
+  "variables": [
+    {
+      "deviceId": "demo-scanner", "key": "demo-scan", "name": "条码",
+      "address": "", "kind": "自由协议", "access": "RAW", "poll": false,
+      "split": true, "rxStart": "", "rxEnd": "0D 0A", "rxHex": false,
+      "note": "每行一个 UTF-8 条码，帧尾为 CR LF"
+    },
+    {
+      "deviceId": "demo-plc", "key": "demo-barcode", "name": "条码",
+      "address": "400101", "kind": "String", "access": "RW",
+      "byteLength": 32, "poll": false, "decimals": 0,
+      "note": "条码区占用 400101 至 400116，共 16 个保持寄存器"
+    }
+  ],
+  "lines": [],
+  "templates": []
+}

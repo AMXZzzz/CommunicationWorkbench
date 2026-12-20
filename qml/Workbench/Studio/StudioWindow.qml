@@ -100,8 +100,20 @@ ApplicationWindow {
         try {
             if(!materialized) {
                 const entries=projects.map(p=>[{path:p.id+".cs",source:p.source}])
-                const error=files.initializeSources(projects.map(p=>p.id),entries)
+                const ids=projects.map(p=>p.id)
+                const example=workspace.extensionExample
+                if(example){
+                    const sources=files.exampleSources(example)
+                    if(!sources.length)throw Error("未找到内置示例 "+example)
+                    ids.push(example)
+                    entries.push(sources)
+                }
+                const error=files.initializeSources(ids,entries)
                 if(error)throw Error(error)
+                if(example){
+                    projects=projects.concat([{id:example,name:example}])
+                    metadata=Object.assign({},metadata,{[example]:{name:"扫码写入 PLC",purpose:"接收扫码枪报文，写入测试 PLC 并回读核对",author:"",version:"",approved:""}})
+                }
                 materialized=true
                 save()
             }
@@ -109,7 +121,7 @@ ApplicationWindow {
             const catalog=devices.map(d=>({id:d.id,name:d.name,alias:d.alias,protocol:d.protocol,
                     points:d.points.map(p=>({key:p.key,name:p.name,alias:p.alias,kind:p.kind,access:p.access,address:p.address,decimals:p.decimals}))}))
             const descriptions=projects.map((p,i)=>({id:p.id,name:info(i).name,purpose:info(i).purpose}))
-            const error=files.refresh(projects.map(p=>p.id),Code.generate(devices,descriptions),catalog)
+            const error=files.refresh(projects.map(p=>p.id),Code.generate(devices,descriptions,workspace.lineRecords),catalog)
             if(error)throw Error(error)
             files.listen(!workspace.transientPreview)
             return true
