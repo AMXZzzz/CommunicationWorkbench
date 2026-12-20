@@ -80,6 +80,15 @@ TestCase {
         compare(defaults["**/*.cs"],undefined)
         compare(defaults["**/*.csproj"],true)
         compare(config.folders[0].path,"Collector/Collector")
+        const index=ui.disk.root()+"/Workbench.g.slnx"
+        const xml=testDisk.read(index)
+        compare(config.settings["dotnet.defaultSolution"],"../../Workbench.g.slnx")
+        compare(xml.split("<Project ").length-1,ui.projects.length)
+        for(const p of ui.projects)
+            verify(xml.includes('Path="'+p.id+'/'+p.id+'/'+p.id+'.csproj"'))
+        verify(testDisk.write(index,""))
+        verify(ui.prepare())
+        compare(testDisk.read(index),xml)
         verify(testDisk.read(ui.disk.root()+"/"+config.folders[0].path+"/Collector.csproj").includes("../Workbench.SDK.dll"))
         verify(testDisk.read(ui.disk.root()+"/Collector/Collector.sln").includes("Collector.csproj"))
 
@@ -108,6 +117,22 @@ TestCase {
         verify(ui.prepare())
         compare(read().folders[0].path,"Collector/Collector")
         compare(read().settings["files.exclude"]["**/*.csproj"],false)
+        compare(read().settings["dotnet.defaultSolution"],"../../Workbench.g.slnx")
+        const custom=read()
+        custom.settings["dotnet.defaultSolution"]="../../Custom.slnx"
+        verify(testDisk.write(path,JSON.stringify(custom)))
+        verify(ui.prepare())
+        compare(read().settings["dotnet.defaultSolution"],"../../Custom.slnx")
+        delete custom.settings["dotnet.defaultSolution"]
+        custom.settings["files.exclude"]["**/Workbench.g.cs"]=false
+        verify(testDisk.write(path,JSON.stringify(custom)))
+        verify(ui.prepare())
+        compare(read().settings["dotnet.defaultSolution"],"../Workbench.g.slnx")
+        custom.settings["files.exclude"]["**/Workbench.g.cs"]=true
+        custom.settings["files.exclude"]["**/*.csproj"]=true
+        verify(testDisk.write(path,JSON.stringify(custom)))
+        verify(ui.prepare())
+        compare(read().settings["dotnet.defaultSolution"],"../../Workbench.g.slnx")
     }
     function test_02_templates(){
         for(const p of Catalog.templates()){
@@ -137,6 +162,7 @@ TestCase {
         const folders=JSON.parse(testDisk.read(ui.disk.root()+"/Workbench.code-workspace")).folders
         compare(folders.length,4)
         compare(folders[3].path,"Inspection/Inspection")
+        verify(testDisk.read(ui.disk.root()+"/Workbench.g.slnx").includes('Path="Inspection/Inspection/Inspection.csproj"'))
     }
     function test_04_async_editor(){
         verify(testDisk.useCodeStub())

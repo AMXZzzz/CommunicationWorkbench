@@ -18,6 +18,8 @@
 
 现场工程 `project.json` 旁会生成 `project.Extensions/Workbench.code-workspace`。VS Code 直接打开每个工程的源码目录，展开 `Collector` 就能看到 `Collector.cs`、`Models` 等文件和目录。磁盘上仍保留独立解决方案、SDK 和生成代码。
 
+工作台在工作区文件旁维护 `Workbench.g.slnx`，让 C# Dev Kit 在隐藏项目文件时也能加载所有工程、提供代码提示和管理 NuGet 依赖。新增工程后会自动更新这份索引。每个工程仍单独编译、导出和运行。请勿手动修改生成的索引。升级后先打开一次「扩展开发」，已打开的 VS Code 窗口请重新加载。
+
 - 工作区默认隐藏 `.csproj`。可在 C# 项目详细信息的「包」节点管理 NuGet 依赖。要编辑构建设置，在「通讯调试工具 → 扩展工程」右键对应工程，选择「打开项目文件 (.csproj)」。
 - 希望始终看到项目文件时，在工作区 `files.exclude` 里将 `**/*.csproj` 设为 `false`。若明确显示 `*.sln`、`**/Workbench.SDK.dll`、`**/Workbench.SDK.xml` 或 `**/Workbench.g.cs`，下次工作台同步会打开上一级解决方案目录。工作台会保留这些选择。
 

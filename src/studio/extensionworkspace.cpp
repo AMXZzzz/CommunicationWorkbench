@@ -154,6 +154,26 @@ QString ExtensionWorkspace::refresh(const QStringList &ids,const QString &genera
     QJsonArray folders;
     for(const auto &id:ids)
         folders.append(QJsonObject{{"path",showSolution?id:id+"/"+id}});
+
+    // C# Dev Kit uses the Explorer exclusions for project discovery. Give it a
+    // solution relative to the opened folders, independent of the build .sln files.
+    const QString indexName="Workbench.g.slnx";
+    const QString sourceIndex="../../"+indexName, solutionIndex="../"+indexName;
+    const QString current=QDir::fromNativeSeparators(settings.value("dotnet.defaultSolution").toString());
+    bool managed=current.isEmpty() || current==sourceIndex || current==solutionIndex;
+    if(!showSolution) {
+        // A selection written against the former solution root is invalid after flattening.
+        for(const auto &id:ids)
+            if(current==id+"/"+id+".sln")managed=true;
+    }
+    if(managed) {
+        QString xml="<Solution>\n";
+        for(const auto &id:ids)
+            xml+="  <Project Path=\""+(id+"/"+id+"/"+id+".csproj").toHtmlEscaped()+"\" />\n";
+        xml+="</Solution>\n";
+        if(!updateFile(m_root+"/"+indexName,xml.toUtf8()))return "无法更新 VS Code 工程索引";
+        settings.insert("dotnet.defaultSolution",showSolution?solutionIndex:sourceIndex);
+    }
     workspace.insert("folders",folders);
     settings.insert("files.exclude",excluded);
     workspace.insert("settings",settings);
