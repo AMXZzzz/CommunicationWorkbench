@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.23 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.24 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -166,6 +166,8 @@ if(WORKBENCH_BUILD_TESTS)
     if(WORKBENCH_CSHARP)
         find_program(WORKBENCH_NODE node)
         if(WORKBENCH_NODE)
+            add_test(NAME workbench_project_menu COMMAND "${WORKBENCH_NODE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/project_menu.cjs" "${vsix_dir}/extension")
             add_test(NAME workbench_event_links COMMAND "${WORKBENCH_NODE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/event_links.cjs" "${vsix_dir}/extension")
         endif()

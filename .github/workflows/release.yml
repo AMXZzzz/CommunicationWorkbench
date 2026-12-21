@@ -9,7 +9,7 @@ on:
       version:
         description: '发布版本号（不带 v，例如 1.0.1）'
         required: true
-        default: '1.0.23'
+        default: '1.0.24'
       notes:
         description: '本次更新说明（将显示在 Release 与软件在线更新弹窗中）'
         required: false
@@ -114,8 +114,10 @@ jobs:
             ### 下载说明
             - **Windows 安装版**（推荐，支持在线静默升级）：`CommunicationWorkbench-Setup-${{ steps.ver.outputs.version }}.exe`
             - **绿色便携版**（解压即用）：`CommunicationWorkbench-Windows-x64-${{ steps.ver.outputs.version }}.zip`
+            - **VS Code 插件** `Workbench.vsix` 可单独下载，在「扩展 → 从 VSIX 安装」中选择该文件，然后重新加载窗口。
             - **在线更新地址**：软件已内置默认更新源 `github:${{ github.repository }}`，点击「系统设置 → 关于与更新 → 立即检查更新」即可一键升级。
           files: |
             out/CommunicationWorkbench-Setup-${{ steps.ver.outputs.version }}.exe
             out/CommunicationWorkbench-Windows-x64-${{ steps.ver.outputs.version }}.zip
+            out/Release/extensions/Workbench.vsix
             out/latest.json

@@ -3,7 +3,7 @@
   "displayName": "通讯调试工具 · Workbench",
   "description": "管理本机 Qt 扩展工程，查看设备、变量与事件，编译和调试 C# 扩展。",
   "publisher": "communication-workbench",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "engines": {
     "vscode": "^1.90.0"
   },
@@ -144,6 +144,81 @@
         "title": "重启工程",
         "category": "通讯调试工具",
         "enablement": "workbenchQt.active"
+      },
+      {
+        "command": "workbenchQt.csharp.revealInProjectDetails",
+        "title": "在 C# 项目详细信息中显示",
+        "category": "C#"
+      },
+      {
+        "command": "workbenchQt.csharp.buildSolution",
+        "title": "生成",
+        "category": "C#"
+      },
+      {
+        "command": "workbenchQt.csharp.rebuildSolution",
+        "title": "重新生成",
+        "category": "C#"
+      },
+      {
+        "command": "workbenchQt.csharp.cleanSolution",
+        "title": "清除",
+        "category": "C#"
+      },
+      {
+        "command": "workbenchQt.csharp.restoreSolution",
+        "title": "还原",
+        "category": "C#"
+      },
+      {
+        "command": "workbenchQt.csharp.publish",
+        "title": "发布",
+        "category": "C#"
+      },
+      {
+        "command": "workbenchQt.csharp.debug.projectDebugLaunch",
+        "title": "启动新实例",
+        "category": "C#"
+      },
+      {
+        "command": "workbenchQt.csharp.debug.noDebugProjectLaunch",
+        "title": "开始执行(不调试)",
+        "category": "C#"
+      },
+      {
+        "command": "workbenchQt.csharp.debug.stepIntoProjectLaunch",
+        "title": "单步执行新实例",
+        "category": "C#"
+      },
+      {
+        "command": "workbenchQt.csharp.addProjectReference",
+        "title": "添加项目引用",
+        "category": "C#"
+      },
+      {
+        "command": "workbenchQt.csharp.removeProjectReference",
+        "title": "移除项目引用",
+        "category": "C#"
+      },
+      {
+        "command": "workbenchQt.csharp.addNuGetPackage",
+        "title": "添加 NuGet 包...",
+        "category": "C#"
+      },
+      {
+        "command": "workbenchQt.csharp.updateNuGetPackage",
+        "title": "更新 NuGet 包...",
+        "category": "C#"
+      },
+      {
+        "command": "workbenchQt.csharp.removeNuGetPackage",
+        "title": "删除 NuGet 包...",
+        "category": "C#"
+      },
+      {
+        "command": "workbenchQt.csharp.manageUserSecrets",
+        "title": "管理用户机密",
+        "category": "C#"
       }
     ],
     "views": {
@@ -157,7 +232,70 @@
     },
     "menus": {
       "commandPalette": [
-        {"command":"workbenchQt.registration","when":"false"}
+        {
+          "command": "workbenchQt.registration",
+          "when": "false"
+        },
+        {
+          "command": "workbenchQt.csharp.revealInProjectDetails",
+          "when": "false"
+        },
+        {
+          "command": "workbenchQt.csharp.buildSolution",
+          "when": "false"
+        },
+        {
+          "command": "workbenchQt.csharp.rebuildSolution",
+          "when": "false"
+        },
+        {
+          "command": "workbenchQt.csharp.cleanSolution",
+          "when": "false"
+        },
+        {
+          "command": "workbenchQt.csharp.restoreSolution",
+          "when": "false"
+        },
+        {
+          "command": "workbenchQt.csharp.publish",
+          "when": "false"
+        },
+        {
+          "command": "workbenchQt.csharp.debug.projectDebugLaunch",
+          "when": "false"
+        },
+        {
+          "command": "workbenchQt.csharp.debug.noDebugProjectLaunch",
+          "when": "false"
+        },
+        {
+          "command": "workbenchQt.csharp.debug.stepIntoProjectLaunch",
+          "when": "false"
+        },
+        {
+          "command": "workbenchQt.csharp.addProjectReference",
+          "when": "false"
+        },
+        {
+          "command": "workbenchQt.csharp.removeProjectReference",
+          "when": "false"
+        },
+        {
+          "command": "workbenchQt.csharp.addNuGetPackage",
+          "when": "false"
+        },
+        {
+          "command": "workbenchQt.csharp.updateNuGetPackage",
+          "when": "false"
+        },
+        {
+          "command": "workbenchQt.csharp.removeNuGetPackage",
+          "when": "false"
+        },
+        {
+          "command": "workbenchQt.csharp.manageUserSecrets",
+          "when": "false"
+        }
       ],
       "view/title": [
         {
@@ -315,6 +453,128 @@
           "command": "workbenchQt.restart",
           "when": "workbenchQt.active && resourceExtname =~ /^\\.(sln|csproj)$/",
           "group": "workbench@5"
+        },
+        {
+          "submenu": "workbenchQt.projectActions",
+          "when": "workbenchQt.active && resourceScheme == file && explorerResourceIsFolder && !listMultiSelection && resourcePath in workbenchQt.projectFolders",
+          "group": "2_workbench@1"
+        },
+        {
+          "command": "workbenchQt.csharp.revealInProjectDetails",
+          "when": "workbenchQt.active && resourceScheme == file && explorerResourceIsFolder && !listMultiSelection && resourcePath in workbenchQt.projectFolders && workbenchQt.devKit && resourcePath not in csdevkit.loadedProjectFolders",
+          "group": "navigation@21"
+        },
+        {
+          "command": "workbenchQt.csharp.buildSolution",
+          "when": "workbenchQt.active && resourceScheme == file && explorerResourceIsFolder && !listMultiSelection && resourcePath in workbenchQt.projectFolders && workbenchQt.devKit && resourcePath not in csdevkit.foldersWithProjects",
+          "group": "2_csdevkit_1_build@1"
+        },
+        {
+          "command": "workbenchQt.csharp.rebuildSolution",
+          "when": "workbenchQt.active && resourceScheme == file && explorerResourceIsFolder && !listMultiSelection && resourcePath in workbenchQt.projectFolders && workbenchQt.devKit && resourcePath not in csdevkit.foldersWithProjects",
+          "group": "2_csdevkit_1_build@2"
+        },
+        {
+          "command": "workbenchQt.csharp.cleanSolution",
+          "when": "workbenchQt.active && resourceScheme == file && explorerResourceIsFolder && !listMultiSelection && resourcePath in workbenchQt.projectFolders && workbenchQt.devKit && resourcePath not in csdevkit.foldersWithProjects",
+          "group": "2_csdevkit_1_build@3"
+        },
+        {
+          "command": "workbenchQt.csharp.restoreSolution",
+          "when": "workbenchQt.active && resourceScheme == file && explorerResourceIsFolder && !listMultiSelection && resourcePath in workbenchQt.projectFolders && workbenchQt.devKit && resourcePath not in csdevkit.foldersWithProjects",
+          "group": "2_csdevkit_1_build@4"
+        },
+        {
+          "command": "workbenchQt.csharp.publish",
+          "when": "workbenchQt.active && resourceScheme == file && explorerResourceIsFolder && !listMultiSelection && resourcePath in workbenchQt.projectFolders && workbenchQt.devKit && resourcePath not in csdevkit.foldersWithProjects",
+          "group": "2_csdevkit_1_build@5"
+        },
+        {
+          "command": "workbenchQt.csharp.addProjectReference",
+          "when": "workbenchQt.active && resourceScheme == file && explorerResourceIsFolder && !listMultiSelection && resourcePath in workbenchQt.projectFolders && workbenchQt.devKit && resourcePath not in csdevkit.foldersWithProjects",
+          "group": "2_csdevkit_3_project@1"
+        },
+        {
+          "command": "workbenchQt.csharp.removeProjectReference",
+          "when": "workbenchQt.active && resourceScheme == file && explorerResourceIsFolder && !listMultiSelection && resourcePath in workbenchQt.projectFolders && workbenchQt.devKit && resourcePath not in csdevkit.foldersWithProjects",
+          "group": "2_csdevkit_3_project@2"
+        },
+        {
+          "command": "workbenchQt.csharp.manageUserSecrets",
+          "when": "workbenchQt.active && resourceScheme == file && explorerResourceIsFolder && !listMultiSelection && resourcePath in workbenchQt.projectFolders && workbenchQt.devKit && resourcePath not in csdevkit.foldersWithProjects",
+          "group": "2_csdevkit_3_project@4"
+        },
+        {
+          "submenu": "workbenchQt.csharp.debug",
+          "when": "workbenchQt.active && resourceScheme == file && explorerResourceIsFolder && !listMultiSelection && resourcePath in workbenchQt.projectFolders && workbenchQt.devKit && resourcePath not in csdevkit.foldersWithProjects",
+          "group": "2_csdevkit_2_run@1"
+        },
+        {
+          "submenu": "workbenchQt.csharp.nuget",
+          "when": "workbenchQt.active && resourceScheme == file && explorerResourceIsFolder && !listMultiSelection && resourcePath in workbenchQt.projectFolders && workbenchQt.devKit && resourcePath not in csdevkit.foldersWithProjects",
+          "group": "2_csdevkit_3_project@3"
+        }
+      ],
+      "workbenchQt.projectActions": [
+        {
+          "command": "workbenchQt.build",
+          "group": "1_run@0"
+        },
+        {
+          "command": "workbenchQt.start",
+          "group": "1_run@1"
+        },
+        {
+          "command": "workbenchQt.restart",
+          "group": "1_run@2"
+        },
+        {
+          "command": "workbenchQt.stop",
+          "group": "1_run@3"
+        },
+        {
+          "command": "workbenchQt.debug",
+          "group": "1_run@4"
+        },
+        {
+          "command": "workbenchQt.logs",
+          "group": "2_project@5"
+        },
+        {
+          "command": "workbenchQt.openProject",
+          "group": "2_project@6"
+        },
+        {
+          "command": "workbenchQt.export",
+          "group": "2_project@7"
+        }
+      ],
+      "workbenchQt.csharp.debug": [
+        {
+          "command": "workbenchQt.csharp.debug.projectDebugLaunch",
+          "group": "debug@1"
+        },
+        {
+          "command": "workbenchQt.csharp.debug.noDebugProjectLaunch",
+          "group": "debug@2"
+        },
+        {
+          "command": "workbenchQt.csharp.debug.stepIntoProjectLaunch",
+          "group": "debug@3"
+        }
+      ],
+      "workbenchQt.csharp.nuget": [
+        {
+          "command": "workbenchQt.csharp.addNuGetPackage",
+          "group": "nuget@1"
+        },
+        {
+          "command": "workbenchQt.csharp.updateNuGetPackage",
+          "group": "nuget@2"
+        },
+        {
+          "command": "workbenchQt.csharp.removeNuGetPackage",
+          "group": "nuget@3"
         }
       ]
     },
@@ -328,6 +588,20 @@
         "command": "workbenchQt.debug",
         "key": "f5",
         "when": "workbenchQt.active && editorLangId == csharp && !inDebugMode"
+      }
+    ],
+    "submenus": [
+      {
+        "id": "workbenchQt.projectActions",
+        "label": "通讯调试工具"
+      },
+      {
+        "id": "workbenchQt.csharp.debug",
+        "label": "调试"
+      },
+      {
+        "id": "workbenchQt.csharp.nuget",
+        "label": "C# 包管理"
       }
     ]
   }

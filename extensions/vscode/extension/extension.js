@@ -5,6 +5,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const crypto = require('node:crypto')
 const {registerEvents,solutionDir} = require('./eventLinks')
+const {projectFile,registerProjectMenu} = require('./projectMenu')
 const {window, workspace, commands} = vscode
 const prefix = 'workbenchQt.'
 const exclude = '**/{bin,obj,.git}/**'
@@ -102,6 +103,7 @@ async function activate(context){
     const output=window.createOutputChannel('通讯调试工具')
     const send=(op,id,extra)=>request(root,{op,id,...extra})
     const folders=()=> (workspace.workspaceFolders||[]).filter(solutionDir)
+    const runProjectCommand=registerProjectMenu(context,folders)
     let devices=[],projectItems=[],groups=[],events=[],refreshId=0
     function render(){
         groups=[tree('扩展工程','solutions','layers',''+projectItems.length,projectItems),
@@ -129,7 +131,8 @@ async function activate(context){
         workspace.onDidChangeWorkspaceFolders(later),
         {dispose:()=>clearTimeout(timer)},
         window.registerTreeDataProvider('workbenchQt.projects',{onDidChangeTreeData:notify.event,getTreeItem:i=>i,getChildren:item=>item?item.children:groups}))
-    async function run(action,item){
+    async function run(action,item,selection){
+        if(action.startsWith('csharp.'))return runProjectCommand(action.slice('csharp.'.length),item,selection)
         if(action==='refresh')return Promise.all([refresh(),links.refresh()])
         if(action==='registration')return links.registration(item?.site)
         if(action==='openTopics')return links.openTopics(typeof item==='string'?item:item?.contextValue==='topic'?item.label:undefined)
@@ -164,10 +167,7 @@ async function activate(context){
         if(!project)project=await window.showQuickPick(projectItems.map(p=>({label:p.project,...p})),{placeHolder:'选择扩展工程'})
         if(!project)return
         const {project:id,folder}=project
-        if(action==='openProject'){
-            const file=path.join(solutionDir(folder),id,id+'.csproj')
-            return window.showTextDocument(vscode.Uri.file(file),{preview:false})
-        }
+        if(action==='openProject')return window.showTextDocument(projectFile(folder),{preview:false})
         if(action==='export')return send('export',id)
         if(['build','start','restart','debug'].includes(action)){
             for(const doc of workspace.textDocuments){
@@ -190,7 +190,7 @@ async function activate(context){
         }else window.showInformationMessage('Workbench · '+id+' '+(result.version?'已编译 '+result.version.slice(0,12):({start:'已启动',restart:'已重启',stop:'已停止'})[action]))
     }
     for(const entry of context.extension.packageJSON.contributes.commands)
-        context.subscriptions.push(commands.registerCommand(entry.command,item=>run(entry.command.slice(prefix.length),item).catch(report)))
+        context.subscriptions.push(commands.registerCommand(entry.command,(item,selection)=>run(entry.command.slice(prefix.length),item,selection).catch(report)))
     context.subscriptions.push(vscode.debug.onDidTerminateDebugSession(session=>{
         if(session.name.startsWith('Workbench · '))later()
     }))
