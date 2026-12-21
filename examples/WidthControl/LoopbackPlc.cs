@@ -6,27 +6,30 @@ using Workbench.SDK;
 
 namespace Workshop;
 
-/// <summary>仅供回环演示的 Modbus TCP 从站。400001 至 400004 对应就绪、目标、当前位置和调宽命令。</summary>
+/// <summary>回环模拟从站。就绪信号可选离散输入 100001 或保持寄存器 400001。</summary>
 internal sealed class LoopbackPlc : IDisposable
 {
     private readonly Device device;
     private readonly TcpListener listener;
+    private bool ready = true;
+    private readonly bool readyBit;
     private readonly short[] registers;
     private readonly int durationMs;
     private TcpClient? connection;
     private long started;
     private short origin;
 
-    internal LoopbackPlc(Device device, int index)
+    internal LoopbackPlc(Device device, int index, bool readyBit)
     {
         this.device = device;
+        this.readyBit = readyBit;
         var endpoint = IPEndPoint.Parse(device.Endpoint);
         if (!IPAddress.Loopback.Equals(endpoint.Address) || device.Protocol != "modbus-tcp")
             throw new InvalidOperationException("调宽演示只支持 127.0.0.1 上的 Modbus TCP 设备");
         listener = new TcpListener(endpoint) { ExclusiveAddressUse = true };
         listener.Start();
         short initial = (short)(1000 + index * 100);
-        registers = [1, initial, initial, 0];
+        registers = [0, initial, initial, 0];
         durationMs = 1000 + index * 800;
     }
 
@@ -39,8 +42,8 @@ internal sealed class LoopbackPlc : IDisposable
         while (!device.IsConnected || connection == null) await Task.Delay(25, deadline.Token);
         UI.AddMenuItem("调宽模拟", "切换" + device.Name + "就绪", () =>
         {
-            registers[0] = (short)(1 - registers[0]);
-            UI.Notify(device.Name + (registers[0] == 1 ? "已就绪" : "未就绪"));
+            ready = !ready;
+            UI.Notify(device.Name + (ready ? "已就绪" : "未就绪"));
         });
     }
 
@@ -82,12 +85,17 @@ internal sealed class LoopbackPlc : IDisposable
         if (request.Length < 5) return [(byte)(op | 0x80), 3];
         int offset = BinaryPrimitives.ReadUInt16BigEndian(request.AsSpan(1));
         int count = BinaryPrimitives.ReadUInt16BigEndian(request.AsSpan(3));
+        // FC02 读离散输入。100001 从偏移 0 开始，首个输入位在数据字节的最低位。
+        if (readyBit && op == 2 && offset == 0 && count == 1)
+            return [2, 1, (byte)(ready ? 1 : 0)];
+        // 数值型示例刻意使用两个非零状态，1 为等待，2 为就绪。
+        if (!readyBit) registers[0] = (short)(ready ? 2 : 1);
         if (registers[3] == 1)
         {
             long elapsed = Math.Min(Environment.TickCount64 - started, durationMs);
             registers[2] = (short)(origin + (registers[1] - origin) * elapsed / durationMs);
         }
-        if (op == 3 && count > 0 && offset + count <= registers.Length)
+        if (op == 3 && (!readyBit || offset >= 1) && count > 0 && offset + count <= registers.Length)
         {
             var bytes = new byte[2 + count * 2];
             bytes[0] = op;

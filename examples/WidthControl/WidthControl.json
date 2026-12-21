@@ -42,14 +42,14 @@
       "deviceId": "plc-1",
       "key": "plc-1-ready",
       "name": "就绪",
-      "address": "400001",
-      "kind": "Int16",
+      "address": "100001",
+      "kind": "Bool",
       "access": "RO",
       "poll": true,
       "interval": 250,
       "decimals": 0,
       "unit": "",
-      "note": "1 就绪，0 未就绪"
+      "note": "布尔型就绪，ON 就绪，OFF 未就绪"
     },
     {
       "deviceId": "plc-1",
@@ -101,7 +101,7 @@
       "interval": 250,
       "decimals": 0,
       "unit": "",
-      "note": "1 就绪，0 未就绪"
+      "note": "数值型就绪，2 就绪，1 等待"
     },
     {
       "deviceId": "plc-2",
@@ -146,14 +146,14 @@
       "deviceId": "plc-3",
       "key": "plc-3-ready",
       "name": "就绪",
-      "address": "400001",
-      "kind": "Int16",
+      "address": "100001",
+      "kind": "Bool",
       "access": "RO",
       "poll": true,
       "interval": 250,
       "decimals": 0,
       "unit": "",
-      "note": "1 就绪，0 未就绪"
+      "note": "布尔型就绪，ON 就绪，OFF 未就绪"
     },
     {
       "deviceId": "plc-3",

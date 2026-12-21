@@ -27,7 +27,7 @@ TestCase {
     Connections {
         target:session.variables.live
         function onReadingApplied(key,value,error,sampledAt,polling){
-            if(!error)readings[key]=Number(value)
+            if(!error)readings[key]=key.endsWith("-ready")?String(value):Number(value)
         }
     }
     function messages(){
@@ -51,6 +51,15 @@ TestCase {
         session.workspaceReady=true
         verify(ui.prepare())
         compare(ui.projects.map(p=>p.id),["WidthControl"])
+        const generated=testDisk.read(ui.disk.root()+"/WidthControl/Workbench.g.cs")
+        compare(generated.split("Variable<bool> @就绪").length,3)
+        compare(generated.split("Variable<short> @就绪").length,2)
+        for(const id of ids){
+            const row=session.variables.rowFor(id+"-ready")
+            compare(row.kind,id==="plc-2"?"Int16":"Bool")
+            compare(row.address,id==="plc-2"?"400001":"100001")
+            compare(row.access,"RO")
+        }
         let offline=null
         compare(session.workflow.parameter("width-line","width","138",true,g=>{offline=g}),"")
         verify(offline?.details[0].includes("未运行"))
@@ -58,21 +67,25 @@ TestCase {
         ui.toggleProject(0)
         tryVerify(()=>["运行中","失败"].includes(ui.engine.status("WidthControl")),45000)
         compare(ui.engine.status("WidthControl"),"运行中",messages())
-        tryVerify(()=>ids.every(id=>readings[id+"-ready"]===1 && readings[id+"-start"]===0),5000)
+        tryVerify(()=>ids.every(id=>readings[id+"-ready"]===(id==="plc-2"?"2":"ON") && readings[id+"-start"]===0),5000)
     }
     function test_01_notReady(){
-        trigger("切换接驳台就绪")
-        tryVerify(()=>readings["plc-2-ready"]===0)
+        for(const [id,name] of [["plc-2","接驳台"],["plc-1","上板机"],["plc-3","下板机"]])
+            checkBlocked(id,name)
+    }
+    function checkBlocked(id,name){
+        trigger("切换"+name+"就绪")
+        tryVerify(()=>readings[id+"-ready"]===(id==="plc-2"?"1":"OFF"))
         let result=null
         compare(session.workflow.parameter("width-line","width","138.5",false,g=>{result=g}),"")
         tryVerify(()=>result!==null)
-        verify(result.details[0].includes("接驳台未就绪"))
+        verify(result.details[0].includes(name+"未就绪"))
         for(const [i,id] of ids.entries()){
             compare(readings[id+"-target"],100+i*10)
             compare(readings[id+"-start"],0)
         }
-        trigger("切换接驳台就绪")
-        tryVerify(()=>readings["plc-2-ready"]===1)
+        trigger("切换"+name+"就绪")
+        tryVerify(()=>readings[id+"-ready"]===(id==="plc-2"?"2":"ON"))
     }
     function test_02_adjust(){
         let result=null
