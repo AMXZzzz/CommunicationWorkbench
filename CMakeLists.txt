@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.29 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.30 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)

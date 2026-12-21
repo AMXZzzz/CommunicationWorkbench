@@ -5,23 +5,49 @@ namespace Workshop;
 /// <summary>整线参数按钮负责下发目标宽度。Hook 负责整线就绪检查和各站到位复位。</summary>
 public sealed class WidthControl : Extension
 {
-    private sealed record Axis(Device Device, Variable Ready, Variable<decimal> Target,
-        Variable<decimal> Current, Variable Start, decimal ReadyCode = 1)
+    // 每站绑定四个设备变量。类型差异在这里处理，整线流程只遍历工站。
+    private sealed record Axis(Device Device, Variable Ready, Variable Target,
+        Variable Current, Variable Start, decimal ReadyCode = 1)
     {
+        public void CheckTypes()
+        {
+            CheckPoint(Ready, allowBool: true);
+            CheckPoint(Target);
+            CheckPoint(Current);
+            CheckPoint(Start, allowBool: true);
+        }
+
+        private void CheckPoint(Variable point, bool allowBool = false)
+        {
+            if (allowBool && point is Variable<bool>) return;
+            if (point is Variable<short> or Variable<ushort> or Variable<int> or Variable<uint>
+                or Variable<long> or Variable<ulong> or Variable<decimal> or Variable<float> or Variable<double>) return;
+            string expected = allowBool ? "Bool 或数值" : "数值";
+            throw new InvalidOperationException($"{Device.Name}的「{point.Name}」须为{expected}类型，当前为 {point.DataType}");
+        }
+
         // Bool 点看真假。数值点按本站约定的状态码判断，其他非零状态也不能放行。
         public async Task<bool> IsReadyAsync()
         {
             var value = await Ready.ReadAsync();
-            if (value is bool bit) return bit;
-            if (value is short or ushort or int or uint or long or ulong or decimal or float or double)
-                return Convert.ToDecimal(value) == ReadyCode;
-            throw new InvalidOperationException($"{Device.Name} 就绪点须为 Bool 或数值类型");
+            return value is bool bit ? bit : Convert.ToDecimal(value) == ReadyCode;
         }
 
         // 开始调宽与就绪码无关。Bool 写开关量，数值点固定写 1 或 0。
-        public Task SetStartAsync(bool active) => Start is Variable<bool> bit
+        private Task SetStartAsync(bool active) => Start is Variable<bool> bit
             ? bit.WriteAsync(active)
             : Start.WriteAsync(active ? 1 : 0);
+
+        public async Task AdjustAsync(CancellationToken token)
+        {
+            // 从本站目标变量读回本次目标，当前宽度按同一工程单位比较。
+            decimal target = Convert.ToDecimal(await Target.ReadAsync());
+            await SetStartAsync(true);
+            while (Convert.ToDecimal(await Current.ReadAsync()) != target)
+                await Task.Delay(100, token);
+            await SetStartAsync(false);
+            Log.Info($"{Device.Name} 到位 {target} mm，开始调宽已复位。");
+        }
     }
 
     private readonly Axis[] axes =
@@ -34,6 +60,9 @@ public sealed class WidthControl : Extension
 
     public override async Task OnStartAsync()
     {
+        for (int i = 0; i < axes.Length; i++)
+            axes[i].CheckTypes();
+
         var width = Lines.整线调宽测试线.Parameters.宽度;
         Hooks.Before(Hooks.ParameterWrite, CheckReadyAsync, lineId: width.LineId, targetId: width.Id);
         Hooks.After(Hooks.ParameterWrite, StartWidthAsync, lineId: width.LineId, targetId: width.Id);
@@ -43,38 +72,37 @@ public sealed class WidthControl : Extension
             simulators.Add(new LoopbackPlc(axes[i].Device, i,
                 readyBit: axes[i].Ready is Variable<bool>, startBit: axes[i].Start is Variable<bool>));
         await Task.WhenAll(simulators.Select(plc => plc.StartAsync(Stopping)));
-        Log.Info("三台模拟设备已连接，请在 MES 监控下发宽度。");
+        Log.Info($"{axes.Length} 台模拟设备已连接，请在 MES 监控下发宽度。");
     }
 
     private async Task CheckReadyAsync(HookContext e)
     {
         if (e.Targets.Length != axes.Length || axes.Any(a => !e.Targets.Any(t => t.VariableId == a.Target.Id)))
         {
-            e.Cancel("请检查三个工站的目标宽度绑定");
+            e.Cancel("请检查各工站的目标宽度绑定");
             return;
         }
         // 每次下发前主动读全部就绪点，任一读取失败也不会进入默认写入。
-        var ready = await Task.WhenAll(axes.Select(a => a.IsReadyAsync()));
-        var missing = axes.Where((a, i) => !ready[i]).Select(a => a.Device.Name).ToArray();
-        if (missing.Length > 0) e.Cancel(string.Join("、", missing) + "未就绪，整线取消下发");
+        var checks = new Task<bool>[axes.Length];
+        for (int i = 0; i < axes.Length; i++)
+            checks[i] = axes[i].IsReadyAsync();
+
+        bool[] ready = await Task.WhenAll(checks);
+        var missing = new List<string>();
+        for (int i = 0; i < axes.Length; i++)
+            if (!ready[i]) missing.Add(axes[i].Device.Name);
+        if (missing.Count > 0) e.Cancel(string.Join("、", missing) + "未就绪，整线取消下发");
     }
 
     private async Task StartWidthAsync(HookContext e)
     {
         if (!e.Success || e.Result!.Replaced) return;
-        // 等待所有目标写入成功，再逐站保持启动信号，先到位的工站先复位。
-        await Task.WhenAll(axes.Select(a => AdjustAsync(a, e.Cancellation)));
+        // 各站并行调宽，先到位的工站先复位。
+        var adjustments = new Task[axes.Length];
+        for (int i = 0; i < axes.Length; i++)
+            adjustments[i] = axes[i].AdjustAsync(e.Cancellation);
+        await Task.WhenAll(adjustments);
         Log.Info("整线调宽完成，所有开始调宽标志已复位。");
-    }
-
-    private static async Task AdjustAsync(Axis axis, CancellationToken token)
-    {
-        decimal target = await axis.Target.ReadAsync();
-        await axis.SetStartAsync(true);
-        while (await axis.Current.ReadAsync() != target)
-            await Task.Delay(100, token);
-        await axis.SetStartAsync(false);
-        Log.Info($"{axis.Device.Name} 到位 {target:F1} mm，开始调宽已复位。");
     }
 
     public override void OnStop()

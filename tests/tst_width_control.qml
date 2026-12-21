@@ -94,6 +94,19 @@ TestCase {
         for(const [id,name] of [["plc-2","接驳台"],["plc-1","上板机"],["plc-3","下板机"]])
             checkBlocked(id,name)
     }
+    function test_01_twoNotReady(){
+        trigger("切换上板机就绪")
+        trigger("切换接驳台就绪")
+        tryVerify(()=>readings["plc-1-ready"]==="OFF" && readings["plc-2-ready"]==="1")
+        let result=null
+        compare(session.workflow.parameter("width-line","width","138.5",false,g=>{result=g}),"")
+        tryVerify(()=>result!==null)
+        verify(result.details[0].includes("上板机、接驳台未就绪"))
+        compare(writes,[])
+        trigger("切换上板机就绪")
+        trigger("切换接驳台就绪")
+        tryVerify(()=>readings["plc-1-ready"]==="ON" && readings["plc-2-ready"]==="2")
+    }
     function checkBlocked(id,name){
         trigger("切换"+name+"就绪")
         tryVerify(()=>readings[id+"-ready"]===(id==="plc-2"?"1":"OFF"))
@@ -147,6 +160,52 @@ TestCase {
         compare(writes,[])
         delete readings["plc-3-start"]
         tryVerify(()=>ids.every(id=>hasStart(id,false)))
+    }
+    function restartWithTypes(change){
+        ui.engine.stop("WidthControl")
+        tryVerify(()=>!ui.engine.workers.size && !session.devicesData.some(d=>d.online))
+        const data=session.document()
+        change(data)
+        readings={}
+        writes=[]
+        errors=[]
+        session.applyDocument(data)
+        verify(ui.prepare())
+        compare(testDisk.generate(ui.disk.root(),"WidthControl"),"")
+        ui.toggleProject(0)
+    }
+    function test_05_mixedWidths(){
+        // 上板机保留一位小数，接驳台用整数，下板机用无符号目标和有符号反馈。
+        restartWithTypes(data=>{
+            data.lines[0].params[0].precision=0
+            for(const row of data.variables){
+                if(row.deviceId!=="plc-1" && (row.key.endsWith("-target") || row.key.endsWith("-actual")))
+                    row.decimals=0
+                if(row.key==="plc-3-target")row.kind="UInt16"
+            }
+        })
+        tryVerify(()=>ui.engine.status("WidthControl")==="运行中",15000)
+        const generated=testDisk.read(ui.disk.root()+"/WidthControl/Workbench.g.cs")
+        for(const type of ["decimal","short","ushort"])
+            verify(generated.includes("Variable<"+type+"> @目标宽度"),type)
+        tryVerify(()=>ids.every(id=>hasStart(id,false)))
+        let result=null
+        compare(session.workflow.parameter("width-line","width","138",false,g=>{result=g}),"")
+        tryVerify(()=>result!==null,8000)
+        compare(result.success,3)
+        tryVerify(()=>ids.every(id=>readings[id+"-actual"]===138 && hasStart(id,false)))
+        compare(errors,[])
+    }
+    function test_06_invalidWidth(){
+        restartWithTypes(data=>{
+            const row=data.variables.find(v=>v.key==="plc-2-actual")
+            row.kind="Bool"
+            row.address="100002"
+            row.decimals=0
+        })
+        tryVerify(()=>messages().includes("接驳台的「当前宽度」须为数值类型"),15000)
+        verify(!session.devicesData.some(d=>d.online))
+        compare(writes,[])
     }
     function cleanupTestCase(){
         ui.engine.shutdown()

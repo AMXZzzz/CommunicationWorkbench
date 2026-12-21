@@ -35,9 +35,9 @@
 
 | Windows x64 | 适用场景 |
 | --- | --- |
-| [下载安装版 v1.0.29](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.29/CommunicationWorkbench-Setup-1.0.29.exe) | 长期部署，可选开机启动和托盘运行 |
-| [下载便携版 v1.0.29](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.29/CommunicationWorkbench-Windows-x64-1.0.29.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
-| [下载 VS Code 插件 1.6.0](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.29/Workbench.vsix) | 在 VS Code 的「扩展 → 从 VSIX 安装」中选择文件，重新加载窗口 |
+| [下载安装版 v1.0.30](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.30/CommunicationWorkbench-Setup-1.0.30.exe) | 长期部署，可选开机启动和托盘运行 |
+| [下载便携版 v1.0.30](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.30/CommunicationWorkbench-Windows-x64-1.0.30.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
+| [下载 VS Code 插件 1.6.0](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.30/Workbench.vsix) | 在 VS Code 的「扩展 → 从 VSIX 安装」中选择文件，重新加载窗口 |
 | [查看所有版本](https://github.com/AMXZzzz/CommunicationWorkbench/releases) | 查看变更说明、历史安装包和在线更新清单 |
 
 已有客户端可在 **系统设置 → 关于与更新 → 立即检查更新** 中升级。默认更新源为 `github:AMXZzzz/CommunicationWorkbench`。工厂内网可托管安装包和 `latest.json`，将清单中的 `url` 指向同一安装包的内网地址，保留对应的 SHA-256 和文件大小。
@@ -92,7 +92,7 @@
 
 正式工程启动成功后，工作台下次打开会自动恢复该版本。操作员只能在运行中心启动工程师已授权的版本。仅保存源文件不会改变现场运行版本，切换运行版本或更改设备、产线绑定后需要重新审核。
 
-**v1.0.29 沿用 SDK 2.2。** 更新 Workbench 插件到 1.6.0 后，在 [VS Code 资源管理器](docs/CSharp-Extensions.md#源码编译与运行)里右键 `Collector` 等工程目录即可操作选中的工程，`.csproj` 仍默认隐藏。
+**v1.0.30 沿用 SDK 2.2。** 更新 Workbench 插件到 1.6.0 后，在 [VS Code 资源管理器](docs/CSharp-Extensions.md#源码编译与运行)里右键 `Collector` 等工程目录即可操作选中的工程，`.csproj` 仍默认隐藏。
 
 - 安装并启用微软 C# Dev Kit 后，点「生成」可在本地编译，点「C# 包管理」可管理 NuGet 依赖。
 - 工作台不再编译源码。**首次升级**先打开一次「扩展开发」同步工程，再回到 VS 生成。右键「通讯调试工具」可启动、重启、停止、调试、查看输出、打开项目文件和导出。
@@ -105,7 +105,7 @@
 
 ### 用 Hook 控制整线调宽
 
-[操作 Hook](docs/CSharp-Extensions.md#操作-hook) 支持执行前检查、替代执行、执行后回执和自定义业务操作。打开[三工站调宽示例](examples/WidthControl/README.md)，在 VS 生成 `WidthControl` 后启动扩展。在 MES 监控下发 `138.5` mm，三台本地模拟 PLC 会依次到位并复位。上板机和下板机读取 Bool 就绪信号，接驳台要求就绪码等于 2。开始调宽可独立选择 Bool 线圈或数值寄存器，统一置 1 启动、到位清 0。切换任一工站为未就绪，可以验证整线拒绝下发。
+[操作 Hook](docs/CSharp-Extensions.md#操作-hook) 支持执行前检查、替代执行、执行后回执和自定义业务操作。打开[三工站调宽示例](examples/WidthControl/README.md)，在 VS 生成 `WidthControl` 后启动扩展。在 MES 监控下发 `138.5` mm，三台本地模拟 PLC 会依次到位并复位。上板机和下板机读取 Bool 就绪信号，接驳台要求就绪码等于 2。开始调宽可独立选择 Bool 线圈或数值寄存器，统一置 1 启动、到位清 0。目标宽度和当前宽度可以混用整数和小数变量。切换多个工站为未就绪，可以验证整线拒绝下发并列出全部未就绪工站。
 
 ### 用两个工程验证扫码事件
 
@@ -257,6 +257,7 @@ CommunicationWorkbench.exe --page mes --theme starry-town    # 启动直达指�
 - [C# 扩展开发与调试](docs/CSharp-Extensions.md)
 - [Qt 串口仿真对比](docs/Qt串口仿真对比.md)
 - [WebMaster 与 Qt 性能实测及原始数据](docs/WebMaster与Qt性能实测.md)
+- [v1.0.30 更新说明](docs/releases/1.0.30.txt)
 - [v1.0.29 更新说明](docs/releases/1.0.29.txt)
 - [v1.0.28 更新说明](docs/releases/1.0.28.txt)
 - [v1.0.27 更新说明](docs/releases/1.0.27.txt)
