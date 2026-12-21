@@ -31,7 +31,7 @@ Item {
         stationIndex: 0
         stationName: "贴片机"
         protocol: "panasonic-mewtocol"
-        bindings: [true, true, false, false]
+        bindingStates: ["bound", "bound", "optional", "invalid"]
         alarms: []
         selected: false; hovered: false; dragging: false; focused: false; inViewport: true
         property string editedRole: ""
@@ -134,8 +134,9 @@ Item {
         // All 4 Scheme-B semantic binding ports exist.
         verify(findChild(topoCard, "lineStateBinding0") !== null)
         verify(findChild(topoCard, "lineStartBinding0") !== null)
-        verify(findChild(topoCard, "lineStopBinding0") !== null)
-        verify(findChild(topoCard, "lineResetBinding0") !== null)
+        compare(findChild(topoCard, "lineStopBinding0").invalid, false)
+        compare(findChild(topoCard, "lineResetBinding0").invalid, true)
+        compare(topoCard.boundCount, 2)
 
         topoCard.alarms = []
         compare(alarmBadge.visible, false)
@@ -145,7 +146,9 @@ Item {
         const st1 = monitor.lines[0].stations[0]
         const st2 = monitor.lines[0].stations[1]
         const r1 = monitor.workflow.stationDisabledReason(st1, "start")
-        verify(r1.includes("离线"))
+        verify(r1.includes("不参与"))
+        const offline = Object.assign({},st1,{bindings:{start:"r_start"}})
+        verify(monitor.workflow.stationDisabledReason(offline,"start").includes("离线"))
         const r2 = monitor.workflow.stationDisabledReason(st2, "start")
         verify(r2.includes("只读"))
         const rLine = monitor.workflow.lineDisabledReason(monitor.lines[0], "start")
@@ -153,17 +156,21 @@ Item {
 
         monitor.visible = true
         wait(40)
-        const btn = findChild(monitor, "fieldStation_s1_start")
+        const btn = findChild(monitor, "fieldStation_s2_start")
         compare(findChild(monitor,"fieldState_s1").text, "离线")
         compare(findChild(monitor,"fieldProtocol_s1").text, "Modbus TCP")
         compare(findChild(monitor,"fieldEndpoint_s1").text, "127.0.0.1:502")
         compare(findChild(monitor,"fieldReadout_s1").text, "设备未连接")
-        compare(findChild(monitor,"fieldState_s2").text, "状态未知")
-        compare(findChild(monitor,"fieldReadout_s2").text, "未绑定状态点位")
+        compare(findChild(monitor,"fieldState_s2").text, "在线")
+        compare(findChild(monitor,"fieldReadout_s2").text, "—")
+        verify(findChild(monitor,"fieldMonitorOnly_s1").visible)
+        compare(findChild(monitor,"fieldStation_s1_start"), null)
+        compare(findChild(monitor,"fieldStation_s2_stop"), null)
+        compare(findChild(monitor,"fieldLine_stop"), null)
         compare(findChild(monitor,"fieldStation_s1").height, findChild(monitor,"fieldStation_s2").height)
         verify(btn !== null)
         compare(btn.enabled, false)
-        verify(btn.disabledReason.includes("离线"))
+        verify(btn.disabledReason.includes("只读"))
         const lineStart = findChild(monitor, "fieldLine_start")
         verify(lineStart !== null)
         compare(lineStart.enabled, false)
@@ -216,7 +223,15 @@ Item {
     }
 
     function test_precision_guide_jump() {
-        const guide = Observations.controlGuide(monitor.workflow.catalog, monitor.lines[0])
+        const line = linePage.schema.clone(monitor.lines[0])
+        const catalog = monitor.workflow.catalog
+        compare(Observations.controlGuide(catalog, line).stationId, "s2")
+        line.stations[1].bindings.start = ""
+        compare(Observations.controlGuide(catalog, line), null)
+        compare(linePage.stationIssues(line), 0)
+        line.stations[0].bindings.start = "removed"
+        compare(linePage.stationIssues(line), 1)
+        const guide = Observations.controlGuide(catalog, line)
         verify(guide !== null)
         compare(guide.page, "lines")
         compare(guide.lineId, "L1")
@@ -227,6 +242,98 @@ Item {
         linePage.focusMissingPoint(guide.lineId, guide.stationId, guide.role)
         compare(linePage.selectedStationId, "s1")
         linePage.visible = false
+    }
+
+    function test_line_mapping_follows_status_sources() {
+        const line = linePage.schema.clone(monitor.lines[0])
+        line.stations[1].bindings.start = ""
+        line.mapping = ["10","20","30"]
+        try {
+            linePage.lines = [line]
+            linePage.selectedStationId = ""
+            linePage.visible = true
+            const mapping = findChild(linePage, "stateMappingHeader")
+            const runValue = findChild(linePage, "stateMappingValue0")
+            const source = findChild(linePage, "lineStatePoint")
+            const owner = findChild(linePage, "lineDevicePick")
+            const summary = findChild(linePage, "lineAggregateHint")
+            verify(!mapping.visible && !source.visible)
+            verify(summary.visible && summary.text.includes("不采集"))
+            verify(findChild(linePage, "lineParamAdd").visible)
+            verify(findChild(linePage, "addKpi").visible)
+            linePage.alter(l=>l.stations[1].bindings.state="r_ro")
+            verify(summary.text.includes("1 个工站"))
+            verify(mapping.visible && !runValue.readOnly)
+            compare(runValue.text, "10")
+            linePage.alter(l=>l.stations[1].useLineMapping=false)
+            verify(!mapping.visible)
+            owner.picked("d2")
+            verify(source.visible && !summary.visible)
+            verify(source.displayText.includes("1 个工站"))
+            source.picked("r_ro")
+            verify(mapping.visible)
+            compare(runValue.text, "10")
+            linePage.alter(l=>l.mapping[0]="11")
+            source.picked("")
+            verify(!mapping.visible)
+            linePage.save()
+            compare(linePage.lines[0].mapping[0], "11")
+            linePage.selectedStationId = "s2"
+            verify(mapping.visible && !runValue.readOnly)
+            compare(runValue.text, "1")
+            linePage.alterOwner(s=>s.useLineMapping=true)
+            verify(runValue.readOnly)
+            compare(runValue.text, "11")
+            linePage.selectedStationId = ""
+            owner.picked("")
+            verify(summary.visible && mapping.visible)
+            linePage.alter(l=>l.stations[1].bindings.state="")
+            verify(!mapping.visible && !source.visible)
+        } finally {
+            linePage.visible = false
+            linePage.lines = Qt.binding(()=>monitor.lines)
+        }
+    }
+
+    function test_optional_station_bindings() {
+        const line = linePage.schema.clone(monitor.lines[0])
+        line.stations[1].bindings.start = ""
+        line.stations[1].commands.start.pulseMs = 750
+        try {
+            linePage.variableRows = monitor.rows.concat([{key:"r_start",deviceId:"d2",name:"启动",address:"40002",kind:"UInt16",access:"WO"}])
+            linePage.lines = [line]
+            linePage.selectedStationId = "s2"
+            linePage.visible = true
+            tryVerify(()=>findChild(linePage, "stationPointstart")?.visible)
+            compare(findChild(linePage, "lineSelect0").issues, 0)
+            for (const role of ["state","start","stop","reset"]) {
+                const picker = findChild(linePage, "stationPoint"+role)
+                compare(picker.currentIndex, 0)
+                verify(picker.displayText.includes("不绑定"))
+            }
+            const start = findChild(linePage, "stationPointstart")
+            const value = findChild(linePage, "lineCommandValuestart")
+            verify(!value.visible)
+            start.activated(start.entries.findIndex(v=>v.key==="r_start"))
+            compare(linePage.station.bindings.start, "r_start")
+            verify(value.visible)
+            linePage.save()
+            compare(linePage.lines[0].stations[1].bindings.start, "r_start")
+            start.activated(0)
+            verify(!value.visible)
+            linePage.save()
+            verify(!linePage.hasDrafts)
+            const reopened = linePage.schema.normalize(JSON.parse(JSON.stringify(linePage.lines[0])),0)
+            compare(linePage.stationIssues(reopened), 0)
+            compare(reopened.stations[1].bindings.start, "")
+            compare(reopened.stations[1].deviceId, "d2")
+            compare(reopened.stations[1].commands.start.pulseMs, 750)
+            compare(linePage.schema.bindingStates(reopened.stations[1]), ["optional","optional","optional","optional"])
+        } finally {
+            linePage.visible = false
+            linePage.lines = Qt.binding(()=>monitor.lines)
+            linePage.variableRows = Qt.binding(()=>monitor.rows)
+        }
     }
 
     function test_toast_anti_flood_dedup() {

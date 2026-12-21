@@ -12,7 +12,7 @@ Rectangle {
     required property int stationIndex
     required property string stationName
     required property string protocol
-    required property var bindings
+    required property var bindingStates
     required property var alarms
     required property bool selected
     required property bool hovered
@@ -21,7 +21,7 @@ Rectangle {
     required property bool inViewport
     signal editPoint(string role)
 
-    readonly property int boundCount: bindings.filter(Boolean).length
+    readonly property int boundCount: bindingStates.filter(s=>s==="bound").length
     readonly property bool hasAlarm: alarms.length > 0
     readonly property bool highlighted: selected || dragging || focused
     readonly property color alarmInk: alarmBadge.ink
@@ -115,14 +115,16 @@ Rectangle {
                     required property int index
                     readonly property string roleKey:["state","start","stop","reset"][index]
                     readonly property string label:["状态","启动","停止","复位"][index]
-                    readonly property bool bound:face.bindings[index]
-                    readonly property color ink:[face.theme.dark?"#50bef0":"#006b95",face.theme.okInk,face.theme.red,face.theme.amber][index]
+                    readonly property bool bound:face.bindingStates[index]==="bound"
+                    readonly property bool invalid:face.bindingStates[index]==="invalid"
+                    readonly property color ink:invalid?face.theme.amber:!bound?face.theme.muted:
+                        [face.theme.dark?"#50bef0":"#006b95",face.theme.okInk,face.theme.red,face.theme.amber][index]
                     objectName:"line"+["State","Start","Stop","Reset"][index]+"Binding"+face.stationIndex
                     Layout.fillWidth:true; Layout.preferredWidth:1; Layout.minimumWidth:0; implicitHeight:28
                     radius:5; color:Qt.alpha(ink,bound ? .13 : chipHover.hovered ? .08 : .025)
                     border.color:bound?Qt.alpha(ink,.53):"transparent"
                     DashedOutline { anchors.fill:parent; visible:!port.bound; corner:port.radius
-                        ink:chipHover.hovered?port.ink:face.theme.borderStrong }
+                        ink:port.invalid || chipHover.hovered?port.ink:face.theme.borderStrong }
                     Row {
                         anchors.centerIn:parent; spacing:3
                         Glyph { anchors.verticalCenter:parent.verticalCenter; name:["brand","start","stop","refresh"][port.index]
@@ -132,8 +134,8 @@ Rectangle {
                     }
                     Rectangle { anchors { top:parent.top; right:parent.right; margins:3 }
                         width:5; height:5; radius:2.5; color:port.bound?port.ink:"transparent"
-                        border.color:port.bound?port.ink:face.theme.amber }
-                    Accessible.role:Accessible.Button; Accessible.name:label+"点位"+(bound?"已绑定":"待绑定")+"，选择变量"
+                        border.color:port.ink }
+                    Accessible.role:Accessible.Button; Accessible.name:label+"点位"+(bound?"已绑定":invalid?"已失效":"未绑定，可选")+"，选择变量"
                     Accessible.onPressAction:face.editPoint(roleKey)
                     HoverHandler { id:chipHover; blocking:false; cursorShape:face.dragging?Qt.ClosedHandCursor:Qt.PointingHandCursor }
                     ToolTip.visible:chipHover.hovered && !face.dragging; ToolTip.delay:450; ToolTip.text:Accessible.name

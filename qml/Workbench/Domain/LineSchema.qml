@@ -21,8 +21,13 @@ QtObject {
     }
     function stationName(st) {return st?.followDeviceName ? (catalog.byDevice[st.deviceId]?.name || st.name) : st?.name}
     function variableOwner(key) { return Bindings.deviceOf(variable(key), devices) }
-    function bound(st,role) {
-        return !!Bindings.point(catalog,st?.bindings?.[role],st?.deviceId,role==="state"?"read":"write")
+    readonly property var stationRoles: ["state","start","stop","reset"]
+    function bindingStates(st) {
+        return stationRoles.map(role=>{
+            const key=st?.bindings?.[role]
+            if(!key)return "optional"
+            return Bindings.point(catalog,key,st.deviceId,role==="state"?"read":"write")?"bound":"invalid"
+        })
     }
     function variableOptions(deviceId,access) { return Bindings.choices(catalog,deviceId,access,false) }
     function kpiOptions() { return Bindings.choices(catalog,"","read",true) }
@@ -103,7 +108,7 @@ QtObject {
         if(raw.followDeviceName===undefined && raw.routeId && typeof raw.state==="object")st.followDeviceName=true
         const legacyBindings=raw.deviceId===undefined && (raw.routeId!==undefined || raw.device!==undefined)
         const bindings={},commands={}
-        for (const role of ["state","start","stop","reset"]) {
+        for (const role of stationRoles) {
             const ref=raw.bindings?.[role] ?? raw[role]
             const access=role==="state"?"read":"write"
             // Current bindings contain stable keys, including keys whose variable has since been removed.

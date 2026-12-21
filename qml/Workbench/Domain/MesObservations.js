@@ -26,11 +26,11 @@ function stationName(catalog,s){return s?.followDeviceName?(catalog.byDevice[s.d
 function controlGuide(catalog,line){
     const stations=line.stations||[]
     if(!stations.length)return {page:"lines",lineId:line.id,stationId:"",role:"",deviceId:"",message:"还没有工站，去添加"}
-    const reasons={unbound:0,missing:0,readonly:0,offline:0}
-    const firstTarget={unbound:null,missing:null,readonly:null,offline:null}
+    const reasons={missing:0,readonly:0,offline:0}
+    const firstTarget={}
     function block(st,key){
+        if(!key)return ""
         const row=Bindings.rowFor(catalog,key)
-        if(!key)return "unbound"
         if(!row || !catalog.byDevice[st.deviceId] || Bindings.deviceOf(row,catalog.devices)!==st.deviceId)return "missing"
         if(!Bindings.permits(row,"write"))return "readonly"
         return catalog.byDevice[st.deviceId].online?"":"offline"
@@ -42,7 +42,7 @@ function controlGuide(catalog,line){
             if(!firstTarget[issue])firstTarget[issue]=st
         }
     }
-    for(const [kind,page,message] of [["unbound","lines"," 站未配启动点位，去配置"],["missing","lines"," 站的启动变量已失效，去重选"],
+    for(const [kind,page,message] of [["missing","lines"," 站的启动变量已失效，去重选"],
                                        ["readonly","variables"," 站的启动变量只读，去改方向"],["offline","devices"," 站未连接，去连接设备"]])
         if(reasons[kind]){
             const st=firstTarget[kind]
@@ -50,10 +50,14 @@ function controlGuide(catalog,line){
         }
     return null
 }
+function hasStatePoint(line){
+    return !!line.stateKey || (line.stations||[]).some(s=>!!s.bindings?.state)
+}
 function commandBadge(catalog,line,holds,now,hasActiveAlarm=false,states=(line.stations||[]).map(s=>stationState(catalog,line,s,now))){
     const state=lineState(catalog,line,now,states)
     const base={run:"运行",stop:"停止",alarm:"报警",offline:"离线",unknown:"等待读取"}
     if(hasActiveAlarm || state==="alarm" || states.includes("alarm"))return "报警"
+    if(state==="unknown" && !hasStatePoint(line))return "未采集状态"
     const active=holds.filter(h=>h.lineId===line.id)
     if(!active.length && !line.stateKey && states.includes("run") && states.includes("stop"))return "部分停机"
     if(!active.length || state==="unknown" || state==="offline")return base[state]
@@ -65,7 +69,7 @@ function commandBadge(catalog,line,holds,now,hasActiveAlarm=false,states=(line.s
 function stationHint(catalog,line,station,now) {
     const owner=station.deviceId,key=station.bindings?.state
     if(!catalog.byDevice[owner]?.online)return ""
-    if(!key)return "未绑定状态点位"
+    if(!key)return ""
     const row=Bindings.point(catalog,key,owner,"read")
     if(!row)return "状态点位已失效"
     if(row.error)return "状态读取失败 · "+(row.value||"")
@@ -95,7 +99,10 @@ function parameterReadback(catalog,line,param,now){
 }
 function lineState(catalog,line,now,states) {
     if(line.stateKey)return state(catalog,line.masterDeviceId,line.stateKey,line.mapping,now)
-    const list=states || (line.stations||[]).map(s=>stationState(catalog,line,s,now))
+    const stations=line.stations||[]
+    const all=states || stations.map(s=>stationState(catalog,line,s,now))
+    const list=all.filter((_,i)=>!!stations[i].bindings?.state)
+    if(!list.length)return all.every(s=>s==="offline")?"offline":"unknown"
     if(list.includes("alarm"))return "alarm"
     if(list.every(s=>s==="offline"))return "offline"
     if(list.includes("run"))return "run"

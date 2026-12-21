@@ -5,6 +5,7 @@ import QtQuick.Window
 import Workbench.Mes as Mes
 import Workbench.Domain as Domain
 import Workbench.Theme as Style
+import "../qml/Workbench/Domain/MesObservations.js" as Observations
 
 TestCase {
     id:test
@@ -44,6 +45,79 @@ TestCase {
         flow.activeWorkspace=true;flow.observe(Date.now())
     }
     function cleanup(){flow.activeWorkspace=false}
+    function test_optional_commands_by_station() {
+        const lines=clone(flow.lines),line=lines[0]
+        line.stations[0].bindings={state:"As",start:"Aa",stop:"Ab"}
+        line.stations[1].bindings={reset:"Br"}
+        flow.lines=lines
+        compare(Observations.lineState(flow.catalog,line,Date.now()),"stop")
+        compare(flow.targets("L","","start").map(t=>t.stationId),["A"])
+        compare(flow.targets("L","B","start").length,0)
+        verify(flow.execute("L","B","start",true).length>0)
+        compare(sent.length,0)
+        for(const [command,key] of [["start","Aa"],["stop","Ab"],["reset","Br"]]){
+            const results=[]
+            compare(flow.execute("L","",command,true,null,null,(group,items)=>results.push(items)),"")
+            compare(sent.length,1)
+            const write=sent.shift()
+            compare(write.key,key)
+            write.receipt("")
+            compare(flow.lastOutcome.total,1)
+            compare(flow.lastOutcome.success,1)
+            compare(results[0].map(item=>item.variableId),[key])
+        }
+        compare(flow.holds.length,0)
+        compare(connected.length,0)
+        compare(flow.targets("L","","","10","speed").length,2)
+    }
+    function test_monitor_only_and_invalid_points() {
+        const lines=clone(flow.lines),line=lines[0]
+        line.stations[0].bindings={}
+        line.stations[1].bindings={state:"",start:"",stop:"",reset:""}
+        flow.lines=lines
+        compare(Observations.commandBadge(flow.catalog,line,[],Date.now()),"未采集状态")
+        compare(Observations.controlGuide(flow.catalog,line),null)
+        for(const cmd of ["start","stop","reset"]){
+            compare(flow.targets("L","",cmd).length,0)
+            verify(flow.execute("L","",cmd,true).length>0)
+        }
+        compare(sent.length,0)
+        compare(flow.pendingGroups,0)
+        const broken=clone(lines)
+        broken[0].stations[0].bindings.start="Aa"
+        broken[0].stations[1].bindings.start="deleted"
+        flow.lines=broken
+        compare(flow.execute("L","","start",true),"")
+        compare(sent.length,1)
+        compare(flow.holds.length,0)
+        sent[0].receipt("")
+        compare(flow.lastOutcome.total,2)
+        compare(flow.lastOutcome.success,1)
+        verify(flow.lastOutcome.details.join("").includes("失效"))
+    }
+    function test_line_stop_supersedes_start_only_station() {
+        const lines=clone(flow.lines)
+        lines[0].stations[0].bindings.stop=""
+        lines[0].stations[1].bindings.start=""
+        flow.lines=lines
+        const devices=clone(flow.devices)
+        devices[0].online=false
+        flow.devices=devices
+        compare(flow.execute("L","","start",true),"")
+        compare(connected,["A"])
+        compare(flow.holds.map(h=>h.stationId+" "+h.command),["A start"])
+        compare(flow.execute("L","","stop",false),"")
+        compare(flow.holds.map(h=>h.stationId+" "+h.command),["B stop"])
+        compare(sent.length,1)
+        compare(sent[0].key,"Bb")
+        sent[0].receipt("")
+        flow.devices=devices.map(d=>Object.assign({},d,{online:true}))
+        flow.service(Date.now())
+        compare(flow.pendingGroups,0)
+        compare(sent.length,1)
+        compare(flow.lastOutcome.total,1)
+        compare(flow.lastOutcome.success,1)
+    }
     function test_legacy_reference_does_not_affect_alarm() {
         const lines=clone(flow.lines)
         lines[0].stations[1].relatedKeys=["Bp"];flow.lines=lines

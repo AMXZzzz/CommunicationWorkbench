@@ -149,13 +149,14 @@ QtObject {
         if(removed.length)notify((lineBy(lineId)?.name||lineId)+" · 已撤销保持","INF")
     }
     function signature(device,row){return Bindings.signalSignature(device,row)}
+    function stationIdentity(lineId,stationId){return JSON.stringify([lineId,stationId])}
     function target(line,station,command,value,param) {
         const owner=station?station.deviceId:line.masterDeviceId
         const key=param?(station?station.paramBindings?.[param.id]:param.variableKey):station.bindings?.[command]
         const row=Bindings.point(catalog,key,owner,"write"),dev=catalog.byDevice[owner]
         const config=param?null:station.commands?.[command]
         const stateKey=station?.bindings?.state
-        return {lineId:line.id,stationId:station?.id||"",identity:JSON.stringify([line.id,station?.id||""]),name:Observations.stationName(catalog,station)||"线主控",
+        return {lineId:line.id,stationId:station?.id||"",identity:stationIdentity(line.id,station?.id||""),name:Observations.stationName(catalog,station)||"线主控",
             owner:owner,key:key||"",wire:signature(dev,row),command:command,paramId:param?.id||"",value:param?String(value):String(config?.value??"1"),
             pulseMs:config?.mode==="pulse"?Math.max(1,Number(config.pulseMs)||300):0,
             stateWire:param?"":signature(dev,Bindings.point(catalog,stateKey,owner,"read")),
@@ -182,7 +183,8 @@ QtObject {
             if(p.variableKey)result.unshift(target(l,null,"",value,p))
             return result
         }
-        return (l.stations||[]).filter(s=>!stationId || stationId===s.id).map(s=>target(l,s,command))
+        // Empty means this station does not participate. Keep broken references visible in the result.
+        return (l.stations||[]).filter(s=>(!stationId || stationId===s.id) && s.bindings?.[command]).map(s=>target(l,s,command))
     }
     function canIssue(station,command) {
         const device=catalog.byDevice[station.deviceId]
@@ -196,25 +198,26 @@ QtObject {
         if (!station?.deviceId) return "该工站未绑定设备，请在产线配置选择设备"
         const device = catalog.byDevice[station.deviceId]
         if (!device) return "绑定的设备已被删除，请在产线配置重新绑定"
-        if (!device.online && !requestConnection) return "设备离线，请先在设备管理连接「" + device.name + "」"
         const key = station.bindings?.[command]
         const verb = labels[command] || command
-        if (!key) return "未绑定「" + verb + "」点位，请去产线配置绑定"
+        if (!key) return "该工站不参与「" + verb + "」"
+        if (!device.online && !requestConnection) return "设备离线，请先在设备管理连接「" + device.name + "」"
         const row = Bindings.rowFor(catalog, key)
-        if (!row) return "绑定的「" + verb + "」变量已移除，请在产线配置重选"
+        if (!row || Bindings.deviceOf(row,catalog.devices)!==station.deviceId) return "绑定的「" + verb + "」变量已失效，请在产线配置重选"
         if (!Bindings.permits(row, "write")) return "「" + row.name + "」为只读变量，无法下发" + verb
         return ""
     }
     function lineDisabledReason(line, command) {
         if (!activeWorkspace) return "请先进入现场工程"
         if (command !== "stop" && pendingGroups > 0) return "上一批指令正在执行中，请稍候"
-        const list = line?.stations || []
-        if (!list.length) return "当前产线尚未添加工站"
-        if (list.some(s => canIssue(s, command))) return ""
+        if (!line?.stations?.length) return "当前产线尚未添加工站"
+        const list = line.stations.filter(s=>s.bindings?.[command])
         const verb = labels[command] || command
+        if (!list.length) return "本线没有工站参与「" + verb + "」"
+        if (list.some(s => canIssue(s, command))) return ""
         const anyBound = list.some(s => !!Bindings.point(catalog, s.bindings?.[command], s.deviceId, "write"))
-        if (!anyBound) return "没有工站绑定可写的「" + verb + "」点位，请去产线配置绑定"
-        return "全部工站设备离线，请先在设备管理连接设备"
+        if (!anyBound) return "已绑定的「" + verb + "」点位不可写或已失效，请检查产线配置"
+        return "参与「" + verb + "」的工站设备离线，请先在设备管理连接设备"
     }
     function pendingReset(lineId,stationId){
         return activeAlarms.some(a=>a.lineId===lineId && (!stationId || !a.stationId || a.stationId===stationId) && !a.ackedAt)
@@ -236,7 +239,7 @@ QtObject {
         return resetBlockReason(lineId,stationId)
     }
     function targetDescription(t){
-        if(!t.wire)return t.name+" · 跳过（未绑定可写点位）"
+        if(!t.wire)return t.name+(t.key?" · 变量不可写或绑定已失效":" · 跳过（未绑定可写点位）")
         const point=Bindings.rowFor(catalog,t.key)
         const connect=!catalog.byDevice[t.owner]?.online && requestConnection ? "（先连接设备）" : ""
         return t.name+connect+" · "+point.name+" ["+point.address+"]  写入 "+t.value+(t.pulseMs?"，"+t.pulseMs+" ms 后回零":"")
@@ -251,9 +254,13 @@ QtObject {
             const reason=resetReview(lineId,stationId,alarmScope)
             if(reason)return reason
         } else observe(Date.now())
-        const list=targets(lineId,stationId,command),serial=++sequence
+        const list=targets(lineId,stationId,command)
         if(!list.length)return "没有可下发的工站"
-        const scope=new Set(list.map(t=>t.identity)),next=holds.filter(h=>!scope.has(h.identity))
+        // Supersede pending commands across the original scope even for start-only stations on a line stop.
+        const serial=++sequence
+        const scope=(lineBy(lineId).stations||[]).filter(s=>!stationId || s.id===stationId)
+        for(const s of scope)intents.delete(stationIdentity(lineId,s.id))
+        const next=holds.filter(h=>h.lineId!==lineId || (stationId && h.stationId!==stationId))
         for(const t of list){
             t.actor=actor;t.intent=serial;intents.set(t.identity,serial)
             if(command==="reset" || !t.wire || !t.stateWire)continue

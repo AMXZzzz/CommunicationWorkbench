@@ -15,11 +15,14 @@ GridLayout {
     readonly property var workflow:monitor.workflow
     readonly property var clock:monitor.clocks[line.id]
     readonly property var guide:Observations.controlGuide(workflow.catalog,line)
+    readonly property bool showGuide:monitor.canConfigure && !!guide
+    readonly property var commands:Object.keys(workflow.labels).filter(key=>(line.stations||[]).some(s=>!!s.bindings?.[key]))
     readonly property var holds:workflow.holds.filter(h=>h.lineId===line.id)
     columns:width>=770?2:1;columnSpacing:10;rowSpacing:6
     Flow {
         id:metrics;Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;Layout.preferredHeight:implicitHeight;spacing:7
         Rectangle {
+            visible:Observations.hasStatePoint(strip.line)
             width:Math.min(implicitWidth,metrics.width);implicitWidth:timeRow.implicitWidth+16;height:28;radius:5;color:strip.theme.recessed;border.color:strip.theme.line
             Row {
                 id:timeRow;anchors.centerIn:parent;spacing:5
@@ -54,10 +57,13 @@ GridLayout {
     }
     Flow {
         id:actions
-        Layout.fillWidth:strip.columns===1;Layout.preferredWidth:Math.min(strip.width,(config.visible?config.width+6:0)+3*82+12)
+        visible:strip.showGuide || strip.commands.length>0
+        Layout.fillWidth:strip.columns===1
+        Layout.preferredWidth:Math.min(strip.width, (strip.showGuide?config.width:0)+strip.commands.length*82
+            +Math.max(0,strip.commands.length-(strip.showGuide?0:1))*spacing)
         Layout.preferredHeight:implicitHeight;Layout.minimumWidth:0;Layout.alignment:Qt.AlignRight;spacing:6
         AbstractButton {
-            id:config;objectName:"fieldControlGuide";visible:strip.monitor.canConfigure && !!strip.guide;hoverEnabled:true
+            id:config;objectName:"fieldControlGuide";visible:strip.showGuide;hoverEnabled:true
             text:strip.guide?.message||"";Accessible.name:text
             implicitWidth:hint.implicitWidth+30;width:Math.min(implicitWidth,strip.width,225);height:30
             background:Rectangle {radius:strip.theme.buttonRadius;color:Qt.alpha(strip.theme.amber,config.hovered ? .13 : .07)
@@ -69,7 +75,7 @@ GridLayout {
             }
             onClicked:strip.monitor.followGuide(strip.guide)
         }
-        Repeater {model:["start","stop","reset"]
+        Repeater {model:strip.commands
             delegate:DisabledTipHost {
                 id:lineCmdSlot
                 required property string modelData

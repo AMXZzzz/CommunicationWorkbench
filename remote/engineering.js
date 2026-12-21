@@ -66,16 +66,15 @@ function soloMonitorForm(line,original){
   if(original)fields.push(button("移除离散设备",()=>{D.close();dialog("解除本线设备卡绑定",[node("p",line.name+" · "+(draft.name||draft.deviceId))],()=>save(true),"确认移除")}));
   dialog(original?"编辑离散设备":"添加离散设备",fields,()=>save(false));
 }
+function matchesPoint(v,device,write) {
+  return v && (!device || device === v.deviceId) && v.kind !== "自由协议" &&
+    (write ? v.access !== "RO" : v.access !== "WO");
+}
 function pointOptions(device, write = false) {
   return [
     ["", "未绑定"],
     ...state.config.variables
-      .filter(
-        (v) =>
-          (!device || device === v.deviceId) &&
-          v.kind !== "自由协议" &&
-          (write ? v.access !== "RO" : v.access !== "WO"),
-      )
+      .filter(v=>matchesPoint(v,device,write))
       .map((v) => [
         v.key,
         v.name + " · " + v.address + " · " + v.kind + " · " + v.key,
@@ -95,7 +94,7 @@ function bindField(parent, record, key, label, choices, onChange) {
   return input;
 }
 function stateMapping(parent, mapping) {
-  ["RUN 对应值", "STOP 对应值", "ALARM 对应值"].forEach((label, i) =>
+  ["运行对应值", "停止对应值", "报警对应值"].forEach((label, i) =>
     bindField(parent, mapping, i, label),
   );
 }
@@ -143,22 +142,27 @@ function lineForm(original,initialSection="stations",focusId="") {
   );
   const [nl, name] = field("产线名称", line.name);
   const [dl, owner] = field("线主控设备", line.masterDeviceId, [
-    ["", "未选择"],
+    ["", "不绑定"],
     ...deviceOptions(),
   ]);
   const master = node("div");
   const drawMaster = () => {
     master.replaceChildren();
-    bindField(
-      master,
-      line,
-      "stateKey",
-      "整线状态点位",
-      line.masterDeviceId
-        ? pointOptions(line.masterDeviceId)
-        : [["", "未绑定"]],
-    );
-    stateMapping(master, line.mapping);
+    const reporting = (line.stations || []).filter(s=>s.bindings?.state);
+    const aggregate = reporting.length ? "由 " + reporting.length + " 个工站汇总" : "不采集";
+    if (line.masterDeviceId || line.stateKey) {
+      const options = line.masterDeviceId ? pointOptions(line.masterDeviceId) : [];
+      options[0] = ["", aggregate];
+      if (line.stateKey && !options.some(([id])=>id===line.stateKey))
+        options.push([line.stateKey, "失效引用 · " + line.stateKey]);
+      bindField(master, line, "stateKey", "整线状态", options, drawMaster);
+    } else {
+      master.append(node("p","整线状态 · " + aggregate, "muted"));
+    }
+    if (line.stateKey || reporting.some(s=>s.useLineMapping!==false)) {
+      master.append(node("strong","默认状态映射"));
+      stateMapping(master, line.mapping);
+    }
   };
   const tabs = node("div", null, "actions"),
     body = node("div");
@@ -170,6 +174,7 @@ function lineForm(original,initialSection="stations",focusId="") {
     rules: "产线报警",
   };
   const build = () => {
+    drawMaster();
     body.replaceChildren();
     for (const tab of tabs.children)
       tab.setAttribute("aria-current", String(tab.dataset.group === selected));
@@ -215,24 +220,6 @@ function lineForm(original,initialSection="stations",focusId="") {
           "监控卡显示点位",
           item.deviceId ? pointOptions(item.deviceId) : [["", "未绑定"]],
         );
-        const [ml, mode] = field(
-          "状态映射",
-          item.useLineMapping === false ? "station" : "line",
-          [
-            ["line", "采用整线设置"],
-            ["station", "单独设置"],
-          ],
-        );
-        mode.onchange = () => {
-          item.useLineMapping = mode.value === "line";
-          build();
-        };
-        row.append(ml);
-        if (item.useLineMapping === false)
-          stateMapping(
-            row,
-            (item.mapping ||= (line.mapping || ["1", "0", "2"]).slice()),
-          );
         const rulesGroup = node("fieldset", null, "alarm-rules");
         rulesGroup.append(node("legend", "工站报警规则"), node("p", "触发变量满足设定条件时生成报警。"));
         item.rules ||= [];
@@ -268,15 +255,33 @@ function lineForm(original,initialSection="stations",focusId="") {
           reset: "复位",
         };
         for (const [role, label] of Object.entries(roles)) {
-          edit(
-            item.bindings,
-            role,
-            label + "点位",
-            item.deviceId
-              ? pointOptions(item.deviceId, role !== "state")
-              : [["", "未绑定"]],
-          );
-          if (role !== "state") {
+          const options = item.deviceId ? pointOptions(item.deviceId, role !== "state") : [];
+          options[0] = ["", "不绑定"];
+          const key = item.bindings[role];
+          if (key && !options.some(([id]) => id === key))
+            options.push([key, "失效引用 · " + key]);
+          edit(item.bindings, role, label + "点位（可选）", options, build);
+          if (!key) continue;
+          if (role === "state") {
+            const [ml, mode] = field(
+              "状态映射",
+              item.useLineMapping === false ? "station" : "line",
+              [
+                ["line", "采用整线设置"],
+                ["station", "单独设置"],
+              ],
+            );
+            mode.onchange = () => {
+              item.useLineMapping = mode.value === "line";
+              build();
+            };
+            row.append(ml);
+            if (item.useLineMapping === false)
+              stateMapping(
+                row,
+                (item.mapping ||= (line.mapping || ["1", "0", "2"]).slice()),
+              );
+          } else {
             const cmd = item.commands[role] || {
               value: "1",
               mode: "pulse",
@@ -337,14 +342,9 @@ function lineForm(original,initialSection="stations",focusId="") {
         precision.max = 4;
         precision.oninput = () => (item.precision = Number(precision.value));
         row.append(label);
-        edit(
-          item,
-          "variableKey",
-          "线主控写入点",
-          line.masterDeviceId
-            ? pointOptions(line.masterDeviceId, true)
-            : [["", "未绑定"]],
-        );
+        if (line.masterDeviceId || item.variableKey)
+          edit(item,"variableKey","线主控写入点（可选）",line.masterDeviceId
+            ? pointOptions(line.masterDeviceId, true) : [["", "不绑定"]]);
       } else {
         ruleFields(row, item, line.masterDeviceId);
       }
@@ -427,10 +427,8 @@ function lineForm(original,initialSection="stations",focusId="") {
     line.stateKey = "";
     for (const rule of line.rules || []) rule.variableKey = "";
     for (const p of line.params || []) p.variableKey = "";
-    drawMaster();
     build();
   };
-  drawMaster();
   build();
   dialog(
     original ? "编辑产线" : "新建产线",
@@ -655,12 +653,13 @@ function linePage() {
     return;
   }
   const devices=new Map(state.config.devices.map(d=>[d.id,d]));
+  const points=new Map(state.config.variables.map(p=>[p.key,p]));
   const stations=v.stations||[];
   const master=devices.get(v.masterDeviceId);
   const topology=node("article",null,"topology");
   const strip=node("div",null,"flow-strip");
   topology.append(actions(node("h3","工艺拓扑"),node("small","拖动工站卡片排序 · 点击编辑点位")),
-    node("div","整线　"+v.name+"　·　线主控 "+(master?.name||"未选择")+"　·　"+(v.params||[]).length+" 个可下发参数","master"),strip);
+    node("div","整线　"+v.name+"　·　线主控 "+(master?.name||(v.masterDeviceId?"已失效":"不绑定"))+"　·　"+(v.params||[]).length+" 个可下发参数","master"),strip);
   for(const [i,s] of stations.entries()){
     const dev=devices.get(s.deviceId);
     const b=styledButton("",()=>lineForm(v,"stations",s.id),"station config-station");
@@ -678,9 +677,10 @@ function linePage() {
     };
     const tags=actions();
     for(const [key,label] of Object.entries({state:"态",start:"启",stop:"停",reset:"复"})){
-      const bound=!!s.bindings?.[key];
-      const tag=node("span",label,bound?"run":"stop");
-      tag.title=bound?"已绑定":"未绑定";tags.append(tag);
+      const point=s.bindings?.[key];
+      const valid=point && dev && matchesPoint(points.get(point),s.deviceId,key!=="state");
+      const tag=node("span",label,!point?"muted":valid?"run":"stop");
+      tag.title=!point?"未绑定，可选":valid?"已绑定":"绑定已失效";tags.append(tag);
     }
     b.append(actions(node("b","⠿ "+String(i+1).padStart(2,"0"),"mono"),node("small",(s.rules||[]).length+" 条规则")),
       node("strong",s.followDeviceName?dev?.name||s.name:s.name),node("small",dev?.protocol||"未绑定设备","mono"),tags);

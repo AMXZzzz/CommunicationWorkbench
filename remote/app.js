@@ -15,7 +15,7 @@ let page = Object.hasOwn(tabs, location.hash.slice(1))
   state,
   csrf = "",
   search = "",
-  busy = false,
+  pendingRefresh = null,
   serial = 0;
 let incomingTemplate = new URLSearchParams(location.search).get("template");
 let variableRoute="", variableView="", deviceStatus="", logLevel="", logCategory="", frozenLog=null, frozenAt=0;
@@ -133,9 +133,19 @@ async function api(path, body, resume=true, etag="") {
   return reply;
 }
 async function refresh(force=false) {
-  if (!csrf || busy) return;
+  // Periodic polls can skip a tick. A save must wait for a fresh snapshot before closing the editor.
+  if (!force && pendingRefresh) return;
+  while (pendingRefresh) await pendingRefresh;
+  if (!csrf) return;
   if (!force && CSS.supports("selector(select:open)") && document.querySelector("#content select:open")) return;
-  busy = true;
+  pendingRefresh = readSnapshot(force);
+  try {
+    await pendingRefresh;
+  } finally {
+    pendingRefresh = null;
+  }
+}
+async function readSnapshot(force) {
   const seq = serial;
   try {
     const query = rawVar ? "?raw=" + encodeURIComponent(rawVar) : page==="settings" ? "?settings=1" : "";
@@ -180,8 +190,6 @@ async function refresh(force=false) {
     } else {
       say(e.message);
     }
-  } finally {
-    busy = false;
   }
 }
 async function act(kind, args = {}, revision = state.revision) {
@@ -937,7 +945,7 @@ function lineMonitorExtras(article, line) {
   const mes = state.mes;
   if (!mes) return;
   const dt = mes.downtime?.[line.id];
-  if (dt)
+  if (dt && (line.stateKey || line.stations?.some(s=>s.bindings?.state)))
     article.append(
       node(
         "p",
@@ -1096,18 +1104,23 @@ function mesPage() {
       const id = station?.id || "";
       const group = actions();
       for (const [command, label] of Object.entries({start:"启动",stop:"停止",reset:"复位"})) {
+        const participants=(station?[station]:stations).filter(s=>s.bindings?.[command]);
+        if (!participants.length) continue;
         const b = button(label, () => {
           if (command === "reset") return confirmReset(line.id,id);
           const args = {line:line.id, station:id, command};
           if (command === "stop") return act("command",args);
           confirmAction(line.name+" · "+(target?.name || "整线"),
-            "启动 · "+(target?.name || stations.map(s=>s.name).join("、"))+" · 每 5 秒核对已绑定的工站状态，可撤销保持。",
+            "启动 · "+participants.map(s=>live?.stations?.[s.id]?.name||s.name).join("、")+
+              (participants.some(s=>s.bindings?.state)?" · 每 5 秒核对已绑定的工站状态，可撤销保持。":""),
             "command",args);
         });
+        b.dataset.command = command;
         b.title = target?.commandHints?.[command] || "";
         b.disabled = !!b.title;
         group.append(b);
       }
+      if (station && !group.childElementCount) group.append(node("small","仅监测","muted"));
       return group;
     }
     const status=observations?.state||"unknown";
@@ -1149,7 +1162,8 @@ function mesPage() {
       if(faults.length)title.append(styledButton(faults.length+" 警",openAlarms,"alarm-trigger"));
       const reading=s.valueKey?mesReading(snap,s.valueKey,s.deviceId):"";
       const point=snap.config.variables.find(v=>v.key===s.valueKey && v.deviceId===s.deviceId);
-      const data=actions(badge(labels[status],status),node("small",view?.hint||faults[0]?.name||(reading?reading+" "+(point?.unit||""):"")));
+      const stateLabel=view && status==="unknown" && !s.bindings?.state?"在线":labels[status];
+      const data=actions(badge(stateLabel,status),node("small",view?.hint||faults[0]?.name||(reading?reading+" "+(point?.unit||""):"")));
       const group=cmds(s);group.className="actions commands";
       const info=node("small",device?[device.name===s.name?"":device.name,device.protocol].filter(Boolean).join(" · "):"未绑定设备","mono");
       info.title=device?.endpoint||"";

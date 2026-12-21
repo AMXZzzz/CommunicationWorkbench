@@ -37,11 +37,11 @@ ColumnLayout {
     component Field: VarInput {theme:editor.theme;Layout.minimumWidth:35;Layout.fillWidth:true}
     component Label: BenchText {theme:editor.theme}
     RowLayout {
-        Layout.fillWidth:true
-        Label {Layout.fillWidth:true;text:"产线 KPI";font.bold:true}
-        Btn {objectName:"addKpi";text:"＋ 添加指标";onClicked:editor.addMetric()}
+        Layout.fillWidth:true;spacing:9
+        Label {text:"产线 KPI";font.pixelSize:13;font.weight:Font.DemiBold}
+        Label {Layout.fillWidth:true;secondary:true;font.pixelSize:12;text:editor.metrics.length?editor.metrics.length+" 项 · 监控显示":"监控显示"}
+        Btn {objectName:"addKpi";implicitHeight:30;pad:9;text:"＋ 添加指标";onClicked:editor.addMetric()}
     }
-    Label {visible:editor.metrics.length===0;secondary:true;text:"尚未配置指标"}
     Repeater {
         id:groups
         model:editor.metrics.length

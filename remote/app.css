@@ -553,10 +553,10 @@ dialog:has(article,textarea.json) {width:min(850px,95vw)}
 .hold,.outcome {padding:10px 14px;background:var(--amberSoft);color:var(--amber);margin:0 0 12px;gap:12px;border-radius:var(--radius)}
 .hold button {margin-left:auto}
 .outcome {color:var(--ink);background:var(--elevated)}
-.commands {display:grid;grid-template-columns:repeat(3,1fr)}
-.commands button:nth-child(1){color:var(--okInk)}
-.commands button:nth-child(2){color:var(--red)}
-.commands button:nth-child(3){color:var(--amber)}
+.commands {display:grid;grid-auto-flow:column;grid-auto-columns:1fr;text-align:center}
+.commands button[data-command=start]{color:var(--okInk)}
+.commands button[data-command=stop]{color:var(--red)}
+.commands button[data-command=reset]{color:var(--amber)}
 .commands button {border-color:color-mix(in srgb,currentColor 45%,transparent);font-weight:600;min-height:28px}
 .commands button:hover:enabled {background:color-mix(in srgb,currentColor 13%,transparent)}
 .flow-strip {display:flex;align-items:stretch;gap:24px;overflow:auto;padding:4px 14px 13px}
@@ -582,7 +582,7 @@ dialog:has(article,textarea.json) {width:min(850px,95vw)}
 .config-station {align-items:stretch;text-align:left;cursor:grab;flex-basis:175px;white-space:normal}
 .config-station>strong {font-size:15px}
 .config-station .actions span {padding:1px 4px;border:1px solid;border-radius:4px}
-.config-station .actions .stop {border-style:dashed}
+.config-station .actions .muted {border-style:dashed}
 .flow-strip .add-card {min-height:115px;min-width:128px}
 
 @media (max-width:1080px){

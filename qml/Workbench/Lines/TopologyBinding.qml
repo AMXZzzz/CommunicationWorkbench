@@ -10,6 +10,7 @@ Item {
     required property var theme
     required property string label
     required property bool bound
+    property bool invalid: false
     property string hint: ""
     implicitWidth: content.implicitWidth
     implicitHeight: Math.max(18, content.implicitHeight)
@@ -24,7 +25,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: 10; height: 10; radius: 5
             color: indicator.bound ? indicator.theme.okInk : "transparent"
-            border.color: indicator.bound ? indicator.theme.okInk : indicator.theme.amber
+            border.color: indicator.bound ? indicator.theme.okInk : indicator.invalid ? indicator.theme.amber : indicator.theme.muted
             Shape {
                 anchors.fill: parent; visible: indicator.bound
                 ShapePath {

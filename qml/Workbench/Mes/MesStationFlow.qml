@@ -55,7 +55,8 @@ Flickable {
                 readonly property string stationName:Observations.stationName(track.monitor.catalog,modelData) || device?.name || ""
                 readonly property string operatingState:track.states[index] || "unknown"
                 readonly property color stateInk:track.monitor.stateColor(operatingState)
-                readonly property string code:({run:"运行中",stop:"已停止",alarm:"报警",offline:"离线",unknown:"状态未知"})[operatingState]
+                readonly property string code:({run:"运行中",stop:"已停止",alarm:"报警",offline:"离线",unknown:modelData.bindings?.state?"状态未知":"在线"})[operatingState]
+                readonly property var commands:Object.keys(track.monitor.workflow.labels).filter(key=>!!modelData.bindings?.[key])
                 readonly property string hint:Observations.stationHint(track.monitor.catalog,track.line,modelData,track.monitor.sampleAt)
                 readonly property var point:Bindings.point(track.monitor.catalog,modelData.valueKey,modelData.deviceId,"read")
                 readonly property string reading:track.monitor.liveValue(modelData.valueKey,modelData.deviceId)
@@ -163,7 +164,7 @@ Flickable {
                         text:readout.hasAlarm ? card.alarms[0].name || "活动报警"
                             : !card.device ? "未绑定设备" : card.operatingState==="offline" ? "设备未连接"
                             : readout.hasValue ? card.point?.name || card.point?.address || "实时读数"
-                            : card.hint || (card.modelData.valueKey ? (card.point?"暂未取得读数":"主显变量已失效") : "未配置主显变量")
+                            : card.hint || (card.modelData.valueKey ? (card.point?"暂未取得读数":"主显变量已失效") : "—")
                         font.bold:readout.hasAlarm;color:readout.hasAlarm?badge.ink:track.theme.muted
                         TapHandler {enabled:readout.hasAlarm;cursorShape:Qt.PointingHandCursor;onTapped:badge.activated()}
                         HoverHandler {id:detailHover;blocking:false}
@@ -196,7 +197,12 @@ Flickable {
                     Rectangle {width:parent.width;height:1;color:track.theme.line}
                     RowLayout {
                         anchors.fill:parent;anchors.leftMargin:11;anchors.rightMargin:11;spacing:6
-                        Repeater {model:["start","stop","reset"]
+                        BenchText {
+                            objectName:"fieldMonitorOnly_"+card.modelData.id
+                            visible:!card.commands.length;Layout.fillWidth:true;horizontalAlignment:Text.AlignHCenter
+                            theme:track.theme;secondary:true;text:"仅监测"
+                        }
+                        Repeater {model:card.commands
                             delegate:DisabledTipHost {
                                 id:cmdSlot
                                 required property string modelData

@@ -95,8 +95,10 @@ Item {
         working=drafts;baselines=bases
     }
     function alterOwner(change){const id=selectedStationId;alter(l=>change(id?l.stations.find(s=>s.id===id):l))}
-    function missing(s){return ["state","start","stop","reset"].filter(k=>!dataModel.bound(s,k)).length}
-    function stationMissing(l){return l.stations.reduce((n,s)=>n+missing(s),0)}
+    function stationIssues(line){
+        return line.stations.reduce((count,s)=>count+(!dataModel.catalog.byDevice[s.deviceId]
+            ? 1 : dataModel.bindingStates(s).filter(state=>state==="invalid").length),0)
+    }
     function countRules(l){return l.rules.length+l.stations.reduce((n,s)=>n+s.rules.length,0)}
     function deviceLabel(id){
         const device=dataModel.catalog.byDevice[id]
@@ -109,7 +111,7 @@ Item {
                 properties.openPoint(role)
         })
     }
-    // Precision jump from MES monitor ("2 站未配启动点位，去配置 →"): land directly on line, station, and role.
+    // Jump to the invalid binding reported by the MES monitor.
     function focusMissingPoint(lineId, stationId, role) {
         const lineIdx = lineId ? lines.findIndex(l => l.id === lineId) : selectedLine
         if (lineIdx >= 0 && lineIdx !== selectedLine) changeLine(lineIdx)
@@ -270,13 +272,13 @@ Item {
                         delegate:AbstractButton{
                             id:lineRow;required property int index
                             readonly property var row:page.working[page.lines[index]?.id||"legacy-line-"+index] || (page.lines[index]?page.schema.normalize(page.lines[index],index):null)
-                            readonly property int gaps:row?page.stationMissing(row):0
+                            readonly property int issues:row?page.stationIssues(row):0
                             objectName:"lineSelect"+index;width:rail.width;height:63;onClicked:page.changeLine(index)
                             background:Rectangle{color:page.selectedLine===lineRow.index?page.theme.accentSoft:lineRow.hovered?page.theme.elevated:"transparent";Rectangle{visible:page.selectedLine===lineRow.index;width:3;height:parent.height;color:page.theme.accent}Rectangle{anchors.bottom:parent.bottom;width:parent.width;height:1;color:page.theme.line}}
                             contentItem:ColumnLayout{
                                 anchors.fill:parent;anchors.leftMargin:12;anchors.rightMargin:9;anchors.topMargin:6;anchors.bottomMargin:6;spacing:2
                                 RowLayout{Layout.fillWidth:true;Txt{Layout.fillWidth:true;text:lineRow.row?.name||"";font.weight:Font.DemiBold}
-                                    Badge{label:lineRow.gaps?lineRow.gaps+" 未选":lineRow.row?.stations.length?"完整":"空线";shade:lineRow.gaps?page.theme.amber:page.theme.okInk}}
+                                    Badge{visible:lineRow.issues>0 || !lineRow.row?.stations.length;label:lineRow.issues?lineRow.issues+" 处待检查":"空线";shade:lineRow.issues?page.theme.amber:page.theme.muted}}
                                 Small{Layout.fillWidth:true;text:lineRow.row?lineRow.row.stations.length+" 工站 · "+lineRow.row.solos.length+" 离散 · "+page.countRules(lineRow.row)+" 条报警":""}
                             }
                         }
@@ -314,14 +316,15 @@ Item {
                                 Small {visible:topologyHeading.width>=500;text:"拖动卡片排序";font.pixelSize:12}
                                 Item {Layout.fillWidth:true}
                                 TopologyBinding {theme:page.theme;label:"已绑定";bound:true}
-                                TopologyBinding {theme:page.theme;label:"待绑定";bound:false}
+                                TopologyBinding {theme:page.theme;label:"未绑定（可选）";bound:false}
+                                TopologyBinding {theme:page.theme;label:"失效";bound:false;invalid:true;visible:topologyHeading.width>=410}
                                 Rectangle {visible:topologyHeading.width>=410;implicitWidth:1;implicitHeight:12;color:page.theme.line}
                                 Small {visible:topologyHeading.width>=410;text:"静态预览";font.pixelSize:11}
                             }
                             AbstractButton{
                                 id:whole;objectName:"lineGeneral";Layout.fillWidth:true;implicitHeight:40;hoverEnabled:true
                                 readonly property bool chosen:!page.station
-                                readonly property string master:page.schema.deviceName(page.active.masterDeviceId)||"未选择"
+                                readonly property string master:page.schema.deviceName(page.active.masterDeviceId)||"不绑定"
                                 Accessible.name:"整线 "+page.active.name
                                 Accessible.description:"线主控 "+master+"，"+page.active.params.length+" 个可下发参数，"+page.active.rules.length+" 条产线报警规则"
                                 onClicked:page.selectedStationId=""

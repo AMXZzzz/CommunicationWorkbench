@@ -200,7 +200,7 @@ Item {
                     onActiveFocusChanged: if(activeFocus && !cardInput.pressed && !topology.sorting)topology.reveal(index)
                     Accessible.role: Accessible.Button
                     Accessible.name: topology.page.schema.stationName(st)
-                    Accessible.description: "第 " + (index + 1) + " 站，已绑定 " + face.boundCount + "/4 点位。"
+                    Accessible.description: "第 " + (index + 1) + " 站，已绑定 " + face.boundCount + " 个点位。"
                         + (face.hasAlarm ? "活动报警 " + face.alarms.map(a=>a.name).join("、") + "。" : "")
                         + "点击选择，拖动卡片或按左右方向键排序"
                     Accessible.onPressAction: topology.page.selectedStationId = card.st.id
@@ -286,7 +286,7 @@ Item {
                         stationIndex: card.index
                         stationName: topology.page.schema.stationName(card.st) || ""
                         protocol: topology.page.deviceLabel(card.st.deviceId)
-                        bindings: ["state","start","stop","reset"].map(role => topology.page.schema.bound(card.st,role))
+                        bindingStates: topology.page.schema.bindingStates(card.st)
                         alarms: (topology.alarmsByStation.get(card.st.id) || []).filter(a => a.deviceId === card.st.deviceId)
                         selected: card.chosen; focused: card.activeFocus; hovered: cardInput.containsMouse
                         dragging: card.dragging; inViewport: card.inViewport
