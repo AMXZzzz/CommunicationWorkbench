@@ -81,14 +81,14 @@
       "deviceId": "plc-1",
       "key": "plc-1-start",
       "name": "开始调宽",
-      "address": "400004",
-      "kind": "Int16",
+      "address": "000001",
+      "kind": "Bool",
       "access": "RW",
       "poll": true,
       "interval": 250,
       "decimals": 0,
       "unit": "",
-      "note": "调宽期间保持 1，到位后复位"
+      "note": "调宽期间保持 ON (1)，到位后复位 OFF (0)"
     },
     {
       "deviceId": "plc-2",
@@ -133,14 +133,14 @@
       "deviceId": "plc-2",
       "key": "plc-2-start",
       "name": "开始调宽",
-      "address": "400004",
-      "kind": "Int16",
+      "address": "000001",
+      "kind": "Bool",
       "access": "RW",
       "poll": true,
       "interval": 250,
       "decimals": 0,
       "unit": "",
-      "note": "调宽期间保持 1，到位后复位"
+      "note": "调宽期间保持 ON (1)，到位后复位 OFF (0)"
     },
     {
       "deviceId": "plc-3",
@@ -192,7 +192,7 @@
       "interval": 250,
       "decimals": 0,
       "unit": "",
-      "note": "调宽期间保持 1，到位后复位"
+      "note": "调宽期间保持 1，到位后复位为 0"
     }
   ],
   "lines": [

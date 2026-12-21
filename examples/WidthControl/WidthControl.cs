@@ -6,7 +6,7 @@ namespace Workshop;
 public sealed class WidthControl : Extension
 {
     private sealed record Axis(Device Device, Variable Ready, Variable<decimal> Target,
-        Variable<decimal> Current, Variable<short> Start, decimal ReadyCode = 1)
+        Variable<decimal> Current, Variable Start, decimal ReadyCode = 1)
     {
         // Bool 点看真假。数值点按本站约定的状态码判断，其他非零状态也不能放行。
         public async Task<bool> IsReadyAsync()
@@ -17,6 +17,11 @@ public sealed class WidthControl : Extension
                 return Convert.ToDecimal(value) == ReadyCode;
             throw new InvalidOperationException($"{Device.Name} 就绪点须为 Bool 或数值类型");
         }
+
+        // 开始调宽与就绪码无关。Bool 写开关量，数值点固定写 1 或 0。
+        public Task SetStartAsync(bool active) => Start is Variable<bool> bit
+            ? bit.WriteAsync(active)
+            : Start.WriteAsync(active ? 1 : 0);
     }
 
     private readonly Axis[] axes =
@@ -35,7 +40,8 @@ public sealed class WidthControl : Extension
 
         // 模拟器只监听本机回环。先占用三个端口，再让工作台连接。
         for (int i = 0; i < axes.Length; i++)
-            simulators.Add(new LoopbackPlc(axes[i].Device, i, axes[i].Ready is Variable<bool>));
+            simulators.Add(new LoopbackPlc(axes[i].Device, i,
+                readyBit: axes[i].Ready is Variable<bool>, startBit: axes[i].Start is Variable<bool>));
         await Task.WhenAll(simulators.Select(plc => plc.StartAsync(Stopping)));
         Log.Info("三台模拟设备已连接，请在 MES 监控下发宽度。");
     }
@@ -64,10 +70,10 @@ public sealed class WidthControl : Extension
     private static async Task AdjustAsync(Axis axis, CancellationToken token)
     {
         decimal target = await axis.Target.ReadAsync();
-        await axis.Start.WriteAsync(1);
+        await axis.SetStartAsync(true);
         while (await axis.Current.ReadAsync() != target)
             await Task.Delay(100, token);
-        await axis.Start.WriteAsync(0);
+        await axis.SetStartAsync(false);
         Log.Info($"{axis.Device.Name} 到位 {target:F1} mm，开始调宽已复位。");
     }
 

@@ -6,23 +6,25 @@ using Workbench.SDK;
 
 namespace Workshop;
 
-/// <summary>回环模拟从站。就绪信号可选离散输入 100001 或保持寄存器 400001。</summary>
+/// <summary>回环模拟从站。就绪可选离散输入或寄存器，开始调宽可独立选用线圈或寄存器。</summary>
 internal sealed class LoopbackPlc : IDisposable
 {
     private readonly Device device;
     private readonly TcpListener listener;
     private bool ready = true;
     private readonly bool readyBit;
+    private readonly bool startBit;
     private readonly short[] registers;
     private readonly int durationMs;
     private TcpClient? connection;
     private long started;
     private short origin;
 
-    internal LoopbackPlc(Device device, int index, bool readyBit)
+    internal LoopbackPlc(Device device, int index, bool readyBit, bool startBit)
     {
         this.device = device;
         this.readyBit = readyBit;
+        this.startBit = startBit;
         var endpoint = IPEndPoint.Parse(device.Endpoint);
         if (!IPAddress.Loopback.Equals(endpoint.Address) || device.Protocol != "modbus-tcp")
             throw new InvalidOperationException("调宽演示只支持 127.0.0.1 上的 Modbus TCP 设备");
@@ -79,6 +81,16 @@ internal sealed class LoopbackPlc : IDisposable
         }
     }
 
+    private void SetStart(short value)
+    {
+        if (registers[3] == 0 && value == 1)
+        {
+            origin = registers[2];
+            started = Environment.TickCount64;
+        }
+        registers[3] = value;
+    }
+
     private byte[] Respond(byte[] request)
     {
         byte op = request[0];
@@ -88,6 +100,15 @@ internal sealed class LoopbackPlc : IDisposable
         // FC02 读离散输入。100001 从偏移 0 开始，首个输入位在数据字节的最低位。
         if (readyBit && op == 2 && offset == 0 && count == 1)
             return [2, 1, (byte)(ready ? 1 : 0)];
+        // 线圈 000001。FC01 回读最低位，FC05 用 FF00 和 0000 表示置位和复位。
+        if (startBit && offset == 0 && op == 1 && count == 1)
+            return [1, 1, (byte)registers[3]];
+        if (startBit && offset == 0 && op == 5)
+        {
+            if (request.Length != 5 || count is not (0xff00 or 0)) return [0x85, 3];
+            SetStart((short)(count == 0xff00 ? 1 : 0));
+            return request;
+        }
         // 数值型示例刻意使用两个非零状态，1 为等待，2 为就绪。
         if (!readyBit) registers[0] = (short)(ready ? 2 : 1);
         if (registers[3] == 1)
@@ -95,7 +116,7 @@ internal sealed class LoopbackPlc : IDisposable
             long elapsed = Math.Min(Environment.TickCount64 - started, durationMs);
             registers[2] = (short)(origin + (registers[1] - origin) * elapsed / durationMs);
         }
-        if (op == 3 && (!readyBit || offset >= 1) && count > 0 && offset + count <= registers.Length)
+        if (op == 3 && (!readyBit || offset >= 1) && count > 0 && offset + count <= (startBit ? 3 : registers.Length))
         {
             var bytes = new byte[2 + count * 2];
             bytes[0] = op;
@@ -104,15 +125,16 @@ internal sealed class LoopbackPlc : IDisposable
                 BinaryPrimitives.WriteInt16BigEndian(bytes.AsSpan(2 + 2 * i), registers[offset + i]);
             return bytes;
         }
-        if (offset is 1 or 3 && (op == 6 || (op == 16 && count == 1 && request.Length == 8 && request[5] == 2)))
+        if ((offset == 1 || (!startBit && offset == 3)) &&
+            (op == 6 || (op == 16 && count == 1 && request.Length == 8 && request[5] == 2)))
         {
             short value = BinaryPrimitives.ReadInt16BigEndian(request.AsSpan(op == 6 ? 3 : 6));
-            if (offset == 3 && value == 1)
+            if (offset == 3)
             {
-                origin = registers[2];
-                started = Environment.TickCount64;
+                if (value is not (0 or 1)) return [(byte)(op | 0x80), 3];
+                SetStart(value);
             }
-            registers[offset] = value;
+            else registers[offset] = value;
             return request[..5];
         }
         return [(byte)(op | 0x80), 2];
