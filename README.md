@@ -35,9 +35,9 @@
 
 | Windows x64 | 适用场景 |
 | --- | --- |
-| [下载安装版 v1.0.24](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.24/CommunicationWorkbench-Setup-1.0.24.exe) | 长期部署，可选开机启动和托盘运行 |
-| [下载便携版 v1.0.24](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.24/CommunicationWorkbench-Windows-x64-1.0.24.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
-| [下载 VS Code 插件 1.5.0](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.24/Workbench.vsix) | 在 VS Code 的「扩展 → 从 VSIX 安装」中选择文件，重新加载窗口 |
+| [下载安装版 v1.0.25](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.25/CommunicationWorkbench-Setup-1.0.25.exe) | 长期部署，可选开机启动和托盘运行 |
+| [下载便携版 v1.0.25](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.25/CommunicationWorkbench-Windows-x64-1.0.25.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
+| [下载 VS Code 插件 1.6.0](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.25/Workbench.vsix) | 在 VS Code 的「扩展 → 从 VSIX 安装」中选择文件，重新加载窗口 |
 | [查看所有版本](https://github.com/AMXZzzz/CommunicationWorkbench/releases) | 查看变更说明、历史安装包和在线更新清单 |
 
 已有客户端可在 **系统设置 → 关于与更新 → 立即检查更新** 中升级。默认更新源为 `github:AMXZzzz/CommunicationWorkbench`。工厂内网可托管安装包和 `latest.json`，将清单中的 `url` 指向同一安装包的内网地址，保留对应的 SHA-256 和文件大小。
@@ -80,21 +80,21 @@
 1. 开发机安装 Windows x64 .NET SDK 10 或 11、桌面版 VS Code 和微软 C# 扩展 `ms-dotnettools.csharp`。运行已编译扩展的电脑需安装与 `extensions/Workbench.Host.runtimeconfig.json` 匹配的 .NET Desktop Runtime。
 2. 在 Qt 以工程师或管理员登录，点击 **头像 → 扩展开发** 或按 `Ctrl+Alt+D`。点击「安装 VS Code 插件」，再点「在 VS Code 中打开」。插件也可从安装目录的 `extensions/Workbench.vsix` 离线安装。
 3. 在工作区的 C# 文件中输入 `Devices.` 查看当前设备和强类型变量。右键设备或变量选择「在 Qt 中定位」。Qt 会重新生成 `Workbench.g.cs` 及其注释，业务代码请写在自己的源文件中。
-4. 保存后点击 **启动**，修改运行中的工程后点击 **重启**。从 VS Code 发起操作时，回到 Qt 确认请求。只运行可信代码，扩展能读写实际设备。
+4. 保存后在 VS Code 右键工程目录并点 **生成**，或在 Visual Studio 中生成独立解决方案。生成成功后回到工作台点 **启动**，更新运行中的工程时点 **重启**。从 VS Code 发起操作时，回到 Qt 确认请求。只运行可信代码，扩展能读写实际设备。
 
 | 操作 | 工程行为 |
 | --- | --- |
-| 编译 | 生成 Release 版本，不启动工程，也不中断当前运行版本 |
-| 启动 | 首次运行或工程内源码变化时自动编译，未变化时校验并复用已有版本 |
-| 重启 | 先检查并按需编译，成功后切换版本。编译失败时原进程继续运行 |
+| 生成、Ctrl+Shift+B | 使用 VS Code 的 C# Dev Kit 生成所选项目。生成不会中断正在运行的版本 |
+| 启动 | 工作台校验并加载该工程最近一次成功生成的版本。源码已修改、生成失败或输出被清除时，会提示在 VS 重新生成 |
+| 重启 | 先检查新版本的源码、依赖和入口。校验失败时原进程继续运行，保留原有授权和自动启动计划 |
 | 停止 | 停止该工程并清除其自动启动计划，其他工程继续运行 |
 
-正式工程启动成功后，工作台下次打开会自动恢复该版本。操作员只能在运行中心启动工程师已授权的版本。仅保存源文件不会改变现场运行版本，切换编译版本或更改设备、产线绑定后需要重新审核。
+正式工程启动成功后，工作台下次打开会自动恢复该版本。操作员只能在运行中心启动工程师已授权的版本。仅保存源文件不会改变现场运行版本，切换运行版本或更改设备、产线绑定后需要重新审核。
 
-**v1.0.24 沿用 SDK 2.2。** 更新 Workbench 插件到 1.5.0 后，在 [VS Code 资源管理器](docs/CSharp-Extensions.md#源码编译与运行)里右键 `Collector` 等工程目录即可操作选中的工程，`.csproj` 仍默认隐藏。
+**v1.0.25 沿用 SDK 2.2。** 更新 Workbench 插件到 1.6.0 后，在 [VS Code 资源管理器](docs/CSharp-Extensions.md#源码编译与运行)里右键 `Collector` 等工程目录即可操作选中的工程，`.csproj` 仍默认隐藏。
 
 - 安装并启用微软 C# Dev Kit 后，点「生成」可在本地编译，点「C# 包管理」可管理 NuGet 依赖。
-- 要编译工作台使用的版本，选「通讯调试工具 → 编译工程」。同一子菜单还可以启动、重启、停止、调试、查看输出、打开项目文件和导出。
+- 工作台不再编译源码。**首次升级**先打开一次「扩展开发」同步工程，再回到 VS 生成。右键「通讯调试工具」可启动、重启、停止、调试、查看输出、打开项目文件和导出。
 
 在「扩展开发 → 事件监控」[查看运行时事件和数据](docs/CSharp-Extensions.md#运行时事件监控与数据查看)，也可从[事件关系树或代码](docs/CSharp-Extensions.md#查看事件的发布方和订阅方)直接打开对应事件。
 
@@ -104,7 +104,7 @@
 
 ### 用两个工程验证扫码事件
 
-打开[扫码写入 PLC 示例](examples/BarcodeToPlc/README.md)，先启动「扫码追溯」，再启动「数据采集」。点击「扩展操作 → 模拟扫码」即可看到完整流程。
+打开[扫码写入 PLC 示例](examples/BarcodeToPlc/README.md)，在 VS 分别生成两个工程，先启动「扫码追溯」，再启动「数据采集」。点击「扩展操作 → 模拟扫码」即可看到完整流程。
 
 1. [Collector](examples/BarcodeToPlc/Collector.cs) 接收扫码枪的每一帧，用 `扫码完成.Publish(barcode)` 发布。相同条码连续扫两次会发布两次。
 2. [Traceability](examples/BarcodeToPlc/Traceability.cs) 用 `扫码完成.Subscribe(OnBarcode)` 订阅，按顺序写入测试 PLC 的 400101–400116，读回一致后记录成功。
@@ -252,7 +252,7 @@ CommunicationWorkbench.exe --page mes --theme starry-town    # 启动直达指�
 - [C# 扩展开发与调试](docs/CSharp-Extensions.md)
 - [Qt 串口仿真对比](docs/Qt串口仿真对比.md)
 - [WebMaster 与 Qt 性能实测及原始数据](docs/WebMaster与Qt性能实测.md)
-- [v1.0.24 更新说明](docs/releases/1.0.24.txt)
+- [v1.0.25 更新说明](docs/releases/1.0.25.txt)
 - [v1.0.21 更新说明](docs/releases/1.0.21.txt)
 - [v1.0.20 更新说明](docs/releases/1.0.20.txt)
 - [v1.0.19 更新说明](docs/releases/1.0.19.txt)

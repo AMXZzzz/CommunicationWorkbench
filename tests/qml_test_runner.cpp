@@ -1,5 +1,7 @@
 #include <QQmlEngine>
 #include <QLocalSocket>
+#include <QProcess>
+#include <QTimer>
 #include <QFile>
 #include <QCryptographicHash>
 #include <QQmlContext>
@@ -43,6 +45,20 @@ public:
     Q_INVOKABLE QString read(const QString &path) {
         QFile f(path);
         return f.open(QFile::ReadOnly)?QString::fromUtf8(f.readAll()):QString();
+    }
+    // This test fixture stands in for the IDE. The application never runs MSBuild.
+    Q_INVOKABLE QString generate(const QString &root,const QString &id,const QString &configuration="Debug") {
+        QProcess ide;
+        ide.setProcessChannelMode(QProcess::MergedChannels);
+        ide.setWorkingDirectory(root+"/"+id+"/"+id);
+        QEventLoop loop;
+        connect(&ide,&QProcess::finished,&loop,&QEventLoop::quit);
+        QTimer::singleShot(60000,&ide,&QProcess::kill);
+        ide.start("dotnet",{"build",id+".csproj","--nologo","-v:q","-c",configuration,"-p:NuGetAudit=false"});
+        if (!ide.waitForStarted()) return ide.errorString();
+        if (ide.state()!=QProcess::NotRunning) loop.exec(QEventLoop::ExcludeUserInputEvents);
+        if (ide.exitStatus()==QProcess::NormalExit && ide.exitCode()==0) return {};
+        return "MSBuild: "+QString::fromUtf8(ide.readAll());
     }
     Q_INVOKABLE QString ask(const QString &root,const QString &json) {
         QLocalSocket socket;

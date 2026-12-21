@@ -203,7 +203,7 @@ ApplicationWindow {
         if(!editing || workspace.transientPreview || loadFailed)return
         const id=projects[index].id
         if(engine.workers.has(id))engine.stop(id,"开发者停止 · "+(access?.user||""))
-        else engine.compile(index,"start")
+        else engine.loadGenerated(index,"start")
     }
     function request(ticket,data) {
         const fail=error=>files.respond(ticket,{error})
@@ -240,8 +240,7 @@ ApplicationWindow {
             }
             return files.respond(ticket,{lines})
         }
-        // Accept the original VS Code plug-in's compile command during upgrades.
-        const action=data.op==="publish"?"compile":data.op
+        const action=data.op
         if(confirm.visible || !engine.canRequest(data.id,action))
             return fail("请先检查 Qt 中的运行状态或待确认请求")
         confirm.ticket=ticket
@@ -294,9 +293,9 @@ ApplicationWindow {
         modal:true;anchors.centerIn:parent;width:440;title:"VS Code 请求"
         standardButtons:Dialog.Ok|Dialog.Cancel
         contentItem:Ink {wrapMode:Text.Wrap;elide:Text.ElideNone
-            text:({compile:"编译",start:"启动（按需编译）",stop:"停止",restart:"重启（按需编译）",debug:"编译并调试"})[confirm.action]+"  ·  "+win.projects[confirm.index].id+
+            text:({start:"启动",stop:"停止",restart:"重启",debug:"启动调试"})[confirm.action]+"  ·  "+win.projects[confirm.index].id+
                 (confirm.action==="stop"?"\n\n停止后将取消自动启动，已发出的设备操作无法撤回。":
-                "\n\n编译将执行工程构建脚本，运行中的代码可以读写现场设备。请确认工程可信。")}
+                "\n\n将校验并加载 VS 已生成的版本。扩展可读写现场设备，请确认工程可信。")}
         onAccepted:{
             const t=ticket
             ticket=0
@@ -304,7 +303,7 @@ ApplicationWindow {
             if(!win.editing || !engine.canRequest(id,action))
                 return files.respond(t,{error:"权限或状态已变化"})
             if(action==="stop"){win.toggleProject(index);files.respond(t,{ok:true})}
-            else engine.compile(index,action,t)
+            else engine.loadGenerated(index,action,t)
         }
         onRejected:if(ticket){files.respond(ticket,{error:"Qt 已取消请求"});ticket=0}
         onClosed:Qt.callLater(()=>{
@@ -346,7 +345,7 @@ ApplicationWindow {
             text:win.initialized?files.root()+"/Workbench.code-workspace":""
             background:Rectangle {color:"#172131";radius:5}
         }
-        Ink {text:"事件在各自工程的 C# 代码中声明。保存后启动或重启工程即可按需编译。运行中的工程可读写设备，下次打开时会自动恢复。"
+        Ink {text:"请先在 VS Code 或 Visual Studio 生成工程，再启动或重启。工作台只加载已生成的版本，运行中的工程可读写设备。"
             Layout.fillWidth:true;color:"#c3cfe0";wrapMode:Text.Wrap}
         ListView {
             id:list
@@ -372,17 +371,14 @@ ApplicationWindow {
                         Layout.fillWidth:true;spacing:5
                         RowLayout {
                             Ink {text:row.meta.name;font.pixelSize:15;font.bold:true;Layout.maximumWidth:row.width*0.21}
-                            Ink {text:row.busy&&row.state==="运行中"?"运行中 · 编译中":row.state;color:row.state==="运行中"?"#42d8a0":row.state==="失败"?"#ff8792":"#9fb9db"}
+                            Ink {text:row.busy&&row.state==="运行中"?"运行中 · 校验中":row.state;color:row.state==="运行中"?"#42d8a0":row.state==="失败"?"#ff8792":"#9fb9db"}
                             Ink {visible:!!row.meta.approved;text:"已授权";color:"#53d4ac"}
                         }
                         Ink {mono:true;Layout.fillWidth:true;color:"#adbed4";text:row.key+".sln"+(row.release?"   ·   "+row.release.version.slice(0,12):"")}
                     }
                     Tool {text:"导出";onClicked:{destination.project=row.key;destination.open()}}
                     Tool {text:"属性";hint:"工程信息与现场启停授权";onClicked:properties.edit(row.index)}
-                    Tool {text:"编译";hint:"只编译，不启动或中断正在运行的工程";selected:enabled;opacity:enabled?1:0.46
-                        enabled:row.ready && (!row.active || (row.state==="运行中" && !win.engine.workers.get(row.key)?.debug))
-                        onClicked:win.engine.compile(row.index)}
-                    Tool {text:"重启";glyph:"refresh";tint:"#8fcaff";hint:"先检查代码，编译成功后重启"
+                    Tool {text:"重启";glyph:"refresh";tint:"#8fcaff";hint:"校验 VS 生成的版本，通过后再切换"
                         visible:row.state==="运行中" && !win.engine.workers.get(row.key)?.debug
                         enabled:row.ready;opacity:enabled?1:0.46;onClicked:win.engine.restart(row.index)}
                     Tool {text:row.active?"停止":"启动";glyph:row.active?"stop":"start";tint:row.active?"#ff979c":"#9eb4ce"
@@ -392,7 +388,7 @@ ApplicationWindow {
                 }
             }
         }
-        Ink {text:"构建与运行输出";font.bold:true}
+        Ink {text:"校验与运行输出";font.bold:true}
         Rectangle {
             Layout.fillWidth:true;Layout.preferredHeight:Math.min(180,win.height*0.24)
             color:"#0b1018";radius:6;border.color:"#273446"

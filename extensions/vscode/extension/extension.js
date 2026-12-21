@@ -132,7 +132,14 @@ async function activate(context){
         {dispose:()=>clearTimeout(timer)},
         window.registerTreeDataProvider('workbenchQt.projects',{onDidChangeTreeData:notify.event,getTreeItem:i=>i,getChildren:item=>item?item.children:groups}))
     async function run(action,item,selection){
-        if(action.startsWith('csharp.'))return runProjectCommand(action.slice('csharp.'.length),item,selection)
+        if(action.startsWith('csharp.')){
+            // Ctrl+Shift+B supplies no resource. A context click always takes precedence.
+            if(action==='csharp.buildSolution' && item===undefined){
+                const active=window.activeTextEditor?.document.uri
+                if(active?.scheme==='file')item=workspace.getWorkspaceFolder(active)?.uri
+            }
+            return runProjectCommand(action.slice('csharp.'.length),item,selection)
+        }
         if(action==='refresh')return Promise.all([refresh(),links.refresh()])
         if(action==='registration')return links.registration(item?.site)
         if(action==='openTopics')return links.openTopics(typeof item==='string'?item:item?.contextValue==='topic'?item.label:undefined)
@@ -169,13 +176,12 @@ async function activate(context){
         const {project:id,folder}=project
         if(action==='openProject')return window.showTextDocument(projectFile(folder),{preview:false})
         if(action==='export')return send('export',id)
-        if(['build','start','restart','debug'].includes(action)){
+        if(['start','restart','debug'].includes(action)){
             for(const doc of workspace.textDocuments){
                 if(doc.isDirty && workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath===folder.uri.fsPath && !(await doc.save()))
                     throw Error('请先保存 '+doc.fileName)
             }
         }
-        if(action==='build')action='compile'
         if(action==='logs'){
             output.clear()
             output.appendLine((await send('logs',id)).lines.join('\n')||'暂无输出')
@@ -187,7 +193,7 @@ async function activate(context){
         if(action==='debug'){
             const ok=await vscode.debug.startDebugging(folder,{type:'coreclr',request:'attach',name:'Workbench · '+id,processId:String(result.pid),justMyCode:true})
             if(!ok)throw Error('调试器未附加，请检查 Microsoft C# 扩展')
-        }else window.showInformationMessage('Workbench · '+id+' '+(result.version?'已编译 '+result.version.slice(0,12):({start:'已启动',restart:'已重启',stop:'已停止'})[action]))
+        }else window.showInformationMessage('Workbench · '+id+' '+({start:'已启动',restart:'已重启',stop:'已停止'})[action])
     }
     for(const entry of context.extension.packageJSON.contributes.commands)
         context.subscriptions.push(commands.registerCommand(entry.command,(item,selection)=>run(entry.command.slice(prefix.length),item,selection).catch(report)))

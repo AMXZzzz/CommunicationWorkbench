@@ -79,6 +79,8 @@ TestCase {
             compare(defaults[pattern],true)
         compare(defaults["**/*.cs"],undefined)
         compare(defaults["**/*.csproj"],true)
+        compare(defaults["**/Workbench.g.targets"],true)
+        verify(testDisk.read(ui.disk.root()+"/Collector/Workbench.g.targets").includes("Workbench.lastbuild"))
         compare(config.folders[0].path,"Collector/Collector")
         const index=ui.disk.root()+"/Workbench.g.slnx"
         const xml=testDisk.read(index)

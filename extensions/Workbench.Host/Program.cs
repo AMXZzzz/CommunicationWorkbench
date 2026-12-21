@@ -158,7 +158,7 @@ internal static partial class Program
         try
         {
             var input=JsonSerializer.Deserialize<JsonElement>(Console.ReadLine()!);
-            if (args.Contains("--build")) return Deployment.Build(input).GetAwaiter().GetResult();
+            if (args.Contains("--inspect")) return Deployment.Inspect(input);
             Session.Send=Send;
             Session.Request=Request;
             Session.Invoke=Invoke;

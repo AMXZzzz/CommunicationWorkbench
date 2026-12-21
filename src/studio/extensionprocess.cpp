@@ -33,7 +33,7 @@ ExtensionProcess::ExtensionProcess(QObject *parent) : QObject(parent)
     connect(&m_child, &QProcess::finished, this, [this](int code, QProcess::ExitStatus) {
         drain();
         if (!m_stderr.isEmpty()) emit output(QString::fromUtf8(m_stderr));
-        if (!m_stopping && m_error.isEmpty() && (!m_build || code!=0)) m_error = QString("宿主已退出，退出码 %1").arg(code);
+        if (!m_stopping && m_error.isEmpty() && (!m_inspect || code!=0)) m_error = QString("宿主已退出，退出码 %1").arg(code);
         emit exited(m_error);
     });
 }
@@ -53,12 +53,12 @@ QString ExtensionProcess::fingerprint(const QVariantMap &data) const
     return QString::fromLatin1(QCryptographicHash::hash(json(data), QCryptographicHash::Sha256).toHex());
 }
 
-void ExtensionProcess::launch(bool build, const QVariantMap &input)
+void ExtensionProcess::launch(bool inspect, const QVariantMap &input)
 {
-    m_build = build;
+    m_inspect = inspect;
     const auto base = QCoreApplication::applicationDirPath() + "/extensions/";
     m_child.setWorkingDirectory(base);
-    m_child.start(base + "Workbench.Host.exe", build ? QStringList{"--build"} : QStringList{});
+    m_child.start(base + "Workbench.Host.exe", inspect ? QStringList{"--inspect"} : QStringList{});
     send(input);
 }
 
@@ -94,7 +94,7 @@ void ExtensionProcess::stop()
 {
     if (m_stopping || m_child.state()==QProcess::NotRunning) return;
     m_stopping = true;
-    if (m_build) m_child.closeWriteChannel();
+    if (m_inspect) m_child.closeWriteChannel();
     else m_child.write("{\"op\":\"stop\"}\n");
     QTimer::singleShot(2500, this, [this] {
         if (m_child.state()!=QProcess::NotRunning) {

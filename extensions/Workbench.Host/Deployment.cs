@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.Loader;
@@ -9,7 +8,7 @@ using Workbench.SDK;
 
 namespace Workbench.Host;
 
-// One worker per deployment. Resolve package assemblies beside the published DLL,
+// One worker per deployment. Resolve package assemblies beside the generated DLL,
 // sharing the SDK identity and session with the host.
 internal sealed class Deployment(string assembly) : AssemblyLoadContext
 {
@@ -21,7 +20,7 @@ internal sealed class Deployment(string assembly) : AssemblyLoadContext
         if (name.Name == identity.Name)
         {
             if (name.Version != identity.Version)
-                throw new FileLoadException($"扩展引用的 SDK {name.Version} 与当前 SDK {identity.Version} 不一致，请重新编译工程");
+                throw new FileLoadException($"扩展引用的 SDK {name.Version} 与当前 SDK {identity.Version} 不一致，请在 VS 重新生成工程");
             return sdk;
         }
         var path = resolver.ResolveAssemblyToPath(name);
@@ -30,118 +29,146 @@ internal sealed class Deployment(string assembly) : AssemblyLoadContext
     protected override IntPtr LoadUnmanagedDll(string name) =>
         resolver.ResolveUnmanagedDllToPath(name) is { } path ? LoadUnmanagedDllFromPath(path) : IntPtr.Zero;
 
-    // Fingerprint only project inputs. IDE metadata and build outputs change on every build.
-    private static IEnumerable<string> Inputs(string directory)
-    {
-        foreach (var file in Directory.EnumerateFiles(directory)) yield return file;
-        foreach (var dir in Directory.EnumerateDirectories(directory))
-        {
-            if (Path.GetFileName(dir).ToLowerInvariant() is "bin" or "obj" or ".git" or ".vs" or ".vscode") continue;
-            if (File.GetAttributes(dir).HasFlag(FileAttributes.ReparsePoint))
-            {
-                yield return dir; // A linked tree cannot be safely cached.
-                continue;
-            }
-            foreach (var file in Inputs(dir)) yield return file;
-        }
-    }
-
-    private static string Digest(string root, bool source = false)
+    private static string Digest(string root)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var files = source ? Inputs(root) : Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories);
-        foreach (var file in files.Order(StringComparer.Ordinal))
+        foreach (var file in Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories).Order(StringComparer.Ordinal))
         {
-            if (source && File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint)) return "";
-            var relative = Path.GetRelativePath(root,file);
-            hash.AppendData(Encoding.UTF8.GetBytes(relative+"\0"));
-            // Qt regenerates documentation when the operator edits a note or a project description.
-            if (source && relative=="Workbench.g.cs")
-            {
-                var code = File.ReadLines(file).Where(line=>!line.TrimStart().StartsWith("//",StringComparison.Ordinal));
-                hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n",code))));
-                continue;
-            }
+            hash.AppendData(Encoding.UTF8.GetBytes(Path.GetRelativePath(root,file)+"\0"));
             using var stream = File.OpenRead(file);
             hash.AppendData(SHA256.HashData(stream));
         }
         return Convert.ToHexString(hash.GetHashAndReset());
     }
 
-    internal static Type Load(JsonElement input)
+    internal static Type Load(JsonElement input) =>
+        Load(input.Text("id"),input.Text("runtime"),input.Text("version"));
+
+    private static Type Load(string id, string runtime, string version)
     {
-        var version = input.Text("version");
-        var root = Path.Combine(input.Text("runtime"),version);
+        var root = Path.Combine(runtime,version);
         if (version.Length!=64 || !version.All(Uri.IsHexDigit) || Digest(root)!=version)
-            throw new InvalidDataException("编译文件已变化，请工程师重新编译");
-        var dll = Path.Combine(root,input.Text("id")+".dll");
+            throw new InvalidDataException("运行文件已变化，请工程师在 VS 重新生成");
+        var dll = Path.Combine(root,id+".dll");
         var assembly = new Deployment(dll).LoadFromAssemblyPath(dll);
         var sdk = typeof(Extension).Assembly.GetName();
         var reference = assembly.GetReferencedAssemblies().FirstOrDefault(a=>a.Name==sdk.Name);
         if (reference!=null && reference.Version!=sdk.Version)
-            throw new InvalidDataException($"工程引用 SDK {reference.Version}，当前为 {sdk.Version}，请重新编译并授权");
+            throw new InvalidDataException($"工程引用 SDK {reference.Version}，当前为 {sdk.Version}，请在 VS 重新生成并授权");
         var types = assembly.GetTypes();
         var entries = types.Where(t => !t.IsAbstract && typeof(Extension).IsAssignableFrom(t)).ToArray();
-        if (entries.Length==1) return entries[0];
-        throw new InvalidOperationException("每个工程需要一个继承 Workbench.SDK.Extension 的非抽象入口类");
+        if (entries.Length!=1)
+            throw new InvalidOperationException("每个工程需要一个继承 Workbench.SDK.Extension 的非抽象入口类");
+        var entry=entries[0];
+        if (entry.ContainsGenericParameters || entry.GetConstructor(Type.EmptyTypes)==null)
+            throw new InvalidOperationException("扩展入口必须能通过公共无参构造函数实例化，请修改后在 VS 重新生成。");
+        return entry;
     }
 
-    internal static async Task<int> Build(JsonElement input)
+    private static string FileHash(string path)
     {
-        var id = input.Text("id");
-        var root = input.Text("runtime");
-        var debug = input.GetProperty("debug").GetBoolean();
-        var source = input.Text("source");
-        var sourceHash = Digest(source, source:true);
-        if (!debug && sourceHash.Length>0 && input.TryGetProperty("cachedSource",out var cached) && cached.GetString()==sourceHash)
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(stream));
+    }
+
+    // Match the MSBuild input set, including additions and deletions. Changes to
+    // descriptions in generated XML comments do not change device bindings.
+    private static IEnumerable<string> Inputs(string project)
+    {
+        foreach (var path in Directory.EnumerateFileSystemEntries(project))
         {
-            var previous = input.Text("cachedVersion");
-            var path = Path.Combine(root,previous);
-            if (previous.Length==64 && previous.All(Uri.IsHexDigit) && Directory.Exists(path) && Digest(path)==previous)
-            {
-                Program.Send(new {op="built",version=previous,sourceHash,reused=true});
-                return 0;
-            }
+            if (Path.GetFileName(path).ToLowerInvariant() is "bin" or "obj" or ".git" or ".vs" or ".vscode") continue;
+            if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("工程目录中存在链接，无法核对生成记录。");
+            if (!Directory.Exists(path)) yield return path;
+            else foreach (var item in Directory.EnumerateFiles(path,"*",new EnumerationOptions {
+                RecurseSubdirectories=true, AttributesToSkip=FileAttributes.ReparsePoint, IgnoreInaccessible=false
+            })) yield return item;
         }
-        var staging = Directory.CreateDirectory(Path.Combine(root,Guid.NewGuid().ToString("N"))).FullName;
+        foreach (var name in new[]{"Workbench.g.cs","Workbench.g.targets","Workbench.SDK.dll"})
+            yield return Path.GetFullPath(Path.Combine(project,"..",name));
+    }
+
+    private static IEnumerable<string> Bindings(string file) =>
+        File.ReadLines(file).Where(line => !line.TrimStart().StartsWith("//",StringComparison.Ordinal));
+
+    private static void VerifySources(string project, string record, Dictionary<string,string> expected)
+    {
+        foreach (var file in Inputs(project))
+        {
+            if (file.EndsWith(".user",StringComparison.OrdinalIgnoreCase) ||
+                file.EndsWith("_wpftmp.csproj",StringComparison.OrdinalIgnoreCase)) continue;
+            var name = Path.GetRelativePath(project,file).Replace('\\','/');
+            if (expected.Remove(name,out var hash))
+            {
+                if (FileHash(file)==hash) continue;
+                var saved=record+".bindings";
+                if (name=="../Workbench.g.cs" && File.Exists(saved) && FileHash(saved)==hash &&
+                    Bindings(file).SequenceEqual(Bindings(saved))) continue;
+            }
+            throw new InvalidDataException($"{name} 已变化，请先在 VS 重新生成此工程。");
+        }
+        if (expected.Count!=0)
+            throw new InvalidDataException("工程文件已删除，请先在 VS 重新生成此工程。");
+    }
+
+    private static string Inside(string root, string path)
+    {
+        var full=Path.GetFullPath(path,root);
+        if (!full.StartsWith(Path.TrimEndingDirectorySeparator(root)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("生成路径超出工程目录，请检查输出设置。");
+        return full;
+    }
+
+    // Only an engineer's explicit launch inspects the IDE output. Operator
+    // launches and automatic recovery always use Load with the pinned version.
+    internal static int Inspect(JsonElement input)
+    {
+        var id=input.Text("id");
+        var root=input.Text("runtime");
+        var project=Path.GetFullPath(Path.Combine(input.Text("source"),id));
+        var record=Path.Combine(project,"obj","Workbench.lastbuild");
+        if (!File.Exists(record))
+            throw new InvalidDataException($"未找到 {id} 的成功生成记录，请先在 VS 生成该工程。");
+        var lines=File.ReadAllLines(record);
+        if (lines.Length<3) throw new InvalidDataException("生成记录不完整，请在 VS 重新生成。");
+        var output=Inside(project,lines[0]);
+        var sources=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        var products=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in lines.Skip(1))
+        {
+            var parts=line.Split('|',3);
+            if (parts.Length!=3 || parts[0] is not ("S" or "B"))
+                throw new InvalidDataException("生成记录无效，请在 VS 重新生成。");
+            (parts[0]=="S" ? sources : products).Add(parts[2].Replace('\\','/'),parts[1]);
+        }
+        if (!products.ContainsKey(id+".dll"))
+            throw new InvalidDataException($"缺少 {id}.dll，请检查程序集名称并在 VS 重新生成。");
+        var staging=Directory.CreateDirectory(Path.Combine(root,Guid.NewGuid().ToString("N"))).FullName;
         try
         {
-            using var child = new Process {
-                StartInfo = new ProcessStartInfo("dotnet") {
-                    WorkingDirectory=source, UseShellExecute=false, CreateNoWindow=true,
-                    RedirectStandardOutput=true, RedirectStandardError=true, RedirectStandardInput=true,
-                    StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8,
-                    ArgumentList={"publish",Path.Combine(id,id+".csproj"),"--nologo","-c",debug?"Debug":"Release",
-                        "-o",staging,"-p:DebugType=portable","-p:SelfContained=false","-p:NuGetAudit=false"}
-                }
-            };
-            child.StartInfo.Environment["DOTNET_CLI_UI_LANGUAGE"]="en-US";
-            child.StartInfo.Environment["DOTNET_CLI_FORCE_UTF8_ENCODING"]="1";
-            child.OutputDataReceived += (_,e)=>{if(e.Data!=null) Console.Error.WriteLine(e.Data);};
-            child.ErrorDataReceived += (_,e)=>{if(e.Data!=null) Console.Error.WriteLine(e.Data);};
-            child.Start();
-            child.StandardInput.Close();
-            child.BeginOutputReadLine();
-            child.BeginErrorReadLine();
-            var done=child.WaitForExitAsync();
-            if(await Task.WhenAny(done,Task.Run(Console.ReadLine))!=done)
+            foreach (var (name,hash) in products)
             {
-                if(!child.HasExited) child.Kill(true);
-                await done;
-                return 2;
+                var file=Inside(output,name);
+                var copy=Inside(staging,name);
+                Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+                if (!File.Exists(file)) throw new InvalidDataException($"缺少 {name}，请在 VS 重新生成。");
+                File.Copy(file,copy);
+                if (FileHash(copy)!=hash)
+                    throw new InvalidDataException($"{name} 与生成记录不符，请在 VS 重新生成。");
             }
-            await done;
-            if(child.ExitCode!=0 || !File.Exists(Path.Combine(staging,id+".dll")))
-                throw new InvalidDataException("编译失败，请检查 .NET SDK、编译输出及程序集名称");
-            if (sourceHash!=Digest(source, source:true))
-                throw new InvalidDataException("编译期间源码发生变化，请保存后重试");
+            VerifySources(project,record,sources);
+            if (!File.Exists(record) || !lines.SequenceEqual(File.ReadAllLines(record)))
+                throw new InvalidDataException("工程正在重新生成，请在完成后重试。");
             var version=Digest(staging);
             var dest=Path.Combine(root,version);
-            if(!Directory.Exists(dest)) Directory.Move(staging,dest);
-            else if(Digest(dest)!=version) throw new InvalidDataException("已有编译目录损坏，请检查 "+dest);
-            Program.Send(new {op="built",version,sourceHash,reused=false});
+            if (!Directory.Exists(dest)) Directory.Move(staging,dest);
+            // Validate the frozen copy, its SDK and entry type before a restart
+            // is allowed to stop the running process.
+            Load(id,root,version);
+            Program.Send(new {op="verified",version});
             return 0;
         }
-        finally { if(Directory.Exists(staging)) Directory.Delete(staging,true); }
+        finally { if (Directory.Exists(staging)) Directory.Delete(staging,true); }
     }
 }

@@ -14,7 +14,7 @@ Popup {
     readonly property var engine:studio?.engine||null
     readonly property var tasks:studio && engine ? studio.projects.map((p,index)=>({
         id:p.id,index,info:studio.info(index),phase:engine.status(p.id)
-    })).filter(t=>t.phase!=="未编译" && (t.phase!=="已停止" || t.info.approved || engine.states[t.id]==="已停止")) : []
+    })).filter(t=>t.phase!=="待加载" && (t.phase!=="已停止" || t.info.approved || engine.states[t.id]==="已停止")) : []
     readonly property int running:tasks.filter(t=>t.phase==="运行中").length
     readonly property int errors:tasks.filter(t=>t.phase==="失败" || (t.phase==="运行中" && journal.lastTask(t.id)?.failed)).length
     readonly property int active:tasks.filter(t=>t.phase!=="已停止" && t.phase!=="失败").length
@@ -75,7 +75,7 @@ Popup {
                         Sub {Layout.fillWidth:true;text:[task.info.author,task.info.version,task.worker?.actor,task.worker?.since].filter(Boolean).join("  ·  ")}
                         ShellButton {text:task.selected?"全部记录":"查看记录";theme:center.theme;onClicked:center.selection=task.selected?"":task.dataRow.id}
                         ShellButton {
-                            visible:center.canOperate && !!task.info.approved;enabled:!["停止中","编译中","等待调试"].includes(task.phase) && !task.worker?.debug
+                            visible:center.canOperate && !!task.info.approved;enabled:!["停止中","校验中","等待调试"].includes(task.phase) && !task.worker?.debug
                             text:task.started?"停止":"启动";danger:task.started;theme:center.theme
                             onClicked:{
                                 center.pending=task.dataRow.id

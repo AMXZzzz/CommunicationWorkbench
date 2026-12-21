@@ -29,6 +29,7 @@ TestCase {
         return text.join("\n")
     }
     function start(id="BarcodeToPlc"){
+        if(!ui.engine.deployments[id])compare(testDisk.generate(ui.disk.root(),id),"")
         ui.toggleProject(ui.projects.findIndex(p=>p.id===id))
         tryVerify(()=>["运行中","失败"].includes(ui.engine.status(id)),45000)
         if(ui.engine.status(id)!=="运行中")console.warn(messages())

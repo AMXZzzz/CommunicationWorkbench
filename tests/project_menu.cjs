@@ -18,7 +18,9 @@ const commandIds=entries=>entries.map(entry=>entry.command)
 assert.deepEqual(commandIds(menus[prefix+'debug']),debug.map(id=>prefix+id))
 assert.deepEqual(commandIds(menus[prefix+'nuget']),nuget.map(id=>prefix+id))
 assert.deepEqual(commandIds(menus['workbenchQt.projectActions']),
-    ['build','start','restart','stop','debug','logs','openProject','export'].map(id=>'workbenchQt.'+id))
+    ['start','restart','stop','debug','logs','openProject','export'].map(id=>'workbenchQt.'+id))
+assert.ok(!JSON.stringify(packageJSON.contributes).includes('"workbenchQt.build"'))
+assert.equal(packageJSON.contributes.keybindings.find(t=>t.key==='ctrl+shift+b').command,prefix+'buildSolution')
 for(const id of [...actions,'debug','nuget','projectActions']){
     const key=id==='projectActions'?'workbenchQt.projectActions':prefix+id
     const matches=explorer.filter(entry=>(entry.command||entry.submenu)===key)
@@ -92,11 +94,12 @@ async function check(){
     await handlers['workbenchQt.openProject'](collector)
     assert.deepEqual(opened,selectedFile)
     const build=handlers[prefix+'buildSolution']
-    for(const target of [trace,uri('Traceability','Traceability')]){
+    for(const target of [undefined,trace,uri('Traceability','Traceability')]){
         await build(target)
         assert.deepEqual(calls.shift(),['csdevkit.buildSolution',traceFile])
     }
     assert.deepEqual(errors,[])
+    api.window.activeTextEditor=undefined
     for(const target of [undefined,uri('Collector','Collector','Models'),{...collector,scheme:'git'}])
         await build(target)
     await build(collector,[collector,trace])

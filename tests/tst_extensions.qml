@@ -79,13 +79,22 @@ TestCase {
     function source(text) {
         verify(testDisk.write(ui.disk.root()+"/Collector/Collector/Collector.cs",text))
     }
+    function generate(i,config="Debug"){
+        verify(ui.prepare())
+        compare(testDisk.generate(ui.disk.root(),ui.projects[i].id,config),"")
+    }
     function toggle(i){ui.toggleProject(i)}
     function test_01_workspace(){
         verify(ui.prepare())
         verify(testDisk.read(ui.disk.root()+"/Collector/Workbench.g.cs").includes("Variable<decimal> @温度"))
     }
     function test_02_parallel(){
-        compare(ui.engine.status("Collector"),"未编译")
+        compare(ui.engine.status("Collector"),"待加载")
+        toggle(0)
+        phase("Collector","失败")
+        verify(seen("请先在 VS 生成"))
+        generate(0)
+        generate(1)
         toggle(0)
         toggle(1)
         phase("Traceability","运行中")
@@ -97,20 +106,38 @@ TestCase {
         ui.engine.restart(0)
         tryVerify(()=>ui.engine.workers.get("Collector")!==before,45000)
         phase("Collector","运行中")
-        verify(seen("源码未变，复用版本 "+base.slice(0,12)))
+        verify(seen("复用版本 "+base.slice(0,12)))
         compare(ui.info(0).approved,approved)
         const running=ui.engine.workers.get("Collector")
         source("class Broken { public }")
         ui.engine.restart(0)
-        tryVerify(()=>!ui.engine.builds.size,45000)
+        tryVerify(()=>!ui.engine.checks.size,45000)
         verify(ui.engine.workers.get("Collector")===running)
         compare(ui.engine.deployments.Collector.version,base)
         compare(ui.engine.plans.Collector,running.hash)
         compare(ui.info(0).approved,approved)
         verify(seen("原版本继续运行"))
+        verify(seen("Collector.cs 已变化"))
+        source("using Workbench.SDK; class Bad : Extension { public Bad(int required){} }")
+        generate(0)
+        ui.engine.restart(0)
+        tryVerify(()=>!ui.engine.checks.size,45000)
+        verify(seen("公共无参构造函数"))
+        verify(ui.engine.workers.get("Collector")===running)
+        compare(ui.info(0).approved,approved)
+        compare(ui.engine.plans.Collector,running.hash)
         source('using Workbench.SDK; class Updated: Extension {public override void OnStart(){Log.Info("updated-ok");}}')
-        ui.engine.compile(0)
-        tryVerify(()=>!ui.engine.builds.size,45000)
+        generate(0,"Release")
+        verify(testDisk.read(ui.disk.root()+"/Collector/Collector/obj/Workbench.lastbuild").includes("Release"))
+        const binary=ui.disk.root()+"/Collector/Collector/bin/Release/net10.0-windows/Collector.dll"
+        verify(testDisk.write(binary,"changed"))
+        ui.engine.restart(0)
+        tryVerify(()=>!ui.engine.checks.size,45000)
+        verify(seen("与生成记录不符"))
+        verify(ui.engine.workers.get("Collector")===running)
+        compare(ui.info(0).approved,approved)
+        source('using Workbench.SDK; class Valid: Extension {public override void OnStart(){Log.Info("updated-ok");}}')
+        generate(0,"Release")
         verify(ui.engine.workers.get("Collector")===running)
         compare(ui.engine.deployments.Collector.version,base)
         ui.engine.restart(0)
@@ -122,18 +149,21 @@ TestCase {
         toggle(0)
         phase("Collector","已停止")
         compare(ui.engine.status("Traceability"),"运行中")
+        generate(2)
         toggle(2)
         phase("MesReporter","运行中")
         toggle(2)
         phase("MesReporter","已停止")
         const lastGood=ui.engine.deployments.Collector.version
         source("class Broken { public }")
+        verify(testDisk.generate(ui.disk.root(),"Collector").includes("CS"))
         toggle(0)
         phase("Collector","失败")
-        verify(seen("CS"))
+        verify(seen("未找到 Collector 的成功生成记录"))
         compare(ui.engine.deployments.Collector.version,lastGood)
         compare(ui.engine.status("Traceability"),"运行中")
         source("using Workbench.SDK; class Fault : Extension {public override void OnStart(){Environment.Exit(7);} }")
+        generate(0)
         toggle(0)
         phase("Collector","失败")
         verify(seen("退出码 7"))
@@ -158,6 +188,7 @@ TestCase {
             'public override void OnWriteCompleted(CommunicationResult r){Log.Info("write="+r.Address+"/"+r.Success);}',
             'public override void OnError(Error e){Log.Info("fault="+e.Code+"/"+e.DeviceId+"/"+e.VariableId+"/"+e.Message);}',
             "public override void OnStop(){Log.Info(\"stopped-hook\");} }"].join("\n"))
+        generate(0)
         toggle(0)
         phase("Collector","运行中")
         tryVerify(()=>seen("收到条码 ABC123"),3000)
@@ -191,6 +222,7 @@ TestCase {
     }
     function test_03_stop_timeout(){
         source("using Workbench.SDK; class Slow : Extension { public override void OnStop(){Thread.Sleep(Timeout.Infinite);} }")
+        generate(0)
         toggle(0)
         phase("Collector","运行中")
         toggle(0)
@@ -201,6 +233,7 @@ TestCase {
     function test_04_config(){
         session.workspaceReady=true
         source("using Workbench.SDK; class Setup: Extension {public override async Task OnStartAsync(){var d=await Devices.AddAsync(new DeviceConfig(\"扫码枪\",\"raw-tcp\",\"127.0.0.1:9000\")); Log.Info(d.Name+\"-added\");} }")
+        generate(0)
         toggle(0)
         phase("Collector","运行中")
         verify(seen("扫码枪-added"))
@@ -213,6 +246,7 @@ TestCase {
         session.variables.loadConfig(rows)
         phase("Collector","已停止")
         session.devicesData=session.devicesData.map(d=>Object.assign({},d,{online:true}))
+        generate(1)
         toggle(1)
         phase("Traceability","运行中")
         source([
@@ -231,6 +265,7 @@ TestCase {
             "private void OnScan(string barcode) => Events.Publish(\"扫码完成\", barcode);",
             "public override void OnStop() => Devices.扫码枪.扫码.FrameReceived -= OnScan; }"
         ].join("\n"))
+        generate(0)
         toggle(0)
         phase("Collector","运行中")
         tryVerify(()=>seen("收到条码 xyz"))
@@ -255,6 +290,7 @@ TestCase {
             'await ch.StartAsync(); await ch.StopAsync(); await ch.StartAsync();',
             'await ch.SendAsync("B"); } }'
         ].join("\n")))
+        generate(2)
         toggle(2)
         phase("MesReporter","运行中")
         verify(seen("owner=ChannelBusy"))
@@ -292,8 +328,9 @@ TestCase {
         return JSON.parse(result)
     }
     function test_05_bridge() {
-        verify(external("compile",false).error.includes("取消"))
-        ui.engine.compile(1)
+        verify(external("compile",true).error)
+        verify(external("publish",true).error)
+        generate(1)
         phase("Traceability","已停止")
         verify(!ui.engine.workers.has("Traceability"))
         verify(external("start",false).error.includes("取消"))

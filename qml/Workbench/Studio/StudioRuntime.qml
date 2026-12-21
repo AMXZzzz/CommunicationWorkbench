@@ -15,15 +15,14 @@ QtObject {
     property var plans: ({})
     property bool quitting:false
     readonly property Component factory: Component { ExtensionProcess {} }
-    readonly property ExtensionProcess compiler: ExtensionProcess {}
+    readonly property ExtensionProcess fingerprinter: ExtensionProcess {}
     signal plansChangedByUser()
     property var deployments: ({})
-    readonly property var builds: new Map()
+    readonly property var checks: new Map()
     property var busyIds: []
-    readonly property var candidates: new Map()
     signal completed(int ticket,var result)
     function reply(ticket,result) { if(ticket) completed(ticket,result) }
-    function idle(id) { return deployments[id]?.version ? "已停止" : "未编译" }
+    function idle(id) { return deployments[id]?.version ? "已停止" : "待加载" }
     function status(id) {return Object.prototype.hasOwnProperty.call(states,id)?states[id]:idle(id)}
     function setStatus(id,state) {
         const next=Object.assign({},states)
@@ -47,15 +46,14 @@ QtObject {
         plansChangedByUser()
     }
     // Saving a draft must not change a running deployment or authorize a new one.
-    function lineBinding() {return compiler.fingerprint({lines:Code.lineSchema(workspace.lineRecords)})}
-    function binding() {return compiler.fingerprint({sdk:"2.2",lines:lineBinding(),schema:Code.schema(Code.snapshot(studio))})}
+    function lineBinding() {return fingerprinter.fingerprint({lines:Code.lineSchema(workspace.lineRecords)})}
+    function binding() {return fingerprinter.fingerprint({sdk:"2.2",lines:lineBinding(),schema:Code.schema(Code.snapshot(studio))})}
     function hashFor(index) {
         const d=deployments[studio.projects[index].id]
-        return d && d.binding===binding() ? compiler.fingerprint({version:d.version,binding:d.binding}) : ""
+        return d && d.binding===binding() ? fingerprinter.fingerprint({version:d.version,binding:d.binding}) : ""
     }
-    function commitBuild(index,deployment) {
+    function commitVersion(index,deployment) {
         const id=studio.projects[index].id
-        candidates.delete(id)
         deployments=Object.assign({},deployments,{[id]:deployment})
         const meta=studio.info(index)
         if(meta.approved && meta.approved!==hashFor(index))
@@ -65,74 +63,59 @@ QtObject {
     function canRequest(id,action) {
         const w=workers.get(id)
         if(action==="stop")return !!w && !w.stopped
-        if(builds.has(id))return false
-        if(action==="restart" || (action==="compile" && w))
-            return !!w?.since && !w.stopped && !w.debug
-        return !w && ["compile","start","debug"].includes(action)
+        if(checks.has(id))return false
+        if(action==="restart")return !!w?.since && !w.stopped && !w.debug
+        return !w && ["start","debug"].includes(action)
     }
-    function compile(index,mode="compile",ticket=0) {
+    function loadGenerated(index,mode,ticket=0) {
         const id=studio.projects[index].id, w=workers.get(id)
-        if(!studio.editing || quitting || studio.loadFailed || workspace.transientPreview ||
+        if(!["start","restart","debug"].includes(mode) || !studio.editing || quitting || studio.loadFailed || workspace.transientPreview ||
            !canRequest(id,mode) || !studio.prepare()) {
-            reply(ticket,{error:"无法编译，请检查工程状态和权限"})
+            reply(ticket,{error:"无法加载，请检查工程状态和权限"})
             return
         }
-        const stamp=binding(), debug=mode==="debug", owner=studio.access?.user||""
+        const stamp=binding(), owner=studio.access?.user||""
         const process=factory.createObject(engine)
-        builds.set(id,process)
-        busyIds=Array.from(builds.keys())
-        if(!w)setStatus(id,"编译中")
-        audit(id,"编译",({compile:"手动编译",start:"启动检查",restart:"重启检查",debug:"调试"})[mode]+" · "+owner)
-        let result=null, failure=""
+        checks.set(id,process)
+        busyIds=Array.from(checks.keys())
+        if(!w)setStatus(id,"校验中")
+        audit(id,"校验",({start:"启动",restart:"重启",debug:"调试"})[mode]+" · "+owner)
+        let version="", failure=""
         process.packet.connect(p=>{
-            if(p.op==="built")result=p
+            if(p.op==="verified")version=p.version
             else if(p.message)failure=p.message
         })
         process.output.connect(text=>report(id,text))
         process.exited.connect(error=>{
-            builds.delete(id)
-            busyIds=Array.from(builds.keys())
+            checks.delete(id)
+            busyIds=Array.from(checks.keys())
             process.destroy()
             if(quitting)return
-            if(!studio.editing || owner!==(studio.access?.user||"") || stamp!==binding())failure="账号或现场配置已变化，请重新编译"
+            if(!studio.editing || owner!==(studio.access?.user||"") || stamp!==binding())failure="账号或现场配置已变化，请重新检查工程"
             if(w && (w.stopped || workers.get(id)!==w))failure="工程已停止，操作已取消"
-            if(!result?.version || error || failure){
-                const reason=failure||error||"未生成编译文件"
+            if(!version || error || failure){
+                const reason=failure||error||"请在 VS 生成工程后重试"
                 if(!w)setStatus(id,"失败")
-                audit(id,"编译",reason,true)
+                audit(id,"校验",reason,true)
                 report(id,reason+(w && !w.stopped && workers.get(id)===w?"，原版本继续运行":""),"ERR")
                 reply(ticket,{error:reason})
                 return
             }
-            const {version,sourceHash,reused}=result
-            const deployment={version,binding:stamp,sourceHash}
-            const message=(reused?"源码未变，复用版本 ":debug?"调试编译成功 ":"编译成功 ")+version.slice(0,12)
-            audit(id,"编译",message)
+            const deployment={version,binding:stamp}
+            const message=(version===deployments[id]?.version?"复用版本 ":"已校验 VS 生成版本 ")+version.slice(0,12)
+            audit(id,"校验",message)
             report(id,message)
-            if(debug)return start(index,"","调试 · "+owner,deployment,ticket)
+            if(mode==="debug")return start(index,"","调试 · "+owner,deployment,ticket)
             if(w){
-                // A running version keeps its authorization and startup plan until a clean stop.
-                candidates.set(id,deployment)
-                if(mode==="restart"){
-                    w.restart={ticket,owner,deployment}
-                    stop(id,"重启 · "+owner)
-                    return
-                }
-                report(id,"当前版本继续运行，重启后应用新编译的代码")
-            }else{
-                commitBuild(index,deployment)
-                if(mode==="start")return start(index,"",(ticket?"VS Code":"开发者启动")+" · "+owner,null,ticket)
-                setStatus(id,idle(id))
+                // Keep the active version and its authorization until a clean stop.
+                w.restart={ticket,owner,deployment}
+                stop(id,"重启 · "+owner)
+                return
             }
-            reply(ticket,{version})
+            commitVersion(index,deployment)
+            start(index,"",(ticket?"VS Code":"开发者启动")+" · "+owner,null,ticket)
         })
-        const request={id,source:studio.disk.root()+"/"+id,runtime:studio.disk.runtime(),debug}
-        const cached=candidates.get(id)||deployments[id]
-        if((mode==="start" || mode==="restart") && cached?.sourceHash && cached.binding===stamp){
-            request.cachedSource=cached.sourceHash
-            request.cachedVersion=cached.version
-        }
-        process.launch(true,request)
+        process.launch(true,{id,source:studio.disk.root()+"/"+id,runtime:studio.disk.runtime()})
     }
     function operatorToggle(index){
         if(quitting || workspace.transientPreview || studio.loadFailed || (studio.access && !studio.access.canOperate))return
@@ -155,17 +138,17 @@ QtObject {
     }
     function start(index,expected="",actor="",debugBuild=null,ticket=0) {
         const id=studio.projects[index].id
-        if(workers.has(id)||builds.has(id)||quitting||studio.loadFailed||workspace.transientPreview)return
+        if(workers.has(id)||checks.has(id)||quitting||studio.loadFailed||workspace.transientPreview)return
         if(!expected&&!studio.editing)return
         const devices=Code.snapshot(studio),schema=Code.schema(devices)
         const deployment=debugBuild||deployments[id]
         const hash=debugBuild?"":hashFor(index)
         if(!deployment || (!debugBuild && !hash) || (expected && expected!==hash)) {
             setStatus(id,"失败")
-            audit(id,"启动","SDK、编译版本或现场绑定已变化，请重新编译并授权",true)
-            report(id,"请先检查 SDK 和现场绑定并重新编译。","WRN")
+            audit(id,"启动","SDK、运行版本或现场绑定已变化，请在 VS 重新生成并授权",true)
+            report(id,"请先检查 SDK 和现场绑定并在 VS 重新生成。","WRN")
             setPlan(id,"")
-            reply(ticket,{error:"请先检查绑定并重新编译"})
+            reply(ticket,{error:"请先检查绑定并在 VS 重新生成"})
             return
         }
         const process=factory.createObject(engine)
@@ -197,14 +180,14 @@ QtObject {
                 if(error || quitting || !studio.editing || (studio.access?.user||"")!==owner || deployment.binding!==binding())
                     reply(ticket,{error:error||"重启已取消"})
                 else {
-                    commitBuild(index,deployment)
+                    commitVersion(index,deployment)
                     start(index,"","重启 · "+owner,null,ticket)
                 }
             }
         })
         process.launch(false,{id,version:deployment.version,runtime:studio.disk.runtime(),debug:w.debug,devices,running:running(),directory:studio.path.replace(/[\\/][^\\/]+$/,"")})
     }
-    function restart(index,ticket=0) { compile(index,"restart",ticket) }
+    function restart(index,ticket=0) { loadGenerated(index,"restart",ticket) }
     function stop(id,reason="开发者停止") {
         const w=workers.get(id)
         if(!w || w.stopped)return
@@ -220,7 +203,7 @@ QtObject {
         quitting=true
         studio.resetMonitor()
         workers.forEach(w=>stop(w.id))
-        builds.forEach(p=>p.stop())
+        checks.forEach(p=>p.stop())
     }
     function receive(w,p) {
         if(p.op==="log"){

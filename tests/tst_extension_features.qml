@@ -226,6 +226,8 @@ public sealed class Client : Extension
         });
     }
 }`)
+        verify(ui.prepare())
+        for(const id of ["Traceability","Collector"])compare(testDisk.generate(ui.disk.root(),id),"")
         ui.toggleProject(1)
         phase("Traceability","运行中")
         ui.toggleProject(0)

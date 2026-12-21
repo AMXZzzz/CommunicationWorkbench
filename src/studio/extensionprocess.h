@@ -9,7 +9,7 @@ class ExtensionProcess : public QObject
 public:
     explicit ExtensionProcess(QObject *parent = nullptr);
     ~ExtensionProcess() override;
-    Q_INVOKABLE void launch(bool build, const QVariantMap &input);
+    Q_INVOKABLE void launch(bool inspect, const QVariantMap &input);
     Q_INVOKABLE void send(const QVariantMap &packet);
     Q_INVOKABLE void stop();
     Q_INVOKABLE QString fingerprint(const QVariantMap &data) const;
@@ -21,7 +21,7 @@ private:
     void drain();
     QProcess m_child;
     bool m_stopping = false;
-    bool m_build = false;
+    bool m_inspect = false;
     QString m_error;
     QByteArray m_stderr;
 };

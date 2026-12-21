@@ -40,7 +40,7 @@ Dialog {
             palette.windowText:"#e4e9f4"
         }
         Ink {Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;color:"#9fb5ce";font.pixelSize:12
-            text:"编译后可授权现场启停。授权仅对当前版本和设备绑定有效。"}
+            text:"工作台加载版本后可授权现场启停。授权仅对当前版本和设备绑定有效。"}
         RowLayout {
             Layout.fillWidth:true
             Item {Layout.fillWidth:true}

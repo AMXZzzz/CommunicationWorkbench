@@ -3,7 +3,7 @@
   "displayName": "通讯调试工具 · Workbench",
   "description": "管理本机 Qt 扩展工程，查看设备、变量与事件，编译和调试 C# 扩展。",
   "publisher": "communication-workbench",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "engines": {
     "vscode": "^1.90.0"
   },
@@ -41,12 +41,6 @@
         "category": "通讯调试工具",
         "enablement": "workbenchQt.active",
         "icon": "$(refresh)"
-      },
-      {
-        "command": "workbenchQt.build",
-        "title": "编译工程",
-        "category": "通讯调试工具",
-        "enablement": "workbenchQt.active"
       },
       {
         "command": "workbenchQt.start",
@@ -321,11 +315,6 @@
           "group": "1_events@1"
         },
         {
-          "command": "workbenchQt.build",
-          "when": "view == workbenchQt.projects && viewItem == project",
-          "group": "1_build@0"
-        },
-        {
           "command": "workbenchQt.debug",
           "when": "view == workbenchQt.projects && viewItem == project",
           "group": "1_build@1"
@@ -420,11 +409,6 @@
       ],
       "explorer/context": [
         {
-          "command": "workbenchQt.build",
-          "when": "workbenchQt.active && resourceExtname =~ /^\\.(sln|csproj)$/",
-          "group": "workbench@0"
-        },
-        {
           "command": "workbenchQt.debug",
           "when": "workbenchQt.active && resourceExtname =~ /^\\.(sln|csproj)$/",
           "group": "workbench@2"
@@ -517,10 +501,6 @@
       ],
       "workbenchQt.projectActions": [
         {
-          "command": "workbenchQt.build",
-          "group": "1_run@0"
-        },
-        {
           "command": "workbenchQt.start",
           "group": "1_run@1"
         },
@@ -580,9 +560,9 @@
     },
     "keybindings": [
       {
-        "command": "workbenchQt.build",
+        "command": "workbenchQt.csharp.buildSolution",
         "key": "ctrl+shift+b",
-        "when": "workbenchQt.active && editorLangId == csharp"
+        "when": "workbenchQt.active && workbenchQt.devKit && editorLangId == csharp && resourceScheme == file"
       },
       {
         "command": "workbenchQt.debug",
