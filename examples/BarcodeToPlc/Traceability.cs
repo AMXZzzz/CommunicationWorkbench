@@ -10,8 +10,8 @@ public sealed class Traceability : Extension
 
     private Variable<string>? target;
 
-    /// <summary>订阅「扫码完成」，工程停止时自动解除。</summary>
-    public override void OnStart()
+    /// <summary>每次启动时订阅一次「扫码完成」。返回后工程继续运行，每次收到条码都会调用 OnBarcode。</summary>
+    public override void OnInitialize()
     {
         扫码完成.Subscribe(OnBarcode);
         var plc = Devices.GetAll().SingleOrDefault(d => d.Name == "测试PLC");

@@ -2,6 +2,8 @@
 
 用三个本机 Modbus TCP 从站验证一次参数下发和三个独立的复位动作。示例仅支持 IPv4 回环地址，模拟器随 `WidthControl` 工程启动和停止。
 
+本版使用 SDK 3.0。`OnInitializeAsync()` 只在每次启动时注册调宽操作并连接模拟设备，返回后工程持续等待下发。`OnShutdown()` 在正常停止时释放回环端口。已有示例工程请将 OnStartAsync、OnStop 分别改为 OnInitializeAsync、OnShutdown，再重新生成。
+
 ## 运行
 
 1. 退出其他工作台实例，双击本目录的 `打开调宽示例.cmd`。首次运行会在 `%LOCALAPPDATA%\CommunicationWorkbench\Examples\WidthControl` 创建独立工程，后续保留该工程的修改。

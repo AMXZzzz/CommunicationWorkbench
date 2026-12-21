@@ -1,0 +1,7 @@
+扩展生命周期方法改名，Workbench.SDK 升级至 3.0。已有 C# 工程必须重新生成，旧版运行副本和授权不能直接沿用。
+
+- OnStart 改为 OnInitialize，OnStartAsync 改为 OnInitializeAsync。每次启动只初始化一次，返回后工程继续运行并接收事件。
+- OnStop 改为 OnShutdown，OnStopAsync 改为 OnShutdownAsync。工程正常停止时执行清理。
+- 新建工程、扫码和调宽示例以及中文代码提示已同步更新。设备通道的 StartAsync 和 StopAsync 保持原名。Workbench 插件已更新至 1.6.1，内置事件分析器同步使用 SDK 3.0。
+
+升级后请以工程师身份打开「扩展开发」同步 SDK。工作台保留原有业务源码，请按上述对照修改重写方法及对应的 base 调用，在 VS 或 VS Code 重新生成各工程。启动验证后，检查自动启动计划并按需重新授权现场人员。

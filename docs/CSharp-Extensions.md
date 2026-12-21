@@ -4,7 +4,7 @@
 
 **只打开、编译和运行可信工程。** MSBuild 可以执行构建脚本。每个工程在独立的本机进程中运行，拥有当前 Windows 用户的文件和网络权限，能够读写现场设备。进程隔离不提供安全沙箱。请先在离线工程调试。
 
-v1.0.30 沿用 SDK 2.2。请将 Workbench 插件更新至 1.6.0 并重新加载 VS Code。使用过 v1.0.22 共享事件的工程，先按[跨工程事件](#跨工程事件)更新两端源码。由工程师在 VS 重新生成、核对运行结果，并按需授权现场启停和恢复自动启动。
+**v1.0.31 使用 SDK 3.0，配套 Workbench 插件为 1.6.1。** 从旧版升级前请查看[工程生命周期](#工程生命周期)。已有工程需要更新方法名并重新生成。使用过 v1.0.22 共享事件的工程，还需按[跨工程事件](#跨工程事件)更新两端源码。
 
 ## 首次使用
 
@@ -35,7 +35,7 @@ v1.0.30 沿用 SDK 2.2。请将 Workbench 插件更新至 1.6.0 并重新加载 
 | --- | --- |
 | Ctrl+S | 保存到磁盘，正在运行的版本保持不变 |
 | F9、F5 | 在入口处设置断点，调试当前工程。工作台加载 VS 已生成的版本，宿主最多等待调试器 60 秒。调试会读写真实设备，不加入自动启动 |
-| 停止调试 | 调试器可能直接结束进程。需要执行 OnStop 清理时，先让断点继续运行，再从 Qt 停止 |
+| 停止调试 | 调试器可能直接结束进程。需要执行 OnShutdown 清理时，先让断点继续运行，再从 Qt 停止 |
 | 生成、Ctrl+Shift+B | 右键指定工程，或在 C# 编辑器中按快捷键生成当前文件所属项目。生成操作不会启停工程 |
 | 启动 | 工程师启动前，工作台检查生成记录、源码、绑定、输出文件和入口类，将通过校验的文件复制到本机 Runtime 目录运行。启动成功后保存自动启动计划 |
 | 重启 | 校验通过后停止原进程并切换版本。源码已改但未生成、生成失败或输出损坏时，保留原进程、授权和自动启动计划 |
@@ -46,7 +46,24 @@ v1.0.30 沿用 SDK 2.2。请将 Workbench 插件更新至 1.6.0 并重新加载 
 
 工作台不会运行项目的构建脚本。工程师启动和重启时校验 VS 输出。自动恢复和现场人员启动使用工作台保留的运行副本，单独生成、清除或修改源码不会改变这些副本。现场人员只能启动工程师已授权的版本。
 
-一个工程只保留一个可无参实例化的非抽象 `Extension` 子类。宿主调用 `OnStartAsync()`，默认转调 `OnStart()`。退出调用 `OnStopAsync()`，默认转调 `OnStop()`。每个阶段按需重写同步或异步版本。注册好回调后返回，长任务使用 `Stopping` 取消令牌。
+## 工程生命周期
+
+一个工程只保留一个可无参实例化的非抽象 `Extension` 子类。**初始化方法返回后，工程继续运行。** 例如追溯工程在初始化时订阅「扫码完成」，之后每收到一条消息就调用一次 `OnBarcode`。无需用无限循环维持工程运行。
+
+| 阶段 | 旧方法 | SDK 3.0 方法 | 调用时机 |
+| --- | --- | --- | --- |
+| 同步初始化 | `OnStart()` | `OnInitialize()` | 每次启动时执行一次，可订阅事件、注册操作 |
+| 异步初始化 | `OnStartAsync()` | `OnInitializeAsync()` | 工作台等待返回的任务完成，再将工程标记为运行中 |
+| 同步清理 | `OnStop()` | `OnShutdown()` | 正常停止时释放资源 |
+| 异步清理 | `OnStopAsync()` | `OnShutdownAsync()` | 正常停止时等待清理完成，超过停止时限会强制结束进程 |
+
+每个阶段按需重写同步或异步方法中的一个。宿主调用异步方法，默认实现转调同步方法。重写异步方法后，只有显式调用对应的基类实现才会转调同步方法。长任务应观察 `Stopping` 取消令牌。进入清理阶段时令牌已取消，不能再发起设备请求。
+
+### 已有工程升级
+
+1. 升级工作台后，以工程师身份打开「扩展开发」同步 SDK 和中文注释。工作台保留原有业务源码。使用 VS Code 时请安装配套插件并重新加载窗口。
+2. 对照上表修改 `Extension` 子类中已有的重写方法和对应的 `base` 调用，保留原来的返回类型与业务逻辑。设备通道的 `StartAsync()` 和 `StopAsync()` 名称不变。
+3. 在 VS 或 VS Code 重新生成各工程。旧 SDK 生成的运行副本不能在新版启动。由工程师启动新版本，核对运行结果和自动启动计划，按需重新授权现场人员。
 
 多个工程可同时运行。请明确同一写入地址的责任方。同一 Windows 用户只能运行一个 Qt 工作台。关闭 VS Code 不会停止正式运行的扩展。Qt 账号退出会关闭本机插件通道和调试任务，正式任务继续运行；外部编辑器和源码文件仍需通过 Windows 权限保护。
 
@@ -67,7 +84,7 @@ public sealed class SpeedMonitor : Extension
 {
     private static readonly Topic<short> 速度更新 = new("速度更新");
 
-    public override async Task OnStartAsync()
+    public override async Task OnInitializeAsync()
     {
         var device = Devices.一号线;
         var speed = device.速度;
@@ -89,8 +106,8 @@ public sealed class SpeedMonitor : Extension
 - 使用 `Devices.GetAll()`、`device.Variables`、`Variables.GetById<short>(key)` 获取实例。设备或变量名称经过标识符转换，同名加序号。运行中已绑定的设备、变量配置或排列变化会使当前共享该表的扩展停止，重新启动时使用新绑定。
 - `await Devices.AddAsync(new DeviceConfig("新设备", "modbus-tcp", "127.0.0.1:1502"))` 会保存为设备管理中的新设备，默认不连接。先检查是否已存在，避免重复创建。通过返回的设备对象调用 `ConnectAsync()` 或 `DisconnectAsync()` 提交连接请求，实际状态查看 `IsConnected`。
 - 对自由协议变量使用 `FrameReceived`、`StartAsync()`、`SendAsync(text)`、`StopAsync()`。收发沿用工作台已有的独占通道，使用变量配置的起止符。
-- 另一工程在自己的入口类里声明同名、同类型的事件，在 `OnStart()` 中调用 `速度更新.Subscribe(n => Log.Info(n.ToString()))`。通过 `Extensions.Traceability.IsRunning` 查询工程状态。
-- 入口和事件回调在扩展自己的 STA 调度线程执行，可使用 C# 创建 WPF 窗口。请避免长时间阻塞该线程。长任务在后台执行并观察 `Stopping` 取消令牌。在 `OnStop` 或 `OnStopAsync` 中清理资源，停止后不再接受新的设备请求。
+- 另一工程在自己的入口类里声明同名、同类型的事件，在 `OnInitialize()` 中调用 `速度更新.Subscribe(n => Log.Info(n.ToString()))`。通过 `Extensions.Traceability.IsRunning` 查询工程状态。
+- 入口和事件回调在扩展自己的 STA 调度线程执行，可使用 C# 创建 WPF 窗口。请避免长时间阻塞该线程。长任务在后台执行并观察 `Stopping` 取消令牌。在 `OnShutdown` 或 `OnShutdownAsync` 中清理资源，停止后不再接受新的设备请求。
 
 ## 跨工程事件
 
@@ -116,7 +133,7 @@ private void OnScan(string barcode)
 ```csharp
 private static readonly Topic<string> 扫码完成 = new("扫码完成");
 
-public override void OnStart()
+public override void OnInitialize()
 {
     扫码完成.Subscribe(OnBarcode);
 }
@@ -173,7 +190,7 @@ private async Task OnBarcode(string barcode)
 
 ## 批量读写与多点订阅
 
-下面的代码可放在 `OnStartAsync()` 中。批量请求按设备并行，同一设备按输入顺序下发，沿用原有通讯队列。每个点位都有独立的 `CommunicationResult`，结果顺序与传入顺序一致。某项被拒绝时，其他项继续执行。批量写入不具备事务性，已写入的值不会回滚。
+下面的代码可放在 `OnInitializeAsync()` 中。批量请求按设备并行，同一设备按输入顺序下发，沿用原有通讯队列。每个点位都有独立的 `CommunicationResult`，结果顺序与传入顺序一致。某项被拒绝时，其他项继续执行。批量写入不具备事务性，已写入的值不会回滚。
 
 ```csharp
 var speed = Devices.一号线.速度;
@@ -193,7 +210,7 @@ foreach (var item in written.Items.Where(r => !r.Success))
     Log.Warn($"{item.VariableId} · {item.Error!.Code}");
 ```
 
-`Subscribe` 默认通知每次有效采集和自由协议帧。传入 `changesOnly: true` 只接收值变化。重复点位只注册一次。示例在方法退出时取消订阅，需要长期监听时将返回值保存在字段中，在 `OnStop()` 调用 `Dispose()`。订阅沿用已有采集，不会更改轮询配置。
+`Subscribe` 默认通知每次有效采集和自由协议帧。传入 `changesOnly: true` 只接收值变化。重复点位只注册一次。示例在方法退出时取消订阅，需要长期监听时将返回值保存在字段中，在 `OnShutdown()` 调用 `Dispose()`。订阅沿用已有采集，不会更改轮询配置。
 
 ## 产线、工站与报警
 
@@ -231,7 +248,7 @@ if (await UI.ConfirmAsync("已核对该次扫码报警？"))
 
 ## 操作 Hook
 
-从 v1.0.27 起，工作台将 `Hooks`、`HookContext`、`HookResult` 写进每个工程自己的 `Workbench.g.cs`，通过 SDK 2.2 的 `Services` 请求和应答。打开一次扩展开发同步目录，再到 VS 生成。没有公共源码目录，也无需安装新的 SDK。使用自定义操作时可由不同工程分别注册处理器。
+工作台将 `Hooks`、`HookContext`、`HookResult` 写进每个工程自己的 `Workbench.g.cs`，通过 SDK 的 `Services` 请求和应答。打开一次扩展开发同步目录，再到 VS 生成。各工程无需公共源码目录，可分别为自定义操作注册处理器。
 
 | 入口 | 使用的常量 | 可选筛选 |
 | --- | --- | --- |
@@ -243,7 +260,7 @@ if (await UI.ConfirmAsync("已核对该次扫码报警？"))
 以下代码放在 [WidthControl 示例](../examples/WidthControl/README.md) 的扩展类中，演示同一操作的三个阶段。完整示例还会读取每台设备的就绪点，并在到位后复位。
 
 ```csharp
-public override void OnStart()
+public override void OnInitialize()
 {
     var width = Lines.整线调宽测试线.Parameters.宽度;
     Hooks.Before(Hooks.ParameterWrite, e =>
@@ -313,7 +330,7 @@ UI.AddCommand("测试入站", async () =>
 
 ## 工作台按钮、菜单与通知
 
-在 `OnStart()` 中注册操作。扫码示例假定本工程已启动该自由协议通道。`AddCommand` 同时显示在「运行中心」和标题栏「扩展操作」中。`AddMenuItem` 在标题栏菜单中按组显示。异步处理期间同一入口禁用，返回的 `IDisposable` 可提前移除入口。
+在 `OnInitialize()` 中注册操作。扫码示例假定本工程已启动该自由协议通道。`AddCommand` 同时显示在「运行中心」和标题栏「扩展操作」中。`AddMenuItem` 在标题栏菜单中按组显示。异步处理期间同一入口禁用，返回的 `IDisposable` 可提前移除入口。
 
 ```csharp
 UI.AddCommand("重新扫码", async () =>
@@ -330,7 +347,7 @@ UI.AddMenuItem("维护", "采集状态", () =>
 
 ## 工程间服务调用
 
-服务提供方先启动，在 `Traceability` 的 `OnStart()` 注册服务。异步示例假设现场工程目录已有逐行保存条码的 `工单清单.txt`。每个工程内服务名唯一，调用注册对象的 `Dispose()` 后停止接受新请求。
+服务提供方先启动，在 `Traceability` 的 `OnInitialize()` 注册服务。异步示例假设现场工程目录已有逐行保存条码的 `工单清单.txt`。每个工程内服务名唯一，调用注册对象的 `Dispose()` 后停止接受新请求。
 
 ```csharp
 Services.Register<string, bool>("检查条码", code => code.StartsWith("PCB-"));
@@ -382,7 +399,7 @@ using Workbench.SDK;
 
 public sealed class TwoScanners : Extension
 {
-    public override Task OnStartAsync() => Task.WhenAll(
+    public override Task OnInitializeAsync() => Task.WhenAll(
         Devices.扫码枪A.扫码.StartAsync(),
         Devices.扫码枪B.扫码.StartAsync());
 

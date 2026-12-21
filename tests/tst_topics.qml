@@ -95,7 +95,7 @@ TestCase {
         compare(testDisk.read(entry),code)
     }
     function test_02_compile_time(){
-        start('public class Bad:Extension {private static readonly Topic<string> 扫码完成 = new("扫码完成"); public override void OnStart(){扫码完成.Publish(123); 未知.Publish("x");}}',"失败")
+        start('public class Bad:Extension {private static readonly Topic<string> 扫码完成 = new("扫码完成"); public override void OnInitialize(){扫码完成.Publish(123); 未知.Publish("x");}}',"失败")
         verify(messages().includes("请先在 VS 生成"),messages())
     }
     function test_03_serial_and_stop(){
@@ -104,7 +104,7 @@ public sealed class Receiver : Extension
 {
     private static readonly Topic<string> 复检完成 = new("复检完成");
     private static readonly Topic<int> 检测完成 = new("检测完成");
-    public override void OnStart()
+    public override void OnInitialize()
     {
         复检完成.Subscribe(text => Log.Info("sync:" + text));
         var cancelled = 复检完成.Subscribe(text => Log.Info("cancelled:" + text));
@@ -132,7 +132,7 @@ public sealed class Receiver : Extension
         Log.Info("end/" + value);
     }
 
-    public override void OnStop() => Log.Info("user stopped");
+    public override void OnShutdown() => Log.Info("user stopped");
 }`)
         waitForLog("begin/4")
         const history=ui.engine.history
@@ -167,7 +167,7 @@ public sealed class Receiver : Extension
         compare(ui.engine.hashFor(0),hash)
     }
     function test_03_independent_rebuild(){
-        const code='public sealed class Probe:Extension {private static readonly Topic<string> 扫码完成 = new("扫码完成"); public override void OnStart(){Log.Info(扫码完成.Name);}}'
+        const code='public sealed class Probe:Extension {private static readonly Topic<string> 扫码完成 = new("扫码完成"); public override void OnInitialize(){Log.Info(扫码完成.Name);}}'
         start(code)
         const first=ui.engine.deployments.Collector
         const peer=ui.disk.root()+"/Traceability/Traceability/Traceability.cs"
@@ -199,7 +199,7 @@ public sealed class Receiver : Extension
 public sealed class Slow : Extension
 {
     private static readonly Topic<bool> 产品到位 = new("产品到位");
-    public override void OnStart()
+    public override void OnInitialize()
     {
         产品到位.Subscribe(async present => {
             Log.Info("bounded:" + present);
@@ -213,6 +213,40 @@ public sealed class Slow : Extension
         tryVerify(()=>ui.engine.history.snapshot("产品到位","","issue","队列已满").rows.length>=6)
         stop()
         compare(messages().split("bounded:True").length,2)
+    }
+    function test_05_lifecycle(){
+        start(`
+public sealed class Lifecycle : Extension
+{
+    public override void OnInitialize() => Log.Info("unexpected-sync-init");
+    public override void OnShutdown() => Log.Info("unexpected-sync-cleanup");
+    public override async Task OnInitializeAsync()
+    {
+        await Task.Yield();
+        Events.Subscribe<string>("扫码完成", code => Log.Info("late-event/" + code));
+        UI.AddMenuItem("测试", "发送条码", () => Events.Publish("扫码完成", "ABC"));
+        Log.Info("init-finished");
+    }
+    public override async Task OnShutdownAsync()
+    {
+        await Task.Delay(30);
+        if (Stopping.IsCancellationRequested) Log.Info("cleanup-finished");
+    }
+}`)
+        verify(messages().includes("init-finished"))
+        const bridge=ui.engine.bridge
+        const send=()=>bridge.actions.find(a=>a.title==="发送条码")
+        for(let i=1;i<=2;i++){
+            tryVerify(()=>!!send() && bridge.enabled(send()))
+            verify(bridge.trigger(send()))
+            tryVerify(()=>messages().split("late-event/ABC").length===i+1)
+            compare(ui.engine.status("Collector"),"运行中")
+        }
+        stop()
+        compare(messages().split("init-finished").length,2)
+        compare(messages().split("cleanup-finished").length,2)
+        verify(!messages().includes("unexpected-sync-"))
+        verify(!send())
     }
     function cleanupTestCase(){ui.engine.shutdown()}
 }

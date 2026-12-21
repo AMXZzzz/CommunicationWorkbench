@@ -133,7 +133,7 @@ internal static partial class Program
         {
             foreach (var point in Variables.GetAll()) point.ClearHandlers();
             await Events.StopAsync();
-            if (extension!=null) await extension.OnStopAsync();
+            if (extension!=null) await extension.OnShutdownAsync();
         }
         catch (Exception e) { Send(new {op="log",level="ERR",message=e.ToString()}); }
         finally { dispatcher.InvokeShutdown(); }
@@ -145,7 +145,7 @@ internal static partial class Program
         {
             extension=(Extension)Activator.CreateInstance(type)!;
             ObserveOverrides(type);
-            await extension.OnStartAsync();
+            await extension.OnInitializeAsync();
             if (stopping==0) Send(new {op="started"});
         }
         catch (Exception e)

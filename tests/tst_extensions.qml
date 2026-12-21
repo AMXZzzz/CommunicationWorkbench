@@ -126,7 +126,7 @@ TestCase {
         verify(ui.engine.workers.get("Collector")===running)
         compare(ui.info(0).approved,approved)
         compare(ui.engine.plans.Collector,running.hash)
-        source('using Workbench.SDK; class Updated: Extension {public override void OnStart(){Log.Info("updated-ok");}}')
+        source('using Workbench.SDK; class Updated: Extension {public override void OnInitialize(){Log.Info("updated-ok");}}')
         generate(0,"Release")
         verify(testDisk.read(ui.disk.root()+"/Collector/Collector/obj/Workbench.lastbuild").includes("Release"))
         const binary=ui.disk.root()+"/Collector/Collector/bin/Release/net10.0-windows/Collector.dll"
@@ -136,7 +136,7 @@ TestCase {
         verify(seen("与生成记录不符"))
         verify(ui.engine.workers.get("Collector")===running)
         compare(ui.info(0).approved,approved)
-        source('using Workbench.SDK; class Valid: Extension {public override void OnStart(){Log.Info("updated-ok");}}')
+        source('using Workbench.SDK; class Valid: Extension {public override void OnInitialize(){Log.Info("updated-ok");}}')
         generate(0,"Release")
         verify(ui.engine.workers.get("Collector")===running)
         compare(ui.engine.deployments.Collector.version,base)
@@ -162,7 +162,7 @@ TestCase {
         verify(seen("未找到 Collector 的成功生成记录"))
         compare(ui.engine.deployments.Collector.version,lastGood)
         compare(ui.engine.status("Traceability"),"运行中")
-        source("using Workbench.SDK; class Fault : Extension {public override void OnStart(){Environment.Exit(7);} }")
+        source("using Workbench.SDK; class Fault : Extension {public override void OnInitialize(){Environment.Exit(7);} }")
         generate(0)
         toggle(0)
         phase("Collector","失败")
@@ -170,7 +170,7 @@ TestCase {
         compare(ui.engine.status("Traceability"),"运行中")
         source([
             "using Workbench.SDK; namespace Workshop; public class Collector: Extension {",
-            "public override async Task OnStartAsync(){",
+            "public override async Task OnInitializeAsync(){",
             "Devices.一号线.速度.ValueChanged += n => Log.Info(\"callback=\"+n);",
             "short n=await Devices.一号线.速度.ReadAsync();",
             'var result=await Devices.一号线.速度.ReadWithResultAsync();',
@@ -187,7 +187,7 @@ TestCase {
             'public override void OnCommunicationCompleted(CommunicationResult r){if(r.Success)Log.Info("ok="+r.Operation+"/"+r.VariableId);}',
             'public override void OnWriteCompleted(CommunicationResult r){Log.Info("write="+r.Address+"/"+r.Success);}',
             'public override void OnError(Error e){Log.Info("fault="+e.Code+"/"+e.DeviceId+"/"+e.VariableId+"/"+e.Message);}',
-            "public override void OnStop(){Log.Info(\"stopped-hook\");} }"].join("\n"))
+            "public override void OnShutdown(){Log.Info(\"stopped-hook\");} }"].join("\n"))
         generate(0)
         toggle(0)
         phase("Collector","运行中")
@@ -221,7 +221,7 @@ TestCase {
         phase("Traceability","已停止")
     }
     function test_03_stop_timeout(){
-        source("using Workbench.SDK; class Slow : Extension { public override void OnStop(){Thread.Sleep(Timeout.Infinite);} }")
+        source("using Workbench.SDK; class Slow : Extension { public override void OnShutdown(){Thread.Sleep(Timeout.Infinite);} }")
         generate(0)
         toggle(0)
         phase("Collector","运行中")
@@ -232,7 +232,7 @@ TestCase {
     }
     function test_04_config(){
         session.workspaceReady=true
-        source("using Workbench.SDK; class Setup: Extension {public override async Task OnStartAsync(){var d=await Devices.AddAsync(new DeviceConfig(\"扫码枪\",\"raw-tcp\",\"127.0.0.1:9000\")); Log.Info(d.Name+\"-added\");} }")
+        source("using Workbench.SDK; class Setup: Extension {public override async Task OnInitializeAsync(){var d=await Devices.AddAsync(new DeviceConfig(\"扫码枪\",\"raw-tcp\",\"127.0.0.1:9000\")); Log.Info(d.Name+\"-added\");} }")
         generate(0)
         toggle(0)
         phase("Collector","运行中")
@@ -250,7 +250,7 @@ TestCase {
         toggle(1)
         phase("Traceability","运行中")
         source([
-            "using Workbench.SDK; class Scanner : Extension { public override async Task OnStartAsync(){",
+            "using Workbench.SDK; class Scanner : Extension { public override async Task OnInitializeAsync(){",
             "var ch=Devices.扫码枪.扫码; ch.FrameReceived += OnScan;",
             'var other=Devices.打印机.打印;',
             'await Task.WhenAll(ch.StartAsync(),other.StartAsync());',
@@ -263,7 +263,7 @@ TestCase {
             'public override void OnDeviceConnected(Device d)=>Log.Info("up="+d.Id);',
             'public override void OnError(Error e)=>Log.Info("error="+e.Code+":"+e.Message);',
             "private void OnScan(string barcode) => Events.Publish(\"扫码完成\", barcode);",
-            "public override void OnStop() => Devices.扫码枪.扫码.FrameReceived -= OnScan; }"
+            "public override void OnShutdown() => Devices.扫码枪.扫码.FrameReceived -= OnScan; }"
         ].join("\n"))
         generate(0)
         toggle(0)
@@ -284,7 +284,7 @@ TestCase {
         tryVerify(()=>seen("frames=3:78 79 7A"))
         verify(testDisk.write(ui.disk.root()+"/MesReporter/MesReporter/MesReporter.cs",[
             'using Workbench.SDK; class Independent : Extension {',
-            'public override async Task OnStartAsync(){',
+            'public override async Task OnInitializeAsync(){',
             'try {await Devices.扫码枪.扫码.StopAsync();}catch(CommunicationException e){Log.Info("owner="+e.Result.Error!.Code);}',
             'var ch=Devices.打印机.打印;',
             'await ch.StartAsync(); await ch.StopAsync(); await ch.StartAsync();',

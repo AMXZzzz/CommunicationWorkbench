@@ -2,19 +2,20 @@ using System.Text.Json;
 
 namespace Workbench.SDK;
 
-/// <summary>扩展工程入口基类。重写启动和停止方法实现工程逻辑。</summary>
+/// <summary>扩展工程入口基类。工作台在初始化完成后保持工程运行并分发事件，正常停止时调用清理方法。</summary>
 public abstract class Extension
 {
     /// <summary>工程停止时取消的令牌，可用于结束异步循环和等待。</summary>
     public CancellationToken Stopping => Session.Stop.Token;
-    /// <summary>工程启动时执行的同步初始化逻辑。</summary>
-    public virtual void OnStart() { }
-    /// <summary>工程停止时执行的同步清理逻辑。</summary>
-    public virtual void OnStop() { }
-    /// <summary>工程启动时执行的异步初始化逻辑。默认调用 OnStart。</summary>
-    public virtual Task OnStartAsync() { OnStart(); return Task.CompletedTask; }
-    /// <summary>工程停止时执行的异步清理逻辑。默认调用 OnStop。</summary>
-    public virtual Task OnStopAsync() { OnStop(); return Task.CompletedTask; }
+    /// <summary>每次启动时初始化一次。可在此订阅事件，方法返回后工程继续运行。需要异步初始化时请重写 OnInitializeAsync。</summary>
+    public virtual void OnInitialize() { }
+    /// <summary>工作台每次启动时调用一次，等待初始化完成后将工程标记为运行中。默认调用 OnInitialize，重写时通常只选一种。</summary>
+    public virtual Task OnInitializeAsync() { OnInitialize(); return Task.CompletedTask; }
+
+    /// <summary>工程正常停止时释放资源。此时 Stopping 已取消，无法再发起设备请求。需要异步清理时请重写 OnShutdownAsync。</summary>
+    public virtual void OnShutdown() { }
+    /// <summary>正常停止时执行异步清理，工作台等待清理完成。默认调用 OnShutdown，请在停止超时前返回。</summary>
+    public virtual Task OnShutdownAsync() { OnShutdown(); return Task.CompletedTask; }
 
     /// <summary>设备从离线变为在线时触发。启动时已在线的设备请查询 IsConnected。</summary>
     public virtual void OnDeviceConnected(Device device) { }

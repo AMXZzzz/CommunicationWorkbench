@@ -12,11 +12,11 @@ public sealed class Collector : Extension
     private readonly DemoDevices demo = new();
 
     /// <summary>独立模拟工程退出时关闭本机模拟设备。</summary>
-    public override void OnStop() => demo.Dispose();
+    public override void OnShutdown() => demo.Dispose();
 #endif
 
-    /// <summary>先订阅扫码枪，再打开接收通道。工程停止时工作台自动释放通道和订阅。</summary>
-    public override async Task OnStartAsync()
+    /// <summary>每次启动时初始化一次。先订阅扫码枪，再打开接收通道。返回后工程继续接收条码。</summary>
+    public override async Task OnInitializeAsync()
     {
 #if BARCODE_DEMO
         await demo.StartAsync(Stopping);

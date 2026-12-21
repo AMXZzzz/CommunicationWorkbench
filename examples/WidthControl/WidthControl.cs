@@ -58,7 +58,8 @@ public sealed class WidthControl : Extension
     ];
     private readonly List<LoopbackPlc> simulators = [];
 
-    public override async Task OnStartAsync()
+    /// <summary>每次启动时检查点位并注册调宽操作。初始化完成后工程继续运行，等待整线下发。</summary>
+    public override async Task OnInitializeAsync()
     {
         for (int i = 0; i < axes.Length; i++)
             axes[i].CheckTypes();
@@ -105,7 +106,8 @@ public sealed class WidthControl : Extension
         Log.Info("整线调宽完成，所有开始调宽标志已复位。");
     }
 
-    public override void OnStop()
+    /// <summary>工程正常停止时关闭模拟设备，释放回环端口。</summary>
+    public override void OnShutdown()
     {
         foreach (var plc in simulators) plc.Dispose();
     }

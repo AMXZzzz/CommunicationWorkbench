@@ -1,5 +1,5 @@
 
-// Compiled into each independent project, alongside Catalog. No SDK binary dependency beyond 2.2.
+// Compiled into each independent project alongside Catalog, using Workbench.SDK.Services.
 #nullable enable
 
 /// <summary>一次操作的最终结果。替代执行可返回业务数据。Items 只包含真实的写入回执。</summary>

@@ -114,7 +114,7 @@ TestCase {
         source("Traceability",`
 public sealed class Provider : Extension
 {
-    public override void OnStart()
+    public override void OnInitialize()
     {
         Services.Register<string,bool>("检查条码", text => text=="条码");
         Services.RegisterAsync<string,bool>("跨工程解除", (name,_)=>Alarms.ClearAsync(name,Lines.一号线.Stations.上板机));
@@ -139,7 +139,7 @@ public sealed class Client : Extension
     public override void OnAlarm(Alarm a) => Log.Info("raised-"+a.Name);
     public override void OnAlarmCleared(Alarm a) => Log.Info("ended-"+a.Name);
     static void Check(bool result,string why) { if(!result)throw new Exception(why); }
-    public override async Task OnStartAsync()
+    public override async Task OnInitializeAsync()
     {
         var speed=Devices.PLC.速度;
         int count=0, changes=0;

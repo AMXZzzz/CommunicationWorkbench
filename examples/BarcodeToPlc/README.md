@@ -1,6 +1,8 @@
 # 扫码写入 PLC
 
-这个示例用本机两个 TCP 服务模拟扫码枪和测试 PLC。工作台接收真实 TCP 报文，通过 Modbus TCP 写入保持寄存器，随后读回并核对。运行示例需要工作台配套的 SDK 2.2、.NET SDK 10 或 11 和匹配的 .NET 桌面运行时。
+这个示例用本机两个 TCP 服务模拟扫码枪和测试 PLC。工作台接收真实 TCP 报文，通过 Modbus TCP 写入保持寄存器，随后读回并核对。运行示例需要工作台配套的 SDK 3.0、.NET SDK 10 或 11 和匹配的 .NET 桌面运行时。
+
+`Traceability` 每次启动时在 `OnInitialize()` 中订阅一次「扫码完成」。方法返回后工程保持运行，后续每次扫码都会调用 `OnBarcode`。正常停止时工作台自动解除订阅。已有工程请将 OnStart、OnStop 分别改为 OnInitialize、OnShutdown，异步版本保留 Async 后缀，再重新生成。
 
 ## 运行
 

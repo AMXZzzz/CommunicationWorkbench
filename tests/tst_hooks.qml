@@ -59,7 +59,7 @@ TestCase {
         start("Collector",`
 public sealed class Provider : Extension
 {
-    public override void OnStart()
+    public override void OnInitialize()
     {
         Hooks.Before(Hooks.ParameterWrite, async e => {
             if (e.ParameterName!="宽度" || e.Targets.Length!=2 || await Devices.one.目标.ReadAsync()!=1)
@@ -120,7 +120,7 @@ public sealed class Provider : Extension
         start("Traceability",`
 public sealed class Client : Extension
 {
-    public override void OnStart()
+    public override void OnInitialize()
     {
         UI.AddCommand("自定义",async ()=>{
             using(var check=Hooks.Before("扫码完成",e=>{e.Cancel("暂时拒绝");return Task.CompletedTask;})) {

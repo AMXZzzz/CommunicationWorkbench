@@ -140,6 +140,8 @@ TestCase {
         for(const p of Catalog.templates()){
             const source=testDisk.read(ui.disk.root()+"/"+p.id+"/"+p.id+"/"+p.id+".cs")
             verify(source.includes("class "+p.id+" : Extension"))
+            verify(source.includes("OnInitialize"))
+            verify(source.includes("继续"))
             verify(!source.includes("#define BARCODE_DEMO"))
         }
         compare(testDisk.read(ui.disk.root()+"/Collector/Collector/DemoDevices.cs"),"")
@@ -150,9 +152,19 @@ TestCase {
         verify(ui.addDraft("Inspection"))
         verify(!ui.addDraft("inspection"))
         const path=ui.disk.root()+"/Inspection/Inspection/Main.cs"
-        verify(testDisk.read(path).includes(": Extension"))
+        const source=testDisk.read(path)
+        verify(source.includes(": Extension"))
+        verify(source.includes("public override void OnInitialize()"))
+        verify(source.includes("方法返回后工程继续运行"))
+        verify(source.includes("public override void OnShutdown()"))
         verify(testDisk.read(ui.disk.root()+"/Inspection/Inspection/Inspection.csproj").includes("<RootNamespace>Workshop</RootNamespace>"))
         const docs=ui.disk.root()+"/Inspection/Workbench.SDK.xml"
+        const xml=testDisk.read(docs)
+        for(const name of ["OnInitialize","OnInitializeAsync","OnShutdown","OnShutdownAsync"])
+            verify(xml.includes('M:Workbench.SDK.Extension.'+name+'"'),name)
+        verify(xml.includes("方法返回后工程继续运行"))
+        verify(!xml.includes("M:Workbench.SDK.Extension.OnStart"))
+        verify(!xml.includes("M:Workbench.SDK.Extension.OnStop"))
         verify(testDisk.read(docs).includes("M:Workbench.SDK.RawChannel.StartAsync"))
         verify(testDisk.read(docs).includes("M:Workbench.SDK.Extension.OnSample"))
         verify(testDisk.read(docs).includes("M:Workbench.SDK.RawChannel.SendAsync"))

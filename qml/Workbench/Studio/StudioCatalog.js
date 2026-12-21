@@ -17,6 +17,7 @@ function entries(rows, device) {
             [row.address, row.kind, access[row.access] || ""].filter(Boolean).join("  ·  ")}
     })
 }
+const initializeComment="    /// <summary>每次启动时初始化一次。可在此订阅事件，方法返回后工程继续运行。</summary>"
 function templates() {
     return [
         {id:"Collector", name:"数据采集", purpose:"接收扫码枪条码，逐帧发布「扫码完成」"},
@@ -24,7 +25,7 @@ function templates() {
         {id:"MesReporter", name:"MES 上报", purpose:"查看扫码追溯工程信息，不自动上传数据", source:[
             "using Workbench.SDK;", "", "namespace Workshop;", "",
             "public sealed class MesReporter : Extension", "{",
-            "    public override void OnStart()", "    {",
+            initializeComment, "    public override void OnInitialize()", "    {",
             "        // 查看工程中的其他扩展实例",
             "        var source = Extensions.Traceability;", "        Log.Info(source.Name);", "    }", "}"
         ].join("\n")}
@@ -37,5 +38,13 @@ function validId(id) {
         && !/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]|__proto__|prototype|constructor|Extensions_)$/i.test(id)
 }
 function entry(id){
-    return "using Workbench.SDK;\n\nnamespace Workshop;\n\npublic sealed class "+id+" : Extension\n{\n    public override void OnStart()\n    {\n        Log.Info(\"工程已启动\");\n    }\n\n    public override void OnStop()\n    {\n        Log.Info(\"工程已停止\");\n    }\n}\n"
+    return [
+        "using Workbench.SDK;", "", "namespace Workshop;", "",
+        "public sealed class "+id+" : Extension", "{",
+        initializeComment, "    public override void OnInitialize()", "    {",
+        '        Log.Info("工程初始化完成");', "    }", "",
+        "    /// <summary>工程正常停止时执行，释放本工程持有的资源。</summary>",
+        "    public override void OnShutdown()", "    {",
+        '        Log.Info("工程清理完成");', "    }", "}", ""
+    ].join("\n")
 }

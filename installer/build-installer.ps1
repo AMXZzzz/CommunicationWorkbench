@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "1.0.30",
-    [string]$VersionNum = "1.0.30.0",
+    [string]$Version = "1.0.31",
+    [string]$VersionNum = "1.0.31.0",
     [string]$Notes = "例行版本更新与体验优化。",
     [string]$BaseUrl = ""
 )

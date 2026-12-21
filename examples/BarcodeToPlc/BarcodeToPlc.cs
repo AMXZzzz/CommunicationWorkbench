@@ -11,7 +11,8 @@ public sealed class BarcodeToPlc : Extension
     private readonly Channel<string> scans = Channel.CreateBounded<string>(64);
     private readonly DemoDevices demo = new();
 
-    public override async Task OnStartAsync()
+    /// <summary>每次启动时初始化一次。返回后工程继续接收条码并按顺序写入测试 PLC。</summary>
+    public override async Task OnInitializeAsync()
     {
         // 仅示例需要模拟设备。换用已连接的真实设备时，移除 demo 相关代码。
         await demo.StartAsync(Stopping);
@@ -67,7 +68,8 @@ public sealed class BarcodeToPlc : Extension
         catch (OperationCanceledException) when (Stopping.IsCancellationRequested) { }
     }
 
-    public override void OnStop()
+    /// <summary>正常停止时解除扫码回调、结束入队并释放模拟设备。</summary>
+    public override void OnShutdown()
     {
         scanner.FrameReceived -= OnBarcode;
         scans.Writer.TryComplete();
