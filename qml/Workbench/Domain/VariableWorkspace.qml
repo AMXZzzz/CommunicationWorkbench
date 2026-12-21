@@ -5,6 +5,7 @@ QtObject {
     id: workspace
     property var devices:[]
     property var runtime:null
+    property var hooks:null
     property var journal:null
     property var templateRecords:[]
     property var commitConfig:null
@@ -102,7 +103,7 @@ QtObject {
         return store.commitRows(rows)
     }
 
-    function requestCommand(key,input,pulseMs,receipt,source){
+    function requestCommand(key,input,pulseMs,receipt,source,fromLine=false){
         var target=store.lookup(key)
         if(!target || !isOnline(target.device) || target.access==="RO" || target.kind==="自由协议"){
             notify("设备离线、点位不存在或变量不允许写入");return false
@@ -110,6 +111,39 @@ QtObject {
         var result=store.formatInput(target.kind,String(input),target.decimals)
         if(result.error){receipt?.rejected?.("InvalidValue",result.error);validation(key,result.error);notify(result.error);return false}
         validation(key,"")
+        if(hooks && !fromLine){
+            const device=live.device(target)
+            const signature=live.wireSignature(target)
+            const ctx={Action:"变量写入",Name:target.name,Source:source?.name||"本机手动",
+                VariableId:key,DeviceId:device.id,Value:String(result.value),
+                Targets:[{StationId:"",Name:target.name,DeviceId:device.id,VariableId:key,Value:String(result.value),Error:""}]}
+            const validate=()=>{
+                const current=store.lookup(key)
+                return !current || !isOnline(current.device) || live.wireSignature(current)!==signature ||
+                    (receipt?.valid && !receipt.valid())?"写入已撤销、设备离线或点位已改变":""
+            }
+            const write=(op,reply)=>{
+                const current=store.lookup(key)
+                const parsed=store.formatInput(current.kind,ctx.Value,current.decimals)
+                if(parsed.error)return reply(hooks.failure(parsed.error,true))
+                const done=error=>reply({Success:!error,Error:error||"",
+                    Items:[Object.assign({},ctx.Targets[0],{Error:error||""})]})
+                done.valid=op.valid
+                done.rejected=(code,message)=>{done.problem=message;receipt?.rejected?.(code,message)}
+                if(!live.request(current,"write",parsed.value,!!receipt,Math.max(0,Number(pulseMs)||0),done,source))
+                    reply(hooks.failure(done.problem||"写入未受理"))
+            }
+            const finish=outcome=>{
+                const error=outcome.Success?"":outcome.Error||"Hook 拒绝写入"
+                if(error || outcome.Replaced)hooks.workspace.showNotice(target.name+" · "+(error||"由扩展执行"),error?"WRN":"INF","Hook")
+                if(receipt){
+                    receipt.value=ctx.Value
+                    if(outcome.Cancelled)receipt.rejected?.("Rejected",error)
+                    receipt(error)
+                }
+            }
+            if(hooks.dispatch(ctx,write,finish,validate))return true
+        }
         return live.request(target,"write",result.value,!!receipt,Math.max(0,Number(pulseMs)||0),receipt,source)
     }
 }

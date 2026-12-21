@@ -7,6 +7,7 @@ QtObject {
     required property var studio
     readonly property var workspace: studio.workspace
     readonly property StudioBridge bridge:StudioBridge {runtime:engine}
+    Component.onCompleted: workspace.hooks.bridge=bridge
     readonly property EventHistory history:EventHistory {}
     readonly property var vars: workspace.variables
     readonly property var live: vars.live
@@ -218,6 +219,8 @@ QtObject {
             reply(w.ticket,{pid:p.pid})
             w.ticket=0
         } else if(p.op==="started"){
+            try { workspace.hooks.sync(w) }
+            catch(e) { report(w.id,String(e),"ERR");stop(w.id,"Hook 注册失败");return }
             w.since=Qt.formatDateTime(new Date(),"MM-dd HH:mm:ss")
             setStatus(w.id,"运行中")
             audit(w.id,"启动",w.actor+" · 已运行")
@@ -252,10 +255,11 @@ QtObject {
                         key:b.key||"",address:row?.address||"",timestamp,elapsed:Math.max(0,timestamp-started),
                         code,error:String(error||""),value:String(value??"")})
             }
-            try { request(w,p.body,reply,()=>{handled=true}) } catch(e) {reply(String(e),"","Internal")}
+            if(p.hook && !workspace.hooks.lease(w,p.hook))return reply("Hook 调用已结束","","Rejected")
+            try { request(w,p.body,reply,()=>{handled=true},p.hook) } catch(e) {reply(String(e),"","Internal")}
         }
     }
-    function request(w,b,reply,recorded) {
+    function request(w,b,reply,recorded,route) {
         const devices=workspace.devicesData
         if(b.op==="add") {
             const c=b.config, runtime=workspace.runtime
@@ -284,9 +288,9 @@ QtObject {
         if(write && row.access==="RO" || !write && row.access==="WO")return reply("变量权限不允许此操作","","AccessDenied")
         const done=error=>{
             if(write)recorded()
-            reply(error,error?"":write?b.value:vars.rowFor(b.key)?.lastReadValue)
+            reply(error,error?"":write?(done.value??b.value):vars.rowFor(b.key)?.lastReadValue,done.problem?.code)
         }
-        done.valid=()=>!w.stopped && workers.get(w.id)===w
+        done.valid=()=>!w.stopped && workers.get(w.id)===w && (!route || workspace.hooks.lease(w,route))
         done.rejected=(code,message)=>{done.problem={code,message}}
         const ok=write?vars.requestCommand(b.key,b.value,0,done,source(w.id)):vars.remoteRead(b.key,done)
         if(!ok)reply(done.problem?.message||"读写被拒绝，请检查设备状态","",done.problem?.code||"Rejected")

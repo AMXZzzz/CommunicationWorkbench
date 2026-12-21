@@ -15,6 +15,9 @@ internal static partial class Program
     private static Extension? extension;
     private static Dispatcher dispatcher=null!;
     private static int stopping;
+    // Flow the current hook across awaits, including ConfigureAwait(false). The
+    // dispatcher remains free to service nested reads and other operations.
+    private static readonly AsyncLocal<int> HookRoute=new();
 
     internal static void Send(object packet) => output.WriteLine(JsonSerializer.Serialize(packet));
 
@@ -26,7 +29,7 @@ internal static partial class Program
         Pending[ticket]=task;
         try
         {
-            Send(new {op="request",ticket,body});
+            Send(new {op="request",ticket,body,hook=HookRoute.Value});
             return await task.Task.WaitAsync(Session.Stop.Token);
         }
         finally { Pending.TryRemove(ticket,out _); }
@@ -42,7 +45,7 @@ internal static partial class Program
         Calls[ticket]=call;
         try
         {
-            Send(new {op="invoke",ticket,body});
+            Send(new {op="invoke",ticket,body,hook=HookRoute.Value});
             return await call.Task.WaitAsync(linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!Session.Stop.IsCancellationRequested)
@@ -99,7 +102,7 @@ internal static partial class Program
     {
         switch(p.Text("op"))
         {
-            case "service": _=Services.HandleAsync(p); break;
+            case "service": _=HandleService(p); break;
             case "serviceCancel": Services.Cancel(p.GetProperty("route").GetInt32()); break;
             case "uiAction": _=UI.RunAsync(p.GetProperty("id").GetInt32()); break;
             case "alarm": case "alarmCleared":
@@ -116,6 +119,12 @@ internal static partial class Program
                 if (extension!=null && stopping==0) Reading(extension,p);
                 break;
         }
+    }
+
+    private static async Task HandleService(JsonElement packet)
+    {
+        if (packet.TryGetProperty("hook",out var route)) HookRoute.Value=route.GetInt32();
+        await Services.HandleAsync(packet);
     }
 
     private static async void Stop()

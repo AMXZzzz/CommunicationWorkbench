@@ -18,6 +18,7 @@ ApplicationWindow {
     readonly property string path:workspace.projectStore?.filePath || ""
     readonly property var devices:Catalog.entries(workspace.devicesData,true)
     property var projects:Catalog.templates()
+    property bool widthExample:false
     property var metadata:({})
     property bool loadFailed:false
     property bool initialized:false
@@ -101,7 +102,7 @@ ApplicationWindow {
     }
     function save() {
         if(!persistent || !materialized || loadFailed)return
-        const state={custom:projects.slice(3).map(p=>p.id),metadata,plans:engine.plans,deployments:engine.deployments}
+        const state={widthExample,custom:projects.slice(widthExample?1:3).map(p=>p.id),metadata,plans:engine.plans,deployments:engine.deployments}
         storage.setValue("workspaceV3",JSON.stringify(state))
         storage.setValue("runAtStartup",Object.keys(engine.plans).length>0)
         storage.setValue("hasDelegatedTasks",projects.some((p,i)=>!!info(i).approved))
@@ -109,7 +110,8 @@ ApplicationWindow {
     }
     function restoreWorkspace(state) {
         const custom=(state?.custom||[]).map(id=>({id,name:id}))
-        projects=Catalog.templates().concat(custom)
+        widthExample=state?.widthExample===true
+        projects=(widthExample?[widthTemplate()]:Catalog.templates()).concat(custom)
         const names=new Set()
         for(const p of projects){
             if(!Catalog.validId(p.id)||names.has(p.id.toLowerCase()))throw Error("无效工程名 "+p.id)
@@ -121,6 +123,9 @@ ApplicationWindow {
             engine.deployments=state.deployments
             engine.plans=state.plans||{}
         }
+    }
+    function widthTemplate(){
+        return {id:"WidthControl",name:"整线调宽",purpose:"通过 Hook 联锁三台本地 Modbus TCP 模拟设备"}
     }
     function prepare() {
         refreshTimer.stop()
@@ -138,6 +143,8 @@ ApplicationWindow {
         try {
             if(!materialized) {
                 const example=workspace.extensionExample
+                widthExample=example==="WidthControl"
+                if(widthExample)projects=[widthTemplate()]
                 const entries=projects.map(p=>{
                     if(p.source)return [{path:p.id+".cs",source:p.source}]
                     const sources=files.exampleSources(p.id,example==="BarcodeToPlc")
@@ -145,7 +152,7 @@ ApplicationWindow {
                     return sources
                 })
                 const ids=projects.map(p=>p.id)
-                if(example){
+                if(example && !widthExample){
                     const sources=files.exampleSources(example)
                     if(!sources.length)throw Error("未找到内置示例 "+example)
                     ids.push(example)
@@ -153,7 +160,7 @@ ApplicationWindow {
                 }
                 const error=files.initializeSources(ids,entries)
                 if(error)throw Error(error)
-                if(example){
+                if(example && !widthExample){
                     projects=projects.concat([{id:example,name:example}])
                     metadata=Object.assign({},metadata,{[example]:{name:"扫码写入 PLC",purpose:"接收扫码枪报文，写入测试 PLC 并回读核对",author:"",version:"",approved:""}})
                 }

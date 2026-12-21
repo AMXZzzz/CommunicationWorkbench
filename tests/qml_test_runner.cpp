@@ -38,6 +38,15 @@ public:
         return {QStringLiteral("127.0.0.1:%1").arg(scanner.serverPort()),
                 QStringLiteral("127.0.0.1:%1").arg(plc.serverPort())};
     }
+    Q_INVOKABLE QStringList widthEndpoints() {
+        QTcpServer servers[3];
+        QStringList endpoints;
+        for (auto &server:servers) {
+            if (!server.listen(QHostAddress::LocalHost)) return {};
+            endpoints.append(QStringLiteral("127.0.0.1:%1").arg(server.serverPort()));
+        }
+        return endpoints;
+    }
     Q_INVOKABLE bool write(const QString &path,const QString &text) {
         QFile f(path);
         return f.open(QFile::WriteOnly|QFile::Truncate) && f.write(text.toUtf8())==text.toUtf8().size();

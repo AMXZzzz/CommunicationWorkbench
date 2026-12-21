@@ -59,7 +59,7 @@ QtObject {
         const devices=workspace.devicesData, points=variables.configuredRows
         const lines=workspace.lineRecords, templates=workspace.templateRecords, history=workspace.importedAlarmHistory
         const prior=lastConfiguration
-        if(prior && prior.points===points && prior.lines===lines && prior.templates===templates && prior.history===history) {
+        if(prior && prior.points===points && prior.lines===lines && prior.templates===templates && prior.history===history && prior.guards===workspace.hooks?.guards) {
             if(prior.devices===devices)return prior
             if(sameContent(prior.document.devices,devices.map(workspace.deviceConfig))) {
                 prior.devices=devices
@@ -67,7 +67,7 @@ QtObject {
             }
         }
         const doc=workspace.document()
-        const snapshot={devices:devices,points:points,lines:lines,templates:templates,history:history,document:doc,
+        const snapshot={devices:devices,points:points,lines:lines,templates:templates,history:history,guards:workspace.hooks?.guards,document:doc,
             revision:Qt.md5("field"+JSON.stringify(doc)),
             lineCatalog:prior && prior.devices===devices && prior.points===points ? prior.lineCatalog : Qt.md5(JSON.stringify([doc.devices,doc.variables])),
             templateIssues:prior && prior.templates===templates ? prior.templateIssues : resolveIssues(Templates.normalize(doc.templates))}
@@ -309,13 +309,19 @@ QtObject {
             return {scope:flow.scopeName(line,flow.stationBy(line,stationId)),
                     points:flow.targets(args.line,stationId,"reset").map(t=>flow.targetDescription(t))}
         }
-        case "command":error=workspace.workflow.execute(args.line,args.station||"",args.command,args.confirmed===true,args.alarmScope);break
+        case "command":{
+            const receipt=beginReceipt(owner,"产线指令 · "+(workspace.workflow.labels[args.command]||""))
+            error=workspace.workflow.execute(args.line,args.station||"",args.command,args.confirmed===true,args.alarmScope,"浏览器",
+                group=>receipt.finish(group.success===group.total?"":group.details.join("；")))
+            if(error){receipt.finish(error);return denied(error)}
+            return Object.assign(result("已受理，请核对现场回执"),{ticket:receipt.ticket})
+        }
         case "parameter":{
             const flow=workspace.workflow,line=flow.lineBy(args.line),param=line?.params?.find(p=>p.id===args.id)
             if(!param)return denied("参数不存在")
             const receipt=beginReceipt(owner,line.name+" · "+param.name)
             error=flow.parameter(args.line,args.id,args.value,args.confirmed===true,group=>
-                receipt.finish(group.success===group.total?"":group.details.join("；")))
+                receipt.finish(group.success===group.total?"":group.details.join("；")),"浏览器")
             if(error){receipt.finish(error);return denied(error)}
             return Object.assign(result("参数下发已受理，请核对各站回执"),{ticket:receipt.ticket})
         }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.26 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.27 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -91,8 +91,9 @@ endif()
 function(workbench_stage_host target)
     if(WORKBENCH_CSHARP)
         qt_add_resources(${target} extension_examples PREFIX "/"
-            FILES extensions/Workbench.g.targets examples/BarcodeToPlc/BarcodeToPlc.cs examples/BarcodeToPlc/DemoDevices.cs
-                  examples/BarcodeToPlc/Collector.cs examples/BarcodeToPlc/Traceability.cs)
+            FILES extensions/Workbench.g.targets extensions/Hooks.cs examples/BarcodeToPlc/BarcodeToPlc.cs examples/BarcodeToPlc/DemoDevices.cs
+                  examples/BarcodeToPlc/Collector.cs examples/BarcodeToPlc/Traceability.cs
+                  examples/WidthControl/WidthControl.cs examples/WidthControl/LoopbackPlc.cs)
         add_custom_target(${target}_extensions
             COMMAND "${CMAKE_COMMAND}" -E copy_directory "${host_dir}" "$<TARGET_FILE_DIR:${target}>/extensions"
             COMMAND "${CMAKE_COMMAND}" "-Ddest=$<TARGET_FILE_DIR:${target}>/extensions"
@@ -243,7 +244,7 @@ if(WORKBENCH_BUILD_TESTS)
         endif()
         file(GLOB qml_test_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_*.qml")
         foreach(tfile IN LISTS qml_test_files)
-            if(NOT WORKBENCH_CSHARP AND tfile MATCHES "/tst_(barcode_to_plc|extensions|extension_features|navigation|studio|topics).qml$")
+            if(NOT WORKBENCH_CSHARP AND tfile MATCHES "/tst_(barcode_to_plc|extensions|extension_features|hooks|width_control|navigation|studio|topics).qml$")
                 continue()
             endif()
             get_filename_component(tname "${tfile}" NAME_WE)
@@ -303,6 +304,9 @@ if(WIN32)
                 "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/README.md"
                 "${CMAKE_CURRENT_SOURCE_DIR}/examples/BarcodeToPlc/打开扫码示例.cmd"
                 "$<TARGET_FILE_DIR:CommunicationWorkbench>/examples/BarcodeToPlc"
+            COMMAND "${CMAKE_COMMAND}" -E copy_directory
+                "${CMAKE_CURRENT_SOURCE_DIR}/examples/WidthControl"
+                "$<TARGET_FILE_DIR:CommunicationWorkbench>/examples/WidthControl"
             VERBATIM
         )
     endif()

@@ -119,6 +119,15 @@ QString validate(const QJsonObject &p)
         }
     }
     if (const auto issue = validateLines(p.value("lines").toArray()); !issue.isEmpty()) return issue;
+    if (!objectArray(p, "operationHooks")) return QStringLiteral("Hook 绑定格式无效");
+    for (const auto entry : p.value("operationHooks").toArray()) {
+        const auto rule = entry.toObject();
+        const auto phase = rule.value("phase").toString();
+        if (rule.value("project").toString().isEmpty() || rule.value("action").toString().trimmed().isEmpty() ||
+            !rule.value("lineId").isString() || !rule.value("targetId").isString() || !rule.value("priority").isDouble() ||
+            (phase != "before" && phase != "replace"))
+            return QStringLiteral("Hook 绑定缺少工程、操作名、范围或阶段");
+    }
     if (p.contains("importedAlarmHistory")) {
         const auto archive = p.value("importedAlarmHistory");
         if (!archive.isArray() || archive.toArray().size() > 200)

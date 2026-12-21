@@ -1,0 +1,305 @@
+{
+  "format": "CommunicationWorkbench",
+  "version": 1,
+  "extensionExample": "WidthControl",
+  "devices": [
+    {
+      "id": "plc-1",
+      "name": "上板机",
+      "protocol": "modbus-tcp",
+      "endpoint": "127.0.0.1:15501",
+      "station": 1,
+      "order": "ABCD",
+      "autoConnect": false,
+      "autoReconnect": false,
+      "timeoutMs": 1500
+    },
+    {
+      "id": "plc-2",
+      "name": "接驳台",
+      "protocol": "modbus-tcp",
+      "endpoint": "127.0.0.1:15502",
+      "station": 1,
+      "order": "ABCD",
+      "autoConnect": false,
+      "autoReconnect": false,
+      "timeoutMs": 1500
+    },
+    {
+      "id": "plc-3",
+      "name": "下板机",
+      "protocol": "modbus-tcp",
+      "endpoint": "127.0.0.1:15503",
+      "station": 1,
+      "order": "ABCD",
+      "autoConnect": false,
+      "autoReconnect": false,
+      "timeoutMs": 1500
+    }
+  ],
+  "variables": [
+    {
+      "deviceId": "plc-1",
+      "key": "plc-1-ready",
+      "name": "就绪",
+      "address": "400001",
+      "kind": "Int16",
+      "access": "RO",
+      "poll": true,
+      "interval": 250,
+      "decimals": 0,
+      "unit": "",
+      "note": "1 就绪，0 未就绪"
+    },
+    {
+      "deviceId": "plc-1",
+      "key": "plc-1-target",
+      "name": "目标宽度",
+      "address": "400002",
+      "kind": "Int16",
+      "access": "RW",
+      "poll": true,
+      "interval": 250,
+      "decimals": 1,
+      "unit": "mm",
+      "note": "整线参数下发值"
+    },
+    {
+      "deviceId": "plc-1",
+      "key": "plc-1-actual",
+      "name": "当前宽度",
+      "address": "400003",
+      "kind": "Int16",
+      "access": "RO",
+      "poll": true,
+      "interval": 250,
+      "decimals": 1,
+      "unit": "mm",
+      "note": "模拟实际位置"
+    },
+    {
+      "deviceId": "plc-1",
+      "key": "plc-1-start",
+      "name": "开始调宽",
+      "address": "400004",
+      "kind": "Int16",
+      "access": "RW",
+      "poll": true,
+      "interval": 250,
+      "decimals": 0,
+      "unit": "",
+      "note": "调宽期间保持 1，到位后复位"
+    },
+    {
+      "deviceId": "plc-2",
+      "key": "plc-2-ready",
+      "name": "就绪",
+      "address": "400001",
+      "kind": "Int16",
+      "access": "RO",
+      "poll": true,
+      "interval": 250,
+      "decimals": 0,
+      "unit": "",
+      "note": "1 就绪，0 未就绪"
+    },
+    {
+      "deviceId": "plc-2",
+      "key": "plc-2-target",
+      "name": "目标宽度",
+      "address": "400002",
+      "kind": "Int16",
+      "access": "RW",
+      "poll": true,
+      "interval": 250,
+      "decimals": 1,
+      "unit": "mm",
+      "note": "整线参数下发值"
+    },
+    {
+      "deviceId": "plc-2",
+      "key": "plc-2-actual",
+      "name": "当前宽度",
+      "address": "400003",
+      "kind": "Int16",
+      "access": "RO",
+      "poll": true,
+      "interval": 250,
+      "decimals": 1,
+      "unit": "mm",
+      "note": "模拟实际位置"
+    },
+    {
+      "deviceId": "plc-2",
+      "key": "plc-2-start",
+      "name": "开始调宽",
+      "address": "400004",
+      "kind": "Int16",
+      "access": "RW",
+      "poll": true,
+      "interval": 250,
+      "decimals": 0,
+      "unit": "",
+      "note": "调宽期间保持 1，到位后复位"
+    },
+    {
+      "deviceId": "plc-3",
+      "key": "plc-3-ready",
+      "name": "就绪",
+      "address": "400001",
+      "kind": "Int16",
+      "access": "RO",
+      "poll": true,
+      "interval": 250,
+      "decimals": 0,
+      "unit": "",
+      "note": "1 就绪，0 未就绪"
+    },
+    {
+      "deviceId": "plc-3",
+      "key": "plc-3-target",
+      "name": "目标宽度",
+      "address": "400002",
+      "kind": "Int16",
+      "access": "RW",
+      "poll": true,
+      "interval": 250,
+      "decimals": 1,
+      "unit": "mm",
+      "note": "整线参数下发值"
+    },
+    {
+      "deviceId": "plc-3",
+      "key": "plc-3-actual",
+      "name": "当前宽度",
+      "address": "400003",
+      "kind": "Int16",
+      "access": "RO",
+      "poll": true,
+      "interval": 250,
+      "decimals": 1,
+      "unit": "mm",
+      "note": "模拟实际位置"
+    },
+    {
+      "deviceId": "plc-3",
+      "key": "plc-3-start",
+      "name": "开始调宽",
+      "address": "400004",
+      "kind": "Int16",
+      "access": "RW",
+      "poll": true,
+      "interval": 250,
+      "decimals": 0,
+      "unit": "",
+      "note": "调宽期间保持 1，到位后复位"
+    }
+  ],
+  "lines": [
+    {
+      "id": "width-line",
+      "name": "整线调宽测试线",
+      "params": [
+        {
+          "id": "width",
+          "name": "宽度",
+          "unit": "mm",
+          "precision": 1
+        }
+      ],
+      "stations": [
+        {
+          "id": "station-1",
+          "name": "上板机",
+          "deviceId": "plc-1",
+          "bindings": {
+            "state": "plc-1-start"
+          },
+          "paramBindings": {
+            "width": "plc-1-target"
+          },
+          "valueKey": "plc-1-actual",
+          "relatedKeys": [
+            "plc-1-ready",
+            "plc-1-target",
+            "plc-1-actual",
+            "plc-1-start"
+          ]
+        },
+        {
+          "id": "station-2",
+          "name": "接驳台",
+          "deviceId": "plc-2",
+          "bindings": {
+            "state": "plc-2-start"
+          },
+          "paramBindings": {
+            "width": "plc-2-target"
+          },
+          "valueKey": "plc-2-actual",
+          "relatedKeys": [
+            "plc-2-ready",
+            "plc-2-target",
+            "plc-2-actual",
+            "plc-2-start"
+          ]
+        },
+        {
+          "id": "station-3",
+          "name": "下板机",
+          "deviceId": "plc-3",
+          "bindings": {
+            "state": "plc-3-start"
+          },
+          "paramBindings": {
+            "width": "plc-3-target"
+          },
+          "valueKey": "plc-3-actual",
+          "relatedKeys": [
+            "plc-3-ready",
+            "plc-3-target",
+            "plc-3-actual",
+            "plc-3-start"
+          ]
+        }
+      ],
+      "kpis": [
+        {
+          "id": "plc-1-kpi",
+          "name": "上板机就绪",
+          "source": "variable",
+          "deviceId": "plc-1",
+          "variableKey": "plc-1-ready",
+          "unit": ""
+        },
+        {
+          "id": "plc-2-kpi",
+          "name": "接驳台就绪",
+          "source": "variable",
+          "deviceId": "plc-2",
+          "variableKey": "plc-2-ready",
+          "unit": ""
+        },
+        {
+          "id": "plc-3-kpi",
+          "name": "下板机就绪",
+          "source": "variable",
+          "deviceId": "plc-3",
+          "variableKey": "plc-3-ready",
+          "unit": ""
+        }
+      ]
+    }
+  ],
+  "templates": [],
+  "operationHooks": [
+    {
+      "project": "WidthControl",
+      "action": "参数下发",
+      "lineId": "width-line",
+      "targetId": "width",
+      "phase": "before",
+      "priority": 0
+    }
+  ]
+}

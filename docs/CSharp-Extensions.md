@@ -4,7 +4,7 @@
 
 **只打开、编译和运行可信工程。** MSBuild 可以执行构建脚本。每个工程在独立的本机进程中运行，拥有当前 Windows 用户的文件和网络权限，能够读写现场设备。进程隔离不提供安全沙箱。请先在离线工程调试。
 
-v1.0.26 沿用 SDK 2.2。请将 Workbench 插件更新至 1.6.0 并重新加载 VS Code。使用过 v1.0.22 共享事件的工程，先按[跨工程事件](#跨工程事件)更新两端源码。由工程师在 VS 重新生成、核对运行结果，并按需授权现场启停和恢复自动启动。
+v1.0.27 沿用 SDK 2.2。请将 Workbench 插件更新至 1.6.0 并重新加载 VS Code。使用过 v1.0.22 共享事件的工程，先按[跨工程事件](#跨工程事件)更新两端源码。由工程师在 VS 重新生成、核对运行结果，并按需授权现场启停和恢复自动启动。
 
 ## 首次使用
 
@@ -228,6 +228,88 @@ if (await UI.ConfirmAsync("已核对该次扫码报警？"))
 
 - 相同工程、范围和名称的活动报警只保留一次。故障消除后调用 `await Alarms.ClearAsync("扫码失败", station)`。省略范围可发布工程级报警。只能解除本工程发布的报警，停止工程后仍活动的业务报警以「扩展已停止」记入历史。
 - `Alarms.GetActiveAsync()` 和 `Alarms.GetHistoryAsync()` 也能查看现场规则报警。重写 `OnAlarm(Alarm alarm)` 和 `OnAlarmCleared(Alarm alarm)` 接收新增及结束通知。确认只对当前这一次报警有效，恢复又触发时要重新核对。确认不会解除报警。
+
+## 操作 Hook
+
+v1.0.27 将 `Hooks`、`HookContext`、`HookResult` 写进每个工程自己的 `Workbench.g.cs`，通过 SDK 2.2 的 `Services` 请求和应答。打开一次扩展开发同步目录，再到 VS 生成。没有公共源码目录，也无需安装新的 SDK。使用自定义操作时可由不同工程分别注册处理器。
+
+| 入口 | 使用的常量 | 可选筛选 |
+| --- | --- | --- |
+| 整线参数下发 | `Hooks.ParameterWrite` | `lineId`、参数 `targetId` |
+| 整线控制 | `Hooks.LineStart`、`LineStop`、`LineReset` | `lineId` |
+| 工站控制 | `Hooks.StationStart`、`StationStop`、`StationReset` | `lineId`、工站 `targetId` |
+| 直接写普通变量 | `Hooks.VariableWrite` | 变量 `targetId` |
+
+以下代码放在 [WidthControl 示例](../examples/WidthControl/README.md) 的扩展类中，演示同一操作的三个阶段。完整示例还会读取每台设备的就绪点，并在到位后复位。
+
+```csharp
+public override void OnStart()
+{
+    var width = Lines.整线调宽测试线.Parameters.宽度;
+    Hooks.Before(Hooks.ParameterWrite, e =>
+    {
+        if (e.Targets.Length != 3) e.Cancel("请核对三个工站的宽度绑定");
+        return Task.CompletedTask;
+    }, priority: -10, lineId: width.LineId, targetId: width.Id);
+
+    Hooks.Replace(Hooks.ParameterWrite, async e =>
+    {
+        if (e.Value == "0") return e.Fail("示例不接受零宽度");
+        return await e.NextAsync();
+    }, lineId: width.LineId, targetId: width.Id);
+
+    Hooks.After(Hooks.ParameterWrite, e =>
+    {
+        Log.Info($"{e.OperationId} · {e.OriginalValue} → {e.Value} · {e.Success}");
+        foreach (var item in e.Result!.Items ?? [])
+            Log.Info($"{item.Name} · {item.VariableId} · {item.Success} {item.Error}");
+        return Task.CompletedTask;
+    }, lineId: width.LineId, targetId: width.Id);
+}
+```
+
+- 先执行工作台原有权限、确认和报警检查。桌面、Web 和扩展发起同一类操作时走同一入口。每个阶段按 `priority` 从小到大执行，同优先级按工程 ID 和注册顺序执行。各注册方法返回 `IDisposable`，可在运行中注销。
+- `Before` 可用 `e.Cancel("原因")` 拒绝操作，或修改 `e.Value`。仅参数和直接写变量允许改值，提交前重新验证点位、输入格式和操作有效性。运行中的产线如果改值需要重新核对。可使用 `e.Targets`、`e.Source`、`e.LineId`、`e.StationId`、`e.ParameterId`、`e.DeviceId`、`e.VariableId` 区分目标和来源。
+- `Replace` 返回 `e.Ok(数据)` 或 `e.Fail("原因")` 接管操作。需要继续时只调用一次 `await e.NextAsync()`，由下一层或原方法执行。内置操作一旦转交，以实际执行结果为准。直接接管会标记 `Replaced`，不会伪造 PLC 回执。不要在同一操作内重新调用同一目标。
+- `After` 读取 `e.Result` 的 `Success`、`Error`、`Cancelled`、`Replaced`、`Items`。也会收到前置取消和部分失败的结果。回执代表首次下发，设备到位需另行读取。后置异常会提示并记日志，不能撤销已完成的写入。整线拆分、保持补发和脉冲回零不重复触发变量钩子。
+- 每个处理器默认有 10 秒执行时间，等候 `NextAsync` 的时间由下一层负责。异步等待请传入 `e.Cancellation`。同一动作同一目标正在执行时会拒绝重复请求。离开回调后不应从该回调继续下发指令。
+- 工程师正常启动工程后，前置和替代规则保存在现场工程的 `operationHooks`。相应工程未运行、无权操作、检查异常或超时都会拒绝受保护的操作。调试或操作员启动无法清除已保存的检查。需要移除规则时，工程师可注销注册，或移除注册代码，在 VS 生成并正常重启该工程。独立 `--serve` 不加载桌面扩展，已绑定检查的操作同样会被拦截。只注册 `After` 用于观察，工程停止后不再收到通知。
+- 软件停止指令也可被 Hook 拦截。将急停和设备保护保留在设备控制系统中。
+
+### 自定义操作
+
+内置操作由工作台触发。自定义操作的名称、数据类型、业务主体和返回值由开发者约定。调用方可以等待结果，处理器之间通过 JSON 交换数据。
+
+```csharp
+Hooks.Before("扫码入站", e =>
+{
+    string code = e.Read<string>()?.Trim() ?? "";
+    if (code.Length == 0) e.Cancel("空条码");
+    else e.SetData(code);
+    return Task.CompletedTask;
+});
+
+Hooks.Replace("扫码入站", async e =>
+{
+    if (e.Read<string>() == "DEMO") return e.Ok("模拟入站");
+    return await e.NextAsync();
+});
+
+Hooks.After("扫码入站", e =>
+{
+    Log.Info(e.Success ? "入站完成" : e.Result!.Error);
+    return Task.CompletedTask;
+});
+
+UI.AddCommand("测试入站", async () =>
+{
+    var result = await Hooks.ExecuteAsync("扫码入站", " PCB001 ",
+        e => Task.FromResult(e.Ok($"已处理 {e.Read<string>()}")));
+    UI.Notify(result.Success ? result.Read<string>()! : result.Error);
+});
+```
+
+省略业务主体时，默认返回处理后的输入数据。使用 `Hooks.ExecuteAsync` 不能模拟内置的控制指令。仅需广播消息时仍使用 `Events.Publish`。
 
 ## 工作台按钮、菜单与通知
 

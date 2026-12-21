@@ -77,12 +77,13 @@ QString ExtensionWorkspace::initialize(const QString &project,bool isolated)
 QVariantList ExtensionWorkspace::exampleSources(const QString &id, bool simulate) const
 {
     // Field documents can select a built-in example, never supply executable source or paths.
-    if (id != "BarcodeToPlc" && id != "Collector" && id != "Traceability") return {};
+    if (id != "BarcodeToPlc" && id != "Collector" && id != "Traceability" && id != "WidthControl") return {};
     QStringList names{id + ".cs"};
+    if (id == "WidthControl") names.append("LoopbackPlc.cs");
     if (id == "BarcodeToPlc" || (id == "Collector" && simulate)) names.append("DemoDevices.cs");
     QVariantList files;
     for (const auto &name : names) {
-        QFile file(QStringLiteral(":/examples/BarcodeToPlc/") + name);
+        QFile file((id == "WidthControl" ? QStringLiteral(":/examples/WidthControl/") : QStringLiteral(":/examples/BarcodeToPlc/")) + name);
         if (!file.open(QIODevice::ReadOnly)) return {};
         auto source = QString::fromUtf8(file.readAll());
         if (simulate && name == "Collector.cs") source.prepend("#define BARCODE_DEMO\n");
@@ -125,6 +126,9 @@ QString ExtensionWorkspace::refresh(const QStringList &ids,const QString &genera
     QFile targets(":/extensions/Workbench.g.targets");
     if(!targets.open(QIODevice::ReadOnly))return "缺少 Workbench.g.targets";
     const auto rules=targets.readAll();
+    QFile hooks(":/extensions/Hooks.cs");
+    if(!hooks.open(QIODevice::ReadOnly))return "缺少 Hook 代码";
+    const auto bindings=generated.toUtf8()+hooks.readAll();
     for(const auto &id:ids) {
         const auto base=m_root+"/"+id+"/";
         if(!QFileInfo::exists(base+id+".sln"))return "解决方案缺失 "+base+id+".sln";
@@ -158,7 +162,7 @@ QString ExtensionWorkspace::refresh(const QStringList &ids,const QString &genera
             return "已有同名文件，未覆盖 "+existing.fileName();
         existing.close();
         if(!updateFile(existing.fileName(),rules) || !updateFile(project.fileName(),xml) ||
-           !updateFile(base+"Workbench.g.cs",generated.toUtf8()) ||
+           !updateFile(base+"Workbench.g.cs",bindings) ||
            !updateFile(base+"Workbench.SDK.dll",bytes) ||
            !updateFile(base+"Workbench.SDK.xml",comments)) return "无法同步项目、SDK 或设备绑定 "+id;
         if(removeLink)emit message(id+" 已移除共享事件引用。若源码仍使用 Topics，请在入口类中声明所需的 Topic<T>。");

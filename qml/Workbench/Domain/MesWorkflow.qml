@@ -15,6 +15,7 @@ QtObject {
     property var historyStore: null
     property var historySeed: []
     property var submitWrite: null
+    property var hooks: null
     property var requestConnection: null
     signal alarmRaised(var alarm)
     signal alarmEnded(var alarm)
@@ -121,10 +122,11 @@ QtObject {
     }
     function releaseExtension(actor){
         actor.active=false
-        for(const h of holds)if(h.actor===actor)intents.delete(h.identity)
-        holds=holds.filter(h=>h.actor!==actor)
-        const removed=initialConnections.filter(w=>w.target.actor===actor)
-        initialConnections=initialConnections.filter(w=>w.target.actor!==actor)
+        const owned=t=>t.actor===actor || t.actor?.parent===actor
+        for(const h of holds)if(owned(h))intents.delete(h.identity)
+        holds=holds.filter(h=>!owned(h))
+        const removed=initialConnections.filter(w=>owned(w.target))
+        initialConnections=initialConnections.filter(w=>!owned(w.target))
         for(const w of removed)w.done("扩展已停止")
         clearExtensionAlarms(actor.id,"扩展已停止")
     }
@@ -247,7 +249,46 @@ QtObject {
     function scopeName(line,station){
         return station ? line.name+" / "+Observations.stationName(catalog,station) : line.name+" · 整线"
     }
-    function execute(lineId,stationId,command,confirmed,alarmScope,actor,onComplete){
+    function intercept(lineId,stationId,command,param,value,list,confirmed,alarmScope,actor,onComplete){
+        const line=lineBy(lineId), station=stationBy(line,stationId)
+        const action=param?"参数下发":(stationId?"工站":"整线")+labels[command]
+        const version=generation, fingerprint=JSON.stringify(list)
+        const item=t=>({StationId:t.stationId,Name:t.name,DeviceId:t.owner||t.deviceId||"",
+            VariableId:t.key||t.variableId,Value:String(t.value),Error:t.error||""})
+        const ctx={Action:action,Name:param?.name||station?.name||line.name,Source:actor?.name||actor||"本机",
+            LineId:lineId,StationId:stationId||"",ParameterId:param?.id||"",DeviceId:station?.deviceId||"",
+            Value:value||"",Targets:list.filter(t=>t.key).map(item)}
+        const valid=()=>{
+            if(version!==generation || !activeWorkspace || actor?.active===false || actor?.valid && !actor.valid())return "原操作已失效"
+            if(JSON.stringify(targets(lineId,stationId,command,value,param?.id))!==fingerprint)return "目标配置已改变，请重新核对"
+            if(command==="reset" && pendingReset(lineId,stationId))return "请先确认报警"
+            return ""
+        }
+        let actual=null
+        const original=(op,reply)=>{
+            if(param && value!==ctx.Value && lineBy(lineId)?.stations?.some(s=>
+                Observations.stationState(catalog,lineBy(lineId),s,Date.now())==="run"))
+                return reply(hooks.failure("运行中下发值已被 Hook 修改，请核对新值后重新确认",true))
+            const done=(group,items)=>{
+                actual={group,items}
+                const success=group.success===group.total
+                reply({Success:success,Error:success?"":group.details.join("；"),Items:items.map(item)})
+            }
+            const error=param?parameter(lineId,param.id,ctx.Value,confirmed,done,actor,op)
+                :execute(lineId,stationId,command,confirmed,alarmScope,actor,done,op)
+            if(error)reply(hooks.failure(error,true))
+        }
+        return hooks.dispatch(ctx,original,result=>{
+            if(actual){onComplete?.(actual.group,actual.items);return}
+            const text=result.Success?"由扩展执行完成":result.Error||"操作被拒绝"
+            const group={serial:++sequence,title:ctx.Name+" · "+action,total:1,complete:1,
+                success:result.Success?1:0,details:[text],replaced:!!result.Replaced,cancelled:!!result.Cancelled}
+            lastOutcome=group
+            notify(group.title+" · "+text,result.Success?"INF":"WRN")
+            onComplete?.(group,[])
+        },valid)
+    }
+    function execute(lineId,stationId,command,confirmed,alarmScope,actor,onComplete,permit){
         if(!activeWorkspace || !Object.hasOwnProperty.call(labels,command))return "现场工程或指令无效"
         if(command!=="stop" && !confirmed)return "请确认现场下发"
         if(command==="reset"){
@@ -256,13 +297,20 @@ QtObject {
         } else observe(Date.now())
         const list=targets(lineId,stationId,command)
         if(!list.length)return "没有可下发的工站"
+        if(!permit && hooks && intercept(lineId,stationId,command,null,"",list,confirmed,alarmScope,actor,onComplete))return ""
+        if(command==="stop" && hooks){
+            for(const op of Array.from(hooks.active.values()))
+                if(op.ctx.LineId===lineId && (!stationId || !op.ctx.StationId || op.ctx.StationId===stationId)
+                    && ["整线启动","工站启动"].includes(op.ctx.Action) && !op.ctx.Result)
+                    hooks.cancel(op,"启动已被停止指令撤销")
+        }
         // Supersede pending commands across the original scope even for start-only stations on a line stop.
         const serial=++sequence
         const scope=(lineBy(lineId).stations||[]).filter(s=>!stationId || s.id===stationId)
         for(const s of scope)intents.delete(stationIdentity(lineId,s.id))
         const next=holds.filter(h=>h.lineId!==lineId || (stationId && h.stationId!==stationId))
         for(const t of list){
-            t.actor=actor;t.intent=serial;intents.set(t.identity,serial)
+            t.actor=actor;t.intent=serial;t.authorized=permit?.valid;intents.set(t.identity,serial)
             if(command==="reset" || !t.wire || !t.stateWire)continue
             const l=lineBy(lineId),state=Observations.stationState(catalog,l,stationBy(l,t.stationId),Date.now())
             if(command==="start" && state==="alarm")continue
@@ -272,7 +320,7 @@ QtObject {
         runGroup(list,(lineBy(lineId).name+" · "+labels[command]),serial,onComplete)
         return ""
     }
-    function parameter(lineId,paramId,value,confirmed,onComplete,actor){
+    function parameter(lineId,paramId,value,confirmed,onComplete,actor,permit){
         value=String(value??"").trim()
         if(!activeWorkspace || !value)return "请填写参数值"
         if(!confirmed && lineBy(lineId)?.stations?.some(s=>Observations.stationState(catalog,lineBy(lineId),s,Date.now())==="run"))return "请确认向运行中的产线下发参数"
@@ -280,7 +328,8 @@ QtObject {
         if(!p)return "参数不存在"
         const list=targets(lineId,"","",value,paramId)
         if(!list.some(t=>t.wire))return "没有为此参数绑定可写变量"
-        for(const t of list)t.actor=actor
+        if(!permit && hooks && intercept(lineId,"","",p,value,list,confirmed,null,actor,onComplete))return ""
+        for(const t of list){t.actor=actor;t.authorized=permit?.valid}
         runGroup(list.filter(t=>t.key),p.name+" = "+value,++sequence,onComplete)
         return ""
     }
@@ -312,7 +361,8 @@ QtObject {
     }
     function send(t,done,repeating){
         const version=generation
-        const valid=()=>activeWorkspace && t.actor?.active!==false && generation===version && sameTarget(t) && (!t.intent || intents.get(t.identity)===t.intent)
+        const valid=()=>activeWorkspace && t.actor?.active!==false && (!t.actor?.valid || t.actor.valid()) &&
+            (!t.authorized || t.authorized()) && generation===version && sameTarget(t) && (!t.intent || intents.get(t.identity)===t.intent)
             && (!repeating || holds.some(h=>h.identity===t.identity && h.intent===t.intent) && retryDue(t,Date.now()))
             && (t.command!=="reset" || !pendingReset(t.lineId,t.stationId))
         if(!valid()){done("指令已撤销或配置已改变");return}

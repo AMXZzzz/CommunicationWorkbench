@@ -25,12 +25,14 @@ QtObject {
     signal removed(int index)
 
     readonly property LineSchema lineSchema:LineSchema {}
+    readonly property OperationHooks hooks:OperationHooks {workspace:session}
     readonly property LogBufferModel logs:LogBufferModel {}
     readonly property TaskJournal journal:TaskJournal {
         store:session.transientPreview?null:session.projectStore
     }
     readonly property int logSequence:logs.sequence
     readonly property VariableWorkspace variables:VariableWorkspace {
+        hooks:session.hooks
         journal:session.journal
         devices:session.devicesData
         runtime:session.transientPreview?null:session.runtime
@@ -40,12 +42,13 @@ QtObject {
         onLogged:(message,level)=>session.logOnly(message,level,"轮询")
     }
     readonly property MesWorkflow workflow:MesWorkflow {
+        hooks:session.hooks
         activeWorkspace:session.workspaceReady && session.readableProject && !session.transientPreview && !session.stopping
         lines:session.lineRecords;devices:session.devicesData;rows:session.variables.variableRows
         readingRevision:session.variables.readingRevision;rowPositions:session.variables.rowPositions
         historySeed:session.importedAlarmHistory
         historyStore:session.transientPreview?null:session.projectStore
-        submitWrite:(key,value,pulseMs,receipt,actor)=>session.variables.requestCommand(key,value,pulseMs,receipt,actor?.id?{id:actor.id,name:actor.name}:{name:actor?"MES · "+actor:"MES 控制"})
+        submitWrite:(key,value,pulseMs,receipt,actor)=>session.variables.requestCommand(key,value,pulseMs,receipt,actor?.id?{id:actor.id,name:actor.name}:{name:actor?"MES · "+actor:"MES 控制"},true)
         requestConnection:id=>session.connection(session.devicesData.findIndex(d=>d.id===id),true)
         onNotify:(message,level)=>session.showNotice(message,level,"MES 控制")
     }
@@ -63,7 +66,7 @@ QtObject {
         notice(message,level||"INF",source||"")
     }
     function transitionProblem() {
-        return variables.live.transitionProblem() || (workflow.pendingGroups?"产线指令尚未完成，请等待回执":"")
+        return variables.live.transitionProblem() || (workflow.pendingGroups || hooks.active.size?"现场操作尚未完成，请等待回执":"")
     }
     function beginShutdown(){
         variables.live.stopping=true
@@ -76,6 +79,7 @@ QtObject {
                 variables:variables.exportConfig(),lines:session.lineRecords,templates:session.templateRecords}
         if(importedAlarmHistory.length)data.importedAlarmHistory=importedAlarmHistory
         if(extensionExample)data.extensionExample=extensionExample
+        if(hooks.guards.length)data.operationHooks=hooks.guards
         return data
     }
     // A rejected edit must never change a connection, a polling plan or a published model.
@@ -105,7 +109,8 @@ QtObject {
         workflow.resetSession()
         data=JSON.parse(JSON.stringify(data))
         importedAlarmHistory=data.importedAlarmHistory||[]
-        extensionExample=data.extensionExample==="BarcodeToPlc" ? data.extensionExample : ""
+        hooks.guards=data.operationHooks||[]
+        extensionExample=["BarcodeToPlc","WidthControl"].includes(data.extensionExample)?data.extensionExample:""
         devicesData=data.devices.map(d=>Object.assign(deviceConfig(d),{online:false,state:"未连接"}))
         variables.loadConfig(data.variables)
         lineRecords=normalizeRemoteLines(data.lines)

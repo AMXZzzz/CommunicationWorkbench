@@ -5,7 +5,7 @@ QtObject {
     required property var hub
     readonly property var flow:hub.flow
 
-    function invoke(w,ticket,b){
+    function invoke(w,ticket,b,route){
         const done=data=>hub.reply(w,ticket,"","",JSON.stringify(data))
         const fail=(text,code="Rejected")=>hub.reply(w,ticket,code,text)
         if(!flow.activeWorkspace)return fail("现场工程未就绪")
@@ -67,13 +67,14 @@ QtObject {
         if(!targets.some(t=>t.wire))return fail("未绑定可写点位")
         const title=parameter?"下发 "+param.name:flow.labels[b.command]
         const submit=confirmed=>{
-            if(!hub.canOperate(w))return fail("当前账号无权操作此扩展","AccessDenied")
+            if(!hub.canOperate(w) || (route && !hub.hooks.lease(w,route)))return fail("当前账号无权操作此扩展或 Hook 已结束","AccessDenied")
             if(JSON.stringify(list())!==expected)return fail("目标配置已改变，请重新核对")
             const problem=check()
             if(problem)return fail(problem)
             const finish=(g,items)=>done({total:g.total,success:g.success,details:g.details,items})
-            const error=parameter?flow.parameter(l.id,param.id,b.value,confirmed,finish,w.owner)
-                :flow.execute(l.id,b.stationId,b.command,confirmed,null,w.owner,finish)
+            const owner=route?Object.assign({},w.owner,{parent:w.owner,valid:()=>hub.hooks.lease(w,route)}):w.owner
+            const error=parameter?flow.parameter(l.id,param.id,b.value,confirmed,finish,owner)
+                :flow.execute(l.id,b.stationId,b.command,confirmed,null,owner,finish)
             audit(title,scope+" · "+hub.user,error)
             if(error)fail(error)
         }

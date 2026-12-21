@@ -110,7 +110,7 @@ function generate(devices,projects,records=[]) {
         "",
         "global using System;", "global using System.Collections.Generic;",
         "global using System.Linq;", "global using System.Threading;", "global using System.Threading.Tasks;",
-        "global using static Workbench.Generated.Catalog;", "using Workbench.SDK;",
+        "global using Workbench.Generated;", "global using static Workbench.Generated.Catalog;", "using Workbench.SDK;",
         "", "namespace Workbench.Generated;", "",
         summary("当前现场工程的设备、变量、产线和扩展工程。"),
         "public static class Catalog", "{",
