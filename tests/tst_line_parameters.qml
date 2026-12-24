@@ -132,6 +132,40 @@ TestCase {
         for(const digit of value)keyClick(digit)
         compare(input.text,value)
     }
+    function test_compact_parameter_layout(){
+        const line=clone(flow.lines[0])
+        line.params[0]={id:"width",name:"宽度",unit:"mm",precision:1}
+        for(const s of line.stations)s.paramBindings={width:s.id+"p"}
+        flow.lines=[line]
+        const win=windowType.createObject(null)
+        try {
+            win.requestActivate()
+            const grid=findChild(win.contentItem,"fieldParamGrid_L")
+            const label=findChild(grid,"fieldParamLabel_L_width"),input=findChild(grid,"fieldParamInput_L_width")
+            const send=findChild(grid,"fieldSendParam_L_width"),readback=findChild(grid,"fieldParamReadback_L_width")
+            function x(item){return item.mapToItem(grid,0,0).x}
+            function y(item){return item.mapToItem(grid,0,0).y}
+            waitForRendering(grid)
+            verify(grid.width>1000 && input.width>=100 && input.width<=160, "editor width " + input.width)
+            verify(!label.truncated && x(label)+label.width<=x(input))
+            verify(x(input)+input.width<=x(send) && x(send)+send.width<=x(readback))
+            verify(x(readback)+readback.width<=500)
+            const sendX=x(send)
+            setParamInput(input,"160")
+            sample("Ap","220")
+            tryVerify(()=>readback.text.includes("不一致"))
+            waitForRendering(grid)
+            compare(x(send),sendX)
+            win.width=400
+            tryVerify(()=>grid.width<400 && y(input)>=y(label)+label.height)
+            verify(x(label)+label.width<=x(readback) && x(readback)+readback.width<=grid.width)
+            verify(x(input)+input.width<=x(send) && x(send)+send.width<=grid.width)
+            win.width=1480
+            tryVerify(()=>grid.width>1200 && x(send)===sendX)
+            compare(input.text,"160")
+            compare(sent.length,0)
+        } finally {win.close();win.destroy();wait(20)}
+    }
     function test_parameter_cards(){
         const line=clone(flow.lines[0])
         for(let i=1;i<=4;i++)line.params.push({id:"p"+i,name:"调宽设定值"+i})
@@ -139,7 +173,7 @@ TestCase {
         const win=windowType.createObject(null)
         try {
             const grid=findChild(win.contentItem,"fieldParamGrid_L")
-            for(const [width,count] of [[1280,4],[960,3],[700,2],[480,1]]){
+            for(const [width,count] of [[2160,4],[1280,4],[960,3],[700,2],[480,1]]){
                 win.width=width
                 tryCompare(grid,"columns",count)
                 waitForRendering(grid)
@@ -153,6 +187,71 @@ TestCase {
             }
         } finally {win.close();win.destroy();wait(20)}
     }
+    function test_monitor_receipt_bar_data(){
+        return [{tag:"wide",width:1280},{tag:"narrow",width:480}]
+    }
+    function test_monitor_receipt_bar(data){
+        const line=clone(flow.lines[0])
+        line.params[0].unit="rpm"
+        flow.lines=[line]
+        const win=windowType.createObject(null,{width:data.width})
+        try {
+            win.requestActivate()
+            const field=findChild(win.contentItem,"field"), workflow=field.workflow
+            const bar=findChild(field,"fieldOutcomeBar"), summary=findChild(bar,"fieldOutcomeSummary")
+            const toggle=findChild(bar,"fieldOutcomeToggle"), details=findChild(bar,"fieldOutcomeDetails")
+            const input=findChild(field,"fieldParamInput_L_speed"), send=findChild(field,"fieldSendParam_L_speed")
+            function bounds(item){return item.mapToItem(field,0,0,item.width,item.height)}
+            waitForRendering(field)
+            verify(bar.visible && !bar.hasOutcome && !toggle.visible)
+            verify(bar.height>0 && bar.height<=36 && bar.color.a===1)
+            const initial=[bounds(input),bounds(send)]
+            function verifyFixed(){
+                waitForRendering(field,500)
+                compare([bounds(input),bounds(send)],initial)
+            }
+            setParamInput(input,"160")
+            mouseClick(send)
+            compare(sent.length,2)
+            verify(bar.pending && !bar.failed && !toggle.visible)
+            verify(summary.text.includes("160 rpm") && summary.text.includes("总装"))
+            verifyFixed()
+            sent[0].receipt("")
+            verify(bar.status.includes("1/2") && bar.pending)
+            verifyFixed()
+            sent[1].receipt("")
+            tryVerify(()=>!bar.pending && !bar.failed && toggle.visible)
+            verify(bar.status.includes("写入已确认") && bar.status.includes("2/2"))
+            verify(!summary.text.includes("工站") && !details.visible)
+            verifyFixed()
+            mouseClick(toggle)
+            tryVerify(()=>details.visible && bar.expanded)
+            verify(details.text.includes("工站 A") && details.text.includes("工站 B"))
+            compare(details.text.includes("160 rpm"),summary.truncated)
+            verifyFixed()
+            mouseClick(toggle)
+            tryVerify(()=>!bar.expanded)
+            verifyFixed()
+
+            mouseClick(toggle)
+            tryVerify(()=>bar.expanded)
+            compare(workflow.parameter("L","speed","200",true),"")
+            verify(!bar.expanded && !details.visible)
+            sent[2].receipt("")
+            sent[3].receipt("通信超时")
+            verify(bar.failed && bar.status.includes("部分失败"))
+            verify(summary.text.startsWith("工站 B · 通信超时"))
+            verifyFixed()
+            compare(workflow.execute("L","A","reset",true),"")
+            sent[4].receipt("设备离线")
+            verify(bar.failed && bar.status.includes("失败"))
+            verify(summary.text.includes("工站 A") && summary.text.includes("复位"))
+            verify(!summary.text.includes("通信超时"))
+            workflow.resetSession()
+            verify(!bar.hasOutcome && !bar.expanded && !toggle.visible)
+            verifyFixed()
+        } finally {win.close();win.destroy();wait(20)}
+    }
     function test_boolean_parameter(){
         flow.rows=flow.rows.map(r=>r.key.endsWith("p")?Object.assign({},r,{kind:"Bool"}):r)
         const win=windowType.createObject(null)
@@ -160,6 +259,7 @@ TestCase {
             const choice=findChild(win.contentItem,"fieldParamBool_L_speed")
             const send=findChild(win.contentItem,"fieldSendParam_L_speed")
             win.requestActivate();waitForRendering(send);tryVerify(()=>choice.visible && !send.enabled)
+            verify(choice.width>=100 && choice.width<=160)
             for(const index of [2,1]){
                 choice.activated(index)
                 tryCompare(send,"enabled",true)

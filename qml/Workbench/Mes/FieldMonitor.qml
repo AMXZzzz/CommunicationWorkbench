@@ -243,9 +243,12 @@ Item {
                 ShellButton {theme:monitor.theme;enabled:monitor.canOperate;text:"撤销保持";onClicked:controller.cancelHold(modelData.id)}
             }
         }
-        Label {visible:!!controller.lastOutcome.title;Layout.fillWidth:true;Layout.leftMargin:16;Layout.rightMargin:16
-            text:controller.lastOutcome.title?controller.lastOutcome.title+" · "+controller.lastOutcome.success+"/"+controller.lastOutcome.total+" 已确认   "+controller.lastOutcome.details.join("、"):""
-            ToolTip.visible:resultHover.hovered;ToolTip.text:text;HoverHandler{id:resultHover}}
+        MesOutcomeBar {
+            theme:monitor.theme;outcome:controller.lastOutcome
+            visible:monitor.lines.length>0 || hasOutcome
+            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.minimumHeight:implicitHeight
+            Layout.leftMargin:16;Layout.rightMargin:16;Layout.topMargin:8
+        }
         Flickable {
             id:scroll;Layout.fillWidth:true;Layout.fillHeight:true;clip:true;contentWidth:width;contentHeight:body.implicitHeight+32
             ScrollBar.vertical:ScrollBar{}

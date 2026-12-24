@@ -5,6 +5,7 @@ MesAlarmCard 2.0 MesAlarmCard.qml
 MesAlarmDialog 2.0 MesAlarmDialog.qml
 MesCommandButton 2.0 MesCommandButton.qml
 MesLineControls 2.0 MesLineControls.qml
+MesOutcomeBar 2.0 MesOutcomeBar.qml
 MesSoloSection 2.0 MesSoloSection.qml
 MesStationFlow 2.0 MesStationFlow.qml
 SoloBindingDialog 2.0 SoloBindingDialog.qml

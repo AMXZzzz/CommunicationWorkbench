@@ -283,7 +283,8 @@ QtObject {
             const text=result.Success?"由扩展执行完成":result.Error||"操作被拒绝"
             const group={serial:++sequence,title:ctx.Name+" · "+action,total:1,complete:1,
                 success:result.Success?1:0,details:[text],replaced:!!result.Replaced,cancelled:!!result.Cancelled}
-            lastOutcome=group
+            const caption=param?group.title+" · "+line.name:scopeName(line,station)+" · "+labels[command]
+            lastOutcome=Object.assign({},group,{caption,firstError:result.Success?"":text})
             notify(group.title+" · "+text,result.Success?"INF":"WRN")
             onComplete?.(group,[])
         },valid)
@@ -317,7 +318,9 @@ QtObject {
             next.push(Object.assign({},t,{since:Date.now(),round:0,nextCheck:Date.now()+5000}))
         }
         holds=next
-        runGroup(list,(lineBy(lineId).name+" · "+labels[command]),serial,onComplete)
+        const line=lineBy(lineId)
+        runGroup(list,line.name+" · "+labels[command],serial,onComplete,
+                 scopeName(line,stationBy(line,stationId))+" · "+labels[command])
         return ""
     }
     function parameter(lineId,paramId,value,confirmed,onComplete,actor,permit){
@@ -330,21 +333,27 @@ QtObject {
         if(!list.some(t=>t.wire))return "没有为此参数绑定可写变量"
         if(!permit && hooks && intercept(lineId,"","",p,value,list,confirmed,null,actor,onComplete))return ""
         for(const t of list){t.actor=actor;t.authorized=permit?.valid}
-        runGroup(list.filter(t=>t.key),p.name+" = "+value,++sequence,onComplete)
+        const title=p.name+" = "+value
+        runGroup(list.filter(t=>t.key),title,++sequence,onComplete,
+                 title+(p.unit?" "+p.unit:"")+" · "+lineBy(lineId).name)
         return ""
     }
-    function runGroup(list,title,serial,onComplete){
+    function runGroup(list,title,serial,onComplete,caption){
         const group={serial:serial,title:title,total:list.length,complete:0,success:0,details:[],generation:generation}
+        let firstError=""
+        const outcomeSnapshot=()=>Object.assign({},group,{caption,firstError,details:group.details.slice()})
         pendingGroups++
-        lastOutcome={serial:serial,title:title,total:list.length,complete:0,success:0,details:[]}
+        lastOutcome=outcomeSnapshot()
         const items=[]
         for(const [index,t] of list.entries()){
             const done=error=>{
                 if(group.generation!==generation)return
                 group.complete++;if(!error)group.success++
                 if(onComplete)items[index]={stationId:t.stationId,name:t.name,deviceId:t.owner,variableId:t.key,value:t.value,error:error||""}
-                group.details.push(t.name+" · "+(error||"已确认"))
-                if(group.serial===lastOutcome.serial)lastOutcome=Object.assign({},group,{details:group.details.slice()})
+                const detail=t.name+" · "+(error||"已确认")
+                group.details.push(detail)
+                if(error && !firstError)firstError=detail
+                if(group.serial===lastOutcome.serial)lastOutcome=outcomeSnapshot()
                 if(group.complete===group.total){
                     pendingGroups--
                     notify(title+" · "+group.success+"/"+group.total+" 已确认，"+group.details.join("；"),group.success===group.total?"INF":"WRN")

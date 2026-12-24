@@ -82,12 +82,14 @@ ColumnLayout {
         visible:paramRows.count>0
         spacing:10
         columns:Math.max(1,Math.min(4,paramRows.count,Math.floor((width+spacing)/(270+spacing))))
+        readonly property int cardWidth:Math.min(488,Math.floor((width-(columns-1)*spacing)/columns))
         Repeater {
             id:paramRows;model:panel.line?.params || []
             delegate:Card {
                 id:param;required property var modelData
-                width:Math.floor((cards.width-(cards.columns-1)*cards.spacing)/cards.columns)
+                width:cards.cardWidth
                 height:content.implicitHeight+20
+                readonly property bool wide:width>=432
                 readonly property string suffix:panel.line.id+"_"+modelData.id
                 readonly property bool isBool:Observations.booleanParameter(monitor.catalog,panel.line,modelData)
                 readonly property string draftKey:JSON.stringify([panel.line.id,modelData.id])
@@ -95,27 +97,21 @@ ColumnLayout {
                 function setDraft(value){
                     monitor.parameterDrafts=Object.assign({},monitor.parameterDrafts,{[draftKey]:value})
                 }
-                ColumnLayout {
-                    id:content;x:12;y:10;width:parent.width-24;spacing:8
-                    RowLayout {
-                        Layout.fillWidth:true;spacing:8
-                        Label {
-                            Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideRight;font.bold:true
-                            text:param.modelData.name+(param.modelData.unit?" ("+param.modelData.unit+")":"")
-                            ToolTip.visible:truncated && nameHover.hovered;ToolTip.text:text;HoverHandler{id:nameHover}
-                        }
-                        Label {
-                            objectName:"fieldParamReadback_"+param.suffix
-                            Layout.maximumWidth:content.width*0.55;Layout.minimumWidth:0;elide:Text.ElideRight;code:true
-                            readonly property var readback: {
-                                void monitor.readingRevision
-                                return Observations.parameterReadback(monitor.catalog,panel.line,param.modelData,monitor.sampleAt)
-                            }
-                            text:"回读 "+readback.summary;color:readback.mixed?monitor.theme.amber:monitor.theme.ink
-                            ToolTip.visible:paramsHover.hovered && readback.details.length>0;ToolTip.text:readback.details;HoverHandler{id:paramsHover}
-                        }
+                GridLayout {
+                    id:content;x:12;y:10;width:parent.width-24
+                    columns:param.wide?3:2;columnSpacing:12;rowSpacing:8
+                    // Fixed side columns keep the editor and button in place as readings change.
+                    readonly property int sideWidth:param.wide?108:-1
+                    Label {
+                        objectName:"fieldParamLabel_"+param.suffix
+                        Layout.row:0;Layout.column:0
+                        Layout.fillWidth:!param.wide;Layout.preferredWidth:content.sideWidth
+                        Layout.minimumWidth:0;font.bold:true
+                        text:param.modelData.name+(param.modelData.unit?" ("+param.modelData.unit+")":"")
+                        ToolTip.visible:truncated && nameHover.hovered;ToolTip.text:text;HoverHandler{id:nameHover}
                     }
                     RowLayout {
+                        Layout.row:param.wide?0:1;Layout.column:param.wide?1:0;Layout.columnSpan:param.wide?1:2
                         Layout.fillWidth:true;spacing:8
                         VarInput {
                             objectName:"fieldParamInput_"+param.suffix;visible:!param.isBool
@@ -133,10 +129,23 @@ ColumnLayout {
                         }
                         ShellButton {
                             objectName:"fieldSendParam_"+param.suffix;theme:monitor.theme;text:"下发"
+                            Layout.minimumWidth:56
                             Accessible.name:param.modelData.name+"整线下发";primary:true
                             enabled:monitor.canOperate && !controller.pendingGroups && (param.isBool?["0","1"].includes(param.draft):param.draft.trim()!=="")
                             onClicked:monitor.perform(panel.line,null,"",param.modelData,param.draft)
                         }
+                    }
+                    Label {
+                        objectName:"fieldParamReadback_"+param.suffix
+                        Layout.row:0;Layout.column:param.wide?2:1
+                        Layout.preferredWidth:content.sideWidth
+                        Layout.maximumWidth:content.width*0.55;Layout.minimumWidth:0;code:true
+                        readonly property var readback: {
+                            void monitor.readingRevision
+                            return Observations.parameterReadback(monitor.catalog,panel.line,param.modelData,monitor.sampleAt)
+                        }
+                        text:"回读 "+readback.summary;color:readback.mixed?monitor.theme.amber:monitor.theme.ink
+                        ToolTip.visible:paramsHover.hovered && readback.details.length>0;ToolTip.text:readback.details;HoverHandler{id:paramsHover}
                     }
                 }
             }
