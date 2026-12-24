@@ -66,6 +66,9 @@ TestCase {
         session.workspaceReady=true
         verify(ui.prepare())
         compare(ui.projects.map(p=>p.id),["WidthControl"])
+        const sourceDir=ui.disk.root()+"/WidthControl/WidthControl/"
+        for(const file of ["WidthControl.cs","Axis.cs","LoopbackPlc.cs"])
+            verify(testDisk.read(sourceDir+file).length>0,"调宽示例缺少 "+file)
         const generated=testDisk.read(ui.disk.root()+"/WidthControl/Workbench.g.cs")
         compare(generated.split("Variable<bool> @就绪").length,3)
         compare(generated.split("Variable<short> @就绪").length,2)

@@ -79,7 +79,7 @@ QVariantList ExtensionWorkspace::exampleSources(const QString &id, bool simulate
     // Field documents can select a built-in example, never supply executable source or paths.
     if (id != "BarcodeToPlc" && id != "Collector" && id != "Traceability" && id != "WidthControl") return {};
     QStringList names{id + ".cs"};
-    if (id == "WidthControl") names.append("LoopbackPlc.cs");
+    if (id == "WidthControl") names << "Axis.cs" << "LoopbackPlc.cs";
     if (id == "BarcodeToPlc" || (id == "Collector" && simulate)) names.append("DemoDevices.cs");
     QVariantList files;
     for (const auto &name : names) {

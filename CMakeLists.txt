@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.31 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.32 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -93,7 +93,7 @@ function(workbench_stage_host target)
         qt_add_resources(${target} extension_examples PREFIX "/"
             FILES extensions/Workbench.g.targets extensions/Hooks.cs examples/BarcodeToPlc/BarcodeToPlc.cs examples/BarcodeToPlc/DemoDevices.cs
                   examples/BarcodeToPlc/Collector.cs examples/BarcodeToPlc/Traceability.cs
-                  examples/WidthControl/WidthControl.cs examples/WidthControl/LoopbackPlc.cs)
+                  examples/WidthControl/WidthControl.cs examples/WidthControl/Axis.cs examples/WidthControl/LoopbackPlc.cs)
         add_custom_target(${target}_extensions
             COMMAND "${CMAKE_COMMAND}" -E copy_directory "${host_dir}" "$<TARGET_FILE_DIR:${target}>/extensions"
             COMMAND "${CMAKE_COMMAND}" "-Ddest=$<TARGET_FILE_DIR:${target}>/extensions"
