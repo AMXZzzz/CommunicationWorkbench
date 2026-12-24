@@ -359,12 +359,43 @@ Item {
                         id:inspector;objectName:"lineProperties";Layout.fillWidth:true;Layout.fillHeight:true;clip:true;contentWidth:width;contentHeight:panels.implicitHeight+24;boundsBehavior:Flickable.StopAtBounds
                         ScrollBar.vertical:ScrollBar{}
                         FocusReveal{viewport:inspector}
-                        GridLayout{
-                            id:panels;x:12;y:12;width:parent.width-24;columns:width>=850?2:1;columnSpacing:12;rowSpacing:12
-                            LineProperties{id:properties;objectName:"lineControlPane";page:page;Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:panels.columns===2?panels.width*.52:panels.width;Layout.alignment:Qt.AlignTop}
-                            LineRules {
-                                objectName:"lineAlarmPane";page:page;Layout.fillWidth:true;Layout.minimumWidth:0
-                                Layout.preferredWidth:panels.columns===2?panels.width*.48-12:panels.width;Layout.alignment:Qt.AlignTop
+                        LineRules { id: rules; objectName: "lineAlarmPane"; page: page }
+                        GridLayout {
+                            id: panels
+                            objectName: "lineInspectorPanels"
+                            x: 12; y: 12; width: parent.width - 24
+                            columns: width >= 850 ? 2 : 1
+                            columnSpacing: 14; rowSpacing: 14
+                            readonly property bool splitLine: columns === 2 && !page.station
+                            readonly property real available: width - columnSpacing
+                            // Keep the source and unit visible together when the KPI column fits a full row.
+                            readonly property real kpiRowWidth: kpis.singleRowWidth + 2 * kpiSection.inset
+                            readonly property real leftWidth: columns === 1 ? width : page.station ? available * .52
+                                : Math.max(406, Math.min(available * .43, available - kpiRowWidth))
+
+                            ColumnLayout {
+                                Layout.fillWidth: true; Layout.minimumWidth: 0
+                                Layout.fillHeight: false
+                                Layout.preferredWidth: panels.leftWidth
+                                Layout.alignment: Qt.AlignTop
+                                spacing: panels.rowSpacing
+                                LineProperties { id: properties; objectName: "lineControlPane"; page: page; Layout.fillWidth: true; Layout.minimumWidth: 0 }
+                                LayoutItemProxy { target: rules; visible: panels.splitLine; Layout.fillWidth: true; Layout.minimumWidth: 0 }
+                            }
+                            LineSection {
+                                id: kpiSection
+                                objectName: "lineKpisSection"
+                                theme: page.theme
+                                visible: !page.station
+                                Layout.preferredWidth: panels.splitLine ? panels.available - panels.leftWidth : panels.width
+                                Layout.alignment: Qt.AlignTop
+                                LineKpis { id: kpis; Layout.fillWidth: true; page: page }
+                            }
+                            LayoutItemProxy {
+                                target: rules; visible: !panels.splitLine
+                                Layout.fillWidth: true; Layout.minimumWidth: 0
+                                Layout.preferredWidth: panels.columns === 2 ? panels.available - panels.leftWidth : panels.width
+                                Layout.alignment: Qt.AlignTop
                             }
                         }
                     }

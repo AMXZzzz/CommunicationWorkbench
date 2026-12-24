@@ -244,6 +244,72 @@ Item {
         linePage.visible = false
     }
 
+    function test_line_sections_and_kpi_groups() {
+        const line = linePage.schema.clone(monitor.lines[0])
+        line.stations[1].bindings = {state:"r_ro", start:"", stop:"", reset:""}
+        line.kpis = ["宽度", "宽度目标与当前读数", "状态", "模式"].map((name, i) =>
+            Object.assign(linePage.schema.metric(name), i < 2
+                ? {deviceId:"d1", variableKey:"r_width"} : {deviceId:"d2", variableKey:"r_ro"}))
+        const item = name => findChild(linePage, name)
+        const pos = name => item(name).mapToItem(item("lineInspectorPanels"), 0, 0)
+        const below = (a,b) => pos(a).y > pos(b).y + item(b).height
+        const beside = (a,b) => pos(a).x > pos(b).x + item(b).width
+        try {
+            linePage.variableRows = monitor.rows.concat([
+                {key:"r_width", deviceId:"d1", name:"当前宽度", address:"432483", kind:"Int32", access:"RO"}
+            ])
+            linePage.lines = [line]
+            linePage.width = 1480
+            linePage.height = root.height
+            linePage.visible = true
+            tryVerify(() => item("kpiRow0")?.wide && beside("lineKpisSection", "lineBasicsSection"))
+            verify(below("stateMappingSection", "lineBasicsSection"))
+            verify(below("lineParametersSection", "stateMappingSection"))
+            verify(below("lineAlarmPane", "lineParametersSection"))
+            compare(item("kpiOwner0").text, monitor.devices[0].name)
+            compare(item("kpiOwner2").text, monitor.devices[1].name)
+            verify(!item("kpiGroup1").visible && !item("kpiGroup3").visible)
+            for (const field of ["kpiSource", "kpiPoint", "kpiUnit", "kpiUp"])
+                compare(pos(field+"0").x, pos(field+"1").x)
+            const point = item("kpiPoint0")
+            verify(point.displayText.includes(monitor.devices[0].name))
+            verify(!point.contentItem.text.includes(monitor.devices[0].name))
+            verify(point.contentItem.text.includes("432483"))
+
+            // Drag across a heading, then move back. Grouping must follow the saved row order.
+            const grip = item("kpiGrip1")
+            const target = item("kpiRow2").mapToItem(grip, 12, item("kpiRow2").height - 3)
+            mousePress(grip, 10, 10)
+            mouseMove(grip, target.x, target.y)
+            mouseRelease(grip, target.x, target.y)
+            compare(linePage.active.kpis[2].name, line.kpis[1].name)
+            verify(item("kpiGroup1").visible && item("kpiGroup3").visible)
+            item("kpiUp2").clicked()
+            compare(linePage.active.kpis.map(k=>k.id), line.kpis.map(k=>k.id))
+            verify(!item("kpiGroup1").visible && !item("kpiGroup3").visible)
+            item("addKpi").clicked()
+            compare(item("kpiOwner4").text, "待绑定变量")
+            item("kpiSource4").picked("constant")
+            compare(item("kpiOwner4").text, "常量")
+            item("kpiDelete4").clicked()
+
+            linePage.width = 680
+            tryVerify(() => !item("kpiRow0").wide && below("lineKpisSection", "lineParametersSection")
+                      && below("lineAlarmPane", "lineKpisSection"))
+            verify(below("kpiPoint0", "kpiName0"))
+            linePage.selectedStationId = "s2"
+            linePage.width = 1480
+            tryVerify(() => item("lineAlarmPane").visible && beside("lineAlarmPane", "lineBasicsSection"))
+            verify(!item("lineKpisSection").visible && item("stationPointstate").visible)
+        } finally {
+            linePage.visible = false
+            linePage.width = 1100
+            linePage.height = 680
+            linePage.lines = Qt.binding(()=>monitor.lines)
+            linePage.variableRows = Qt.binding(()=>monitor.rows)
+        }
+    }
+
     function test_line_mapping_follows_status_sources() {
         const line = linePage.schema.clone(monitor.lines[0])
         line.stations[1].bindings.start = ""
