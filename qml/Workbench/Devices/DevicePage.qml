@@ -80,15 +80,17 @@ Item {
     readonly property int deviceCount: devices.length
     readonly property var allIndices: Array.from({length:deviceCount},(_,i)=>i)
     readonly property var lastMatch: ({indices:[]})
-    readonly property var matching: {
+    readonly property var searched: {
         const term = query.text.trim().toLowerCase()
-        if(!term && statusFilter==="all")return allIndices
-        const indices=allIndices.filter(i => {
+        if(!term)return allIndices
+        return allIndices.filter(i => {
             const d = devices[i]
-            if(!d)return false
-            const status = statusFilter === "all" || Status.code(d)===statusFilter
-            return status && (!term || [d.name,d.protocol,d.endpoint,d.id].join(" ").toLowerCase().includes(term))
+            return d && [d.name,d.protocol,d.endpoint,d.id].join(" ").toLowerCase().includes(term)
         })
+    }
+    readonly property var matching: {
+        if(!filtered)return allIndices
+        const indices=statusFilter==="all" ? searched : searched.filter(i => Status.code(devices[i])===statusFilter)
         const previous=lastMatch.indices
         if(indices.length===previous.length && indices.every((index,i)=>index===previous[i]))return previous
         lastMatch.indices=indices
@@ -261,7 +263,7 @@ Item {
                 id:content;x:16;y:16;width:body.width-32;spacing:14
                 GridLayout {
                     width:content.width;columns:width < 570 ? 1 : 4;columnSpacing:10;rowSpacing:6
-                    Field {id:query;objectName:"devSearch";Layout.preferredWidth:Math.min(240,page.width*.25);placeholderText:"搜索设备名称 / IP / 串口 / 协议…";Accessible.name:"搜索设备"}
+                    Field {id:query;objectName:"devSearch";clearable:true;Layout.preferredWidth:Math.min(240,page.width*.25);placeholderText:width<210?"名称 / IP / 协议":"设备名 / IP / 串口 / 协议 (Ctrl+F)";Accessible.name:"搜索设备"}
                     Row {
                         id:segments;spacing:4
                         Repeater {
@@ -270,7 +272,7 @@ Item {
                                 id:f;required property string modelData
                                 readonly property bool chosen: page.statusFilter === modelData
                                 readonly property bool isAll: modelData === "all"
-                                readonly property int count: isAll ? page.devices.length : page.devices.filter(d => Status.code(d) === modelData).length
+                                readonly property int count: isAll ? page.searched.length : page.searched.filter(i => Status.code(page.devices[i]) === modelData).length
                                 readonly property color tone: isAll ? (chosen ? page.theme.accentInk : page.theme.ink)
                                                             : modelData === "online" ? page.theme.okInk
                                                             : modelData === "connecting" ? page.theme.accentInk
@@ -305,7 +307,7 @@ Item {
                         }
                     }
                     Item {visible:content.width>=570;Layout.fillWidth:true}
-                    Small {visible:page.width>950;text:"连接状态来自通讯内核"}
+                    Small {visible:page.filtered && page.width>950;text:"匹配 "+page.matching.length+" / "+page.deviceCount+" 台"}
                 }
                 Grid {
                     id:grid;width:content.width;columnSpacing:10;rowSpacing:10
@@ -385,7 +387,12 @@ Item {
                         text:"＋  添加设备路由";Accessible.name:"添加设备路由";onClicked:page.edit(-1)
                     }
                 }
-                Small {visible:(page.filtered || !page.canConfigure) && page.matching.length===0;text:page.filtered?"当前筛选下没有设备":"尚未配置设备"}
+                Row {
+                    visible:(page.filtered || !page.canConfigure) && page.matching.length===0
+                    spacing:12
+                    Small {anchors.verticalCenter:parent.verticalCenter;text:page.filtered?"没有匹配的设备":"尚未配置设备"}
+                    Action {objectName:"devResetFilters";visible:page.filtered;text:"清除筛选";onClicked:{page.statusFilter="all";query.clearSearch()}}
+                }
             }
         }
     }

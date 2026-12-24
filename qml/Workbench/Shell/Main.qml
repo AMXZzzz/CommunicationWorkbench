@@ -228,6 +228,15 @@ ApplicationWindow {
         returnContextLabel = label
         showPage("variables")
     }
+    function inspectStationVariable(deviceId, key) {
+        const catalog=Bindings.create(devicesData,vars.variableRows,vars.rowPositions)
+        if (!Bindings.point(catalog,key,deviceId,"read")) {
+            showNotice("此监控项的变量绑定已变更，请检查产线配置","WRN","MES 监控")
+            return
+        }
+        openVariablesFromContext(deviceId,"mes","返回 MES 监控")
+        vars.locatePoint(key)
+    }
     function quarantineCorruptProject() {
         if (!projectStore) return
         const res = projectStore.quarantineCurrent()
@@ -519,8 +528,25 @@ ApplicationWindow {
         Rectangle {anchors {top:parent.top;left:parent.left;right:parent.right} height:1;color:t.line}
         RowLayout {
             anchors.fill:parent;anchors.leftMargin:14;anchors.rightMargin:14;spacing:14
-            Word {Layout.fillWidth:true;text:win.feedback || win.saveProblem || "现场工程 · 就绪";color:win.saveProblem?t.red:win.feedback ? t.accentInk:t.dim;font.pixelSize:12}
-            Word {text:"Qt Quick";font.family:t.mono;color:t.dim;font.pixelSize:12}
+            Word {
+                Layout.fillWidth:true;Layout.minimumWidth:0;textFormat:Text.PlainText
+                text:win.saveProblem || win.feedback || (win.transientPreview?"离线预览":"现场工程 · 就绪")
+                color:win.saveProblem?t.red:win.feedback ? t.accentInk:t.dim;font.pixelSize:12
+                HoverHandler {id:statusHover}
+                ToolTip.visible:statusHover.hovered && truncated;ToolTip.text:text
+            }
+            ShellButton {
+                objectName:"unsavedLines";theme:t;warn:true;Layout.preferredHeight:23
+                visible:win.canConfigure && secondary.hasLineDraft && win.section!=="lines"
+                text:"产线配置未保存";onClicked:win.showPage("lines")
+            }
+            ShellButton {
+                objectName:"accountStatus";theme:t;Layout.preferredHeight:23
+                visible:!win.transientPreview
+                text:!win.signedIn?"只读 · 登录":accessGate.role+(win.canOperate?"":" · 只读")
+                Accessible.name:win.signedIn?"打开账号菜单，当前角色"+accessGate.role:"当前只读，点击登录"
+                onClicked:rail.openAccount()
+            }
             Word {text:win.onlineCount+" / "+win.devicesData.length+" 台设备在线";color:t.dim;font.pixelSize:12}
         }
     }
@@ -601,16 +627,17 @@ ApplicationWindow {
                     id:fieldMonitor;actor:accessGate.user;canConfigure:win.canConfigure;canOperate:win.canOperate;anchors.fill:parent;visible:win.section==="mes";theme:t
                     lines:secondary.lineRecords;devices:win.devicesData;rows:vars.variableRows;readingRevision:vars.readingRevision;configuredRows:vars.configuredRows;rowPositions:vars.rowPositions
                     onNavigate:page=>win.showPage(page)
-                    onConfigureLineParameters:lineId=>{if(!win.canConfigure)return;win.showPage("lines");secondary.openLineParameters(lineId)}
+                    onConfigureLine:lineId=>{if(!win.canConfigure)return;win.showPage("lines");secondary.openLine(lineId)}
                     onGuideJump:guide=>win.handleGuideJump(guide)
                     onConfigureVariables:deviceId=>win.configureSoloVariables(deviceId)
+                    onInspectVariable:(deviceId,key)=>win.inspectStationVariable(deviceId,key)
                     onSoloEdited:(lineId,soloId,binding)=>win.updateSolo(lineId,soloId,binding)
                     onSoloRemoved:(lineId,soloId)=>win.updateSolo(lineId,soloId,null)
                 }
                 VariablesView {
                     objectName:"variablesView"
                     workspace:win.workspace.variables
-                    id:vars;canConfigure:win.canConfigure;canOperate:win.canOperate;actor:accessGate.user; anchors.fill:parent; visible:win.section==="variables";theme:t;devices:win.devicesData;deviceIndex:win.selectedDevice
+                    id:vars;canConfigure:win.canConfigure;canOperate:win.canOperate;actor:accessGate.user; anchors.fill:parent; visible:win.section==="variables";theme:t;deviceIndex:win.selectedDevice
                     onDeviceChosen:index=>win.selectedDevice=index
                     canReturnToSolo:win.returningToSolo
                     returnContextLabel:win.returnContextLabel
@@ -618,8 +645,6 @@ ApplicationWindow {
                     onReturnToContext:{ const back=win.returnContextPage; win.returnContextPage=""; win.returnContextLabel=""; if(back) win.showPage(back) }
                     onManageDevices:win.showPage("devices")
                     onNotify:message=>win.showNotice(message)
-                    runtime:win.transientPreview ? null : win.runtime
-                    templateRecords:secondary.templateRecords
                     fileStore:win.projectStore
                 }
                 Pages {

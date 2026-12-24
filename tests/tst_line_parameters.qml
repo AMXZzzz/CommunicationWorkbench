@@ -247,6 +247,28 @@ TestCase {
             function x(item){return item.mapToItem(grid,0,0).x}
             function y(item){return item.mapToItem(grid,0,0).y}
             waitForRendering(grid)
+            const header=findChild(win.contentItem,"fieldLineHeader_L")
+            const metrics=findChild(win.contentItem,"fieldLineMetrics_L")
+            const configure=findChild(win.contentItem,"fieldConfigureLine")
+            verify(Observations.hasStatePoint(line))
+            verify(!metrics.visible)
+            compare(findChild(win.contentItem,"fieldConfigureParams_L"),null)
+            verify(configure.visible && configure.text==="配置产线")
+            const gap=-y(header)-header.height
+            verify(gap>0 && gap<48,"No timer row above the width input, gap "+gap)
+            const field=findChild(win.contentItem,"field")
+            const guide=findChild(field,"fieldControlGuide")
+            const online=flow.devices
+            flow.devices=online.map(d=>Object.assign({},d,{online:false}))
+            tryVerify(()=>guide.visible && guide.width>100)
+            waitForRendering(grid)
+            compare(-y(header)-header.height,gap)
+            field.canConfigure=false
+            verify(!configure.visible && !guide.visible)
+            waitForRendering(grid)
+            compare(-y(header)-header.height,gap)
+            flow.devices=online
+            field.canConfigure=true
             verify(grid.width>1000 && input.width>=100 && input.width<=160, "editor width " + input.width)
             verify(!label.truncated && x(label)+label.width<=x(input))
             compare(findChild(grid,"fieldParamReadback_L_width"),null)
@@ -265,6 +287,27 @@ TestCase {
             tryVerify(()=>grid.width>1200 && x(send)===sendX)
             compare(input.text,"160")
             compare(sent.length,0)
+        } finally {win.close();win.destroy();wait(20)}
+    }
+    function test_line_summary_only_for_metrics_or_guidance(){
+        const line=clone(flow.lines[0])
+        line.params=[]
+        line.kpis=[{id:"goal",name:"计划",source:"constant",constant:120}]
+        flow.lines=[line]
+        const win=windowType.createObject(null)
+        try {
+            const field=findChild(win.contentItem,"field")
+            const info=findChild(field,"fieldLineInfo_L")
+            waitForRendering(info)
+            verify(!findChild(field,"fieldParamGrid_L").visible)
+            verify(info.visible && findChild(info,"fieldKpi_goal").visible)
+            compare(findChild(info,"fieldKpi_goal").text,"120")
+            flow.lines=[Object.assign({},line,{kpis:[]})]
+            tryVerify(()=>findChild(field,"fieldLineInfo_L")?.visible===false)
+            flow.devices=flow.devices.map(d=>Object.assign({},d,{online:false}))
+            tryVerify(()=>findChild(field,"fieldControlGuide").visible)
+            field.canConfigure=false
+            verify(!findChild(field,"fieldLineInfo_L").visible)
         } finally {win.close();win.destroy();wait(20)}
     }
     function test_parameter_cards(){
@@ -289,7 +332,7 @@ TestCase {
         } finally {win.close();win.destroy();wait(20)}
     }
     function test_monitor_receipt_bar_data(){
-        return [{tag:"wide",width:1280},{tag:"narrow",width:480}]
+        return [{tag:"wide",width:1280},{tag:"medium",width:920},{tag:"narrow",width:480}]
     }
     function test_monitor_receipt_bar(data){
         const line=clone(flow.lines[0])
@@ -306,11 +349,28 @@ TestCase {
             waitForRendering(field)
             verify(bar.visible && !bar.hasOutcome && !toggle.visible)
             verify(bar.height>0 && bar.height<=36 && bar.color.a===1)
-            const initial=[bounds(input),bounds(send)]
+            const freeze=findChild(field,"fieldFreeze"), resume=findChild(field,"fieldUnfreezeNow")
+            const banner=findChild(field,"fieldFrozenBanner")
+            const fixed=[bar,findChild(field,"fieldOverview"),input,send,findChild(field,"fieldStation_A")]
+            const initial=fixed.map(bounds)
             function verifyFixed(){
                 waitForRendering(field,500)
-                compare([bounds(input),bounds(send)],initial)
+                compare(fixed.map(bounds),initial)
             }
+            function checkFreeze(){
+                verify(freeze.visible && !banner.visible)
+                freeze.clicked()
+                verifyFixed()
+                verify(banner.visible && resume.visible && !freeze.visible)
+                verify(bounds(resume).y+resume.height<=bounds(bar).y)
+                verify(bounds(resume).x>=0 && bounds(resume).x+resume.width<=field.width,
+                       "Resume button "+bounds(resume)+" outside monitor width "+field.width)
+                verify(resume.Accessible.description.includes("冻结"))
+                resume.clicked()
+                verifyFixed()
+                verify(freeze.visible && !banner.visible)
+            }
+            checkFreeze()
             setParamInput(input,"160")
             mouseClick(send)
             compare(sent.length,2)
@@ -325,6 +385,8 @@ TestCase {
             verify(bar.status.includes("写入已确认") && bar.status.includes("2/2"))
             verify(!summary.text.includes("工站") && !details.visible)
             verifyFixed()
+            checkFreeze()
+            verify(bar.visible && bar.status.includes("2/2"))
             mouseClick(toggle)
             tryVerify(()=>details.visible && bar.expanded)
             verify(details.text.includes("工站 A") && details.text.includes("工站 B"))

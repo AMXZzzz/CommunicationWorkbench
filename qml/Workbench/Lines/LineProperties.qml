@@ -27,7 +27,6 @@ ColumnLayout {
     component Pick:LineChoice{theme:pane.theme;Layout.fillWidth:true;Layout.minimumWidth:60}
     component Btn:VarAction{theme:pane.theme}
     function options(write){return st?.deviceId?page.schema.variableOptions(st.deviceId,write?"write":"read"):[]}
-    function focusParameters(){addParameter.forceActiveFocus(Qt.ShortcutFocusReason)}
     function openPoint(role) {
         for (let i = 0; i < pointRows.count; ++i) {
             const row = pointRows.itemAt(i)
@@ -260,7 +259,7 @@ ColumnLayout {
             Glyph { name: "sliders"; size: 17; color: pane.theme.accentInk }
             Head{text:"整线参数"}
             Txt{Layout.fillWidth:true;font.pixelSize:12;text:pane.ln.params.length?pane.ln.params.length+" 项 · 统一下发":"统一下发"}
-            Btn{id:addParameter;objectName:"lineParamAdd";implicitHeight:30;pad:9;text:"＋ 添加参数";onClicked:pane.page.alter(l=>l.params.push(pane.page.schema.parameter()))}
+            Btn{objectName:"lineParamAdd";implicitHeight:30;pad:9;text:"＋ 添加参数";onClicked:pane.page.alter(l=>l.params.push(pane.page.schema.parameter()))}
         }
         Repeater{
             model:pane.st?0:pane.ln.params.length

@@ -608,6 +608,57 @@ Item {
         perfTable.visible = false
     }
 
+    function test_line_revert_is_scoped_and_global_discard_is_explicit() {
+        const original=linePage.lines
+        const find=name=>findChild(linePage,name)
+        try {
+            linePage.lines=[linePage.schema.line("甲线","A"),linePage.schema.line("乙线","B")]
+            linePage.visible=true
+            linePage.changeLine(0);linePage.alter(l=>l.name="甲线草稿")
+            linePage.changeLine(1);linePage.alter(l=>l.name="乙线草稿")
+            compare(linePage.draftCount,2)
+            verify(find("lineRevertAll").visible)
+            find("lineRevert").clicked()
+            compare(linePage.draftCount,1)
+            compare(linePage.active.name,"乙线")
+            verify(!find("lineRevert").enabled)
+            verify(find("lineRevertAll").visible)
+            linePage.changeLine(0)
+            compare(linePage.active.name,"甲线草稿")
+            linePage.changeLine(1)
+            find("lineRevertAll").clicked()
+            compare(linePage.popupMode,"revertAll")
+            compare(linePage.draftCount,1)
+            linePage.accept()
+            compare(linePage.draftCount,0)
+            compare(linePage.lines[0].name,"甲线")
+        } finally {linePage.visible=false;linePage.lines=original;linePage.changeLine(0)}
+    }
+
+    function test_cpp_log_manual_scroll() {
+        logPage.visible=true
+        logPage.clearLogs()
+        logPage.followEnd=true
+        const list=findChild(logPage,"logStream")
+        try {
+            for(let i=0;i<50;++i)logPage.record("第 "+i+" 条","INF","通讯")
+            tryVerify(()=>list.contentHeight>list.height && list.atYEnd)
+            waitForRendering(list)
+            mouseWheel(list,list.width/2,list.height/2,0,120)
+            tryVerify(()=>!logPage.followEnd && !list.atYEnd && !list.moving)
+            const y=list.contentY
+            logPage.record("新增消息","INF","通讯")
+            wait(50)
+            compare(list.contentY,y)
+            findChild(logPage,"logFollow").clicked()
+            tryVerify(()=>list.atYEnd)
+        } finally {
+            logPage.visible=false
+            logPage.followEnd=true
+            logPage.clearLogs()
+        }
+    }
+
     function test_cpp_log_page() {
         logPage.clearLogs()
         logPage.record("连接成功", "INF", "通讯")
@@ -617,8 +668,19 @@ Item {
         compare(logPage.frozen, true)
         logPage.record("冻结期间消息", "WRN", "MES 控制")
         compare(logPage.issueCount, 2)
+        const list=findChild(logPage,"logStream")
+        logPage.searchText="超时"
+        tryCompare(list,"count",1)
+        logPage.level="WRN"
+        tryCompare(list,"count",0)
+        findChild(logPage,"logResetFilters").clicked()
+        tryCompare(list,"count",2)
+        compare(logPage.searchText,"")
+        compare(logPage.level,"ALL")
+        verify(logPage.frozen)
         logPage.toggleFreeze()
         compare(logPage.frozen, false)
+        tryCompare(list,"count",3)
     }
 
     function test_generic_string_menu_and_legacy_stringfp() {

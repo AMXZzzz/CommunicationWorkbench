@@ -49,6 +49,7 @@ TestCase {
     VarLiveSession {id:session;store:points;runtime:transport;devices:test.routes}
     TaskJournal {id:audit}
     SignalSpy {id:notices;target:session;signalName:"notice"}
+    SignalSpy {id:samples;target:session;signalName:"readingApplied"}
     Component {
         id:fieldWindow
         ApplicationWindow {
@@ -61,7 +62,8 @@ TestCase {
                 onConnectionRequested:(indices,online)=>{requests++;requestedIndices=indices}
             }
             VariablesView {
-                objectName:"vars";anchors.fill:parent;theme:colors;runtime:transport;devices:cards.devices
+                objectName:"vars";anchors.fill:parent;theme:colors
+                workspace:VariableWorkspace {runtime:transport;devices:cards.devices}
             }
         }
     }
@@ -73,7 +75,7 @@ TestCase {
         scheduler.linkState("line","online")
         session.reset()
         points.load([record("speed","Int16","40001"),record("start","UInt16","40002"),record("raw","自由协议","")])
-        transport.calls=[];notices.clear()
+        transport.calls=[];notices.clear();samples.clear()
     }
     function acknowledge(index,value,error) {
         const call=transport.calls[index]
@@ -173,6 +175,52 @@ TestCase {
         compare(points.lookup("speed").value, "777")
         compare(received.length, 3)
         compare(received.join(","), "a:,b:,c:")
+    }
+    function test_extension_reads_each_publish_a_manual_sample_with_polling_off() {
+        const point=points.lookup("speed"), replies=[]
+        verify(!point.poll)
+        const read=()=>session.readOnce(point,(error,value)=>replies.push(error||value))
+        const manual=()=>session.request(point,"read","",true)
+        verify(manual());verify(read());verify(read());verify(read());verify(manual())
+        compare(transport.calls.length,1)
+        acknowledge(0,"10")
+        for(const [index,value] of [[1,"11"],[2,"12"],[3,""]]){
+            tryVerify(()=>transport.calls.length===index+1)
+            compare(transport.calls[index].type,"read")
+            acknowledge(index,value,value?"":"超时")
+            compare(point.lastReadValue,value||"12")
+            compare(point.error,!value)
+            compare(!!point.lastReadAt,!!value)
+            compare(samples.count,index+1)
+            compare(samples.signalArguments[index][4],false)
+            verify(!point.poll)
+        }
+        compare(replies,["11","12","超时"])
+        tryVerify(()=>transport.calls.length===5)
+        acknowledge(4,"14")
+        compare(point.lastReadValue,"14")
+        compare(samples.count,5)
+        verify(!point.error)
+    }
+    function test_extension_read_during_poll_and_address_change() {
+        verify(points.updateConfig("speed",{poll:true}))
+        const point=points.lookup("speed"), replies=[]
+        const read=()=>session.readOnce(point,(error,value)=>replies.push([error,value]))
+        verify(read())
+        session.applyReading(point,"17","",Date.now(),true,true)
+        acknowledge(0,"18")
+        compare(replies,[["","18"]])
+        compare(point.lastReadValue,"18")
+        compare(samples.count,2)
+        compare(samples.signalArguments.map(args=>args[4]),[true,false])
+        verify(read());verify(read())
+        verify(points.updateConfig("speed",{address:"40022"}))
+        acknowledge(1,"19")
+        compare(replies.length,3)
+        verify(replies.slice(1).every(([error,value])=>error && value===""))
+        compare(transport.calls.length,2)
+        compare(points.lookup("speed").lastReadValue,"")
+        compare(samples.count,2)
     }
     function test_write_separates_reads_and_callbacks_observe_committed_value() {
         const speed=points.lookup("speed"), values=[]
@@ -390,12 +438,117 @@ TestCase {
         acknowledge(1,"55")
         compare(points.lookup("speed").value,"10");compare(points.lookup("speed").observedAt,observed)
     }
+    function test_status_filters_and_compact_table() {
+        const win=createTemporaryObject(fieldWindow,test,{width:1060,height:700})
+        const cards=findChild(win,"cards"), vars=findChild(win,"vars")
+        cards.devices=[Object.assign({},routes[0],{name:"甲",online:false}),Object.assign({},routes[0],{id:"second",name:"乙",online:false})]
+        vars.workspace.loadConfig([Object.assign(record("速度","Int16","400001"),{poll:true}),
+                                  Object.assign(record("长度","Int16","400002"),{deviceId:"second"})])
+        vars.deviceIndex=0
+        const list=findChild(vars,"variableList"), columns=findChild(vars,"variableColumns")
+        const search=findChild(vars,"variableSearch")
+        tryCompare(list,"count",1)
+        waitForRendering(list)
+        verify(columns.contentWidth<=columns.width)
+        const row=list.itemAtIndex(0)
+        verify(row.poll)
+        compare(row.freshness,"离线")
+        compare(vars.detailOf(-1),"0 / 2 台在线")
+        compare(vars.routeColor(-1),vars.theme.muted)
+        cards.devices=[Object.assign({},cards.devices[0],{online:true}),cards.devices[1]]
+        tryCompare(row,"freshness","待读取")
+        compare(vars.detailOf(-1),"1 / 2 台在线")
+        compare(vars.routeColor(-1),vars.theme.amber)
+        cards.devices=[cards.devices[0],Object.assign({},cards.devices[1],{online:true})]
+        tryCompare(vars,"onlineCount",2)
+        compare(vars.routeColor(-1),vars.theme.green)
+        vars.store.update("速度",{lastReadAt:Date.now(),age:"0.2s",value:"99",awaitingRead:false,stale:false})
+        tryCompare(row,"freshness","0.2s")
+        vars.store.update("长度",{error:true})
+        vars.filterMode="error"
+        tryCompare(list,"count",0)
+        search.text="未找到"
+        const reset=findChild(vars,"variableResetFilters")
+        waitForRendering(reset)
+        mouseClick(reset)
+        tryCompare(list,"count",1)
+        compare(search.text,"")
+        compare(vars.filterMode,"all")
+        search.text="速度"
+        mouseClick(findChild(vars,"variableSearchClear"))
+        compare(search.text,"")
+        verify(search.activeFocus)
+        search.text="400001"
+        keyClick(Qt.Key_Escape)
+        compare(search.text,"")
+    }
+    function test_poll_toggle_keeps_scroll_and_selection() {
+        const win=createTemporaryObject(fieldWindow,test,{width:1280,height:800})
+        const cards=findChild(win,"cards"), vars=findChild(win,"vars")
+        cards.devices=[Object.assign({},routes[0],{name:"现场设备",station:"1",online:false})]
+        const rows=[]
+        for(let i=0;i<1000;i++)
+            rows.push(Object.assign(record("点位"+i,"Int16",String(400001+i)),{poll:i!==750}))
+        vars.deviceIndex=0
+        vars.workspace.loadConfig(rows)
+        const list=findChild(vars,"variableList")
+        const search=findChild(vars,"variableSearch")
+        search.text="点位"
+        tryCompare(list,"count",1000)
+        waitForRendering(list)
+        vars.selectRow("点位749")
+        list.positionViewAtIndex(750,ListView.Center)
+        list.contentY+=9
+        tryVerify(()=>!!list.itemAtIndex(750))
+        const offset=list.contentY-list.originY
+        verify(offset>list.height)
+        for (const enabled of [true,false,true]) {
+            mouseClick(findChild(list.itemAtIndex(750),"variablePollButton"))
+            compare(vars.rowFor("点位750").poll,enabled)
+            wait(50)
+            compare(list.contentY-list.originY,offset)
+            compare(list.itemAtIndex(750).poll,enabled)
+            compare(vars.currentKey,"点位749")
+            compare(search.text,"点位")
+        }
+
+        // Turning off the selected row in the polling filter removes only that row.
+        vars.filterMode="polling"
+        vars.selectRow("点位750")
+        list.positionViewAtIndex(750,ListView.Center)
+        tryVerify(()=>!!list.itemAtIndex(750))
+        const filteredOffset=list.contentY-list.originY
+        mouseClick(findChild(list.itemAtIndex(750),"variablePollButton"))
+        tryCompare(list,"count",999)
+        wait(50)
+        compare(list.contentY-list.originY,filteredOffset)
+        compare(list.itemAtIndex(750).key,"点位751")
+        compare(vars.currentKey,"点位751")
+
+        // A failed save leaves the last row in place. Removing it then selects the previous row.
+        vars.selectRow("点位999")
+        list.positionViewAtEnd()
+        tryVerify(()=>!!list.itemAtIndex(998))
+        const lastButton=findChild(list.itemAtIndex(998),"variablePollButton")
+        vars.workspace.commitConfig=()=>"保存失败"
+        mouseClick(lastButton)
+        compare(vars.store.saveError,"保存失败")
+        compare(vars.currentKey,"点位999")
+        compare(list.count,999)
+        verify(vars.rowFor("点位999").poll)
+        vars.workspace.commitConfig=null
+        mouseClick(lastButton)
+        tryCompare(list,"count",998)
+        compare(vars.currentKey,"点位998")
+        tryVerify(()=>list.atYEnd && list.contentY-list.originY>list.height)
+        compare(transport.calls.length,0)
+    }
     function test_offline_write_draft_survives_reconnect_without_sending() {
         const win=createTemporaryObject(fieldWindow,test,{width:1280,height:800})
         win.requestActivate()
         const cards=findChild(win,"cards"), vars=findChild(win,"vars")
         cards.devices=[Object.assign({},test.routes[0],{name:"现场设备",station:"1",online:false})]
-        vars.loadConfig([record("speed","Int16","40001"),record("pressure","UInt16","40002"),
+        vars.workspace.loadConfig([record("speed","Int16","40001"),record("pressure","UInt16","40002"),
             Object.assign(record("status","Bool","1"),{access:"RO"})])
         vars.selectRow("speed")
         const input=findChild(vars,"variableWriteInput"), write=findChild(vars,"variableWriteButton")
@@ -463,7 +616,7 @@ TestCase {
         cards.devices=[Object.assign({},cards.devices[0],{id:"another"})]
         verify(!cards.checkDraft())
         cards.devices=[Object.assign({},routes[0],{name:"回环"})]
-        vars.loadConfig([record("speed","Int16","40001")])
+        vars.workspace.loadConfig([record("speed","Int16","40001")])
         const editor=findChild(win,"variableEditor")
         const row=vars.variableRows[0]
         editor.showFor(row,true,0)
@@ -483,7 +636,7 @@ TestCase {
         cards.devices=[Object.assign({},routes[0],{name:"现场设备",online:false,state:"offline"})]
         cards.changeConnection([0],true);compare(cards.requests,1);compare(cards.onlineCount,0)
         cards.changeConnection([0,1],true);compare(cards.requests,2);compare(cards.requestedIndices.join(","),"0,1")
-        vars.loadConfig([Object.assign(record("raw","自由协议",""),{payload:"PING",rxEnd:"0A"})])
+        vars.workspace.loadConfig([Object.assign(record("raw","自由协议",""),{payload:"PING",rxEnd:"0A"})])
         vars.openRaw("raw")
         const terminal=findChild(win,"rawTerminal"), toggle=findChild(terminal,"rawToggle")
         tryCompare(terminal,"opened",true)

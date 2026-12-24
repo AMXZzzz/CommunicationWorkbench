@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls
 import Workbench.Primitives
 import QtQuick.Layouts
 
@@ -30,16 +31,17 @@ Item {
         {name:"通讯引擎",sub:"工程文件与连接状态",tone:saveProblem?"err":onlineCount>0?"ok":""},
         {name:"界面外观",sub:theme.colors.name,tone:"info"},
         {name:"点表配置",sub:"变量定义 · JSON 交换",tone:""},
-        {name:"关于与更新",sub:appUpdater?.updateAvailable ? ("发现新版 v"+appUpdater.latestVersion) : ("v"+(appUpdater?.currentVersion||"1.0.9")),tone:appUpdater?.updateAvailable?"info":appUpdater?.state==="upToDate"?"ok":""},
+        {name:"关于与更新",sub:appUpdater?.updateAvailable ? ("发现新版 v"+appUpdater.latestVersion) : appUpdater?.currentVersion ? "v"+appUpdater.currentVersion : "版本信息不可用",tone:appUpdater?.updateAvailable?"info":appUpdater?.state==="upToDate"?"ok":""},
         {name:"浏览器访问",sub:remoteAccess?.status||"未启用",tone:remoteAccess?.status==="监听中"?"ok":(remoteAccess?.status&&remoteAccess?.status!=="未启用"?"err":"")},
         {name:"访问口令",sub:remoteAccess?.settings.localOnly?"仅本机免登录":remoteAccess?.settings.hasPassword?"已设置":"未设置",tone:remoteAccess?.settings.localOnly?"info":remoteAccess?.settings.hasPassword?"ok":""},
         {name:"反向代理",sub:remoteAccess?.settings.proxyEnabled?"已启用":"已关闭",tone:remoteAccess?.settings.proxyEnabled?"ok":""},
         {name:"内网穿透",sub:remoteAccess?.tunnelStatus||"未启用",tone:(remoteAccess?.tunnelStatus||"").includes("已连接")?"ok":(remoteAccess?.tunnelStatus&&remoteAccess?.tunnelStatus!=="未启用"&&remoteAccess?.tunnelStatus!=="正在启动"?"warn":"")}
     ]
-    readonly property var information: selected===0 ? [["通讯引擎","Qt / C++"],["设备连接",onlineCount+" 台在线"],["工程文件",projectPath],["通讯日志",logDirectory+"（按天保存 30 天）"],["自动备份",backupDirectory+"（每天首次保存，保留 10 份）"]]
+    readonly property var information: selected===0 ? [["通讯引擎","Qt / C++"],["设备连接",onlineCount+" 台在线"],["工程文件",projectPath,""],["通讯日志",logDirectory,"按天保存 30 天"],["自动备份",backupDirectory,"每天首次保存，保留 10 份"]]
                  : selected===2 ? [["配置内容","设备变量、读写权限、轮询周期与自由协议分隔符"],["数据格式","JSON"]]
                  : [["应用名称","通讯调试工具"],["界面技术","Qt Quick"],["工程格式","JSON · 版本 1"],
                     ["协议插件",pluginProblems.length?pluginProblems.join("\n"):"程序目录 / plugins"]]
+    TextEdit { id:pathClipboard; visible:false; textFormat:TextEdit.PlainText }
     ColumnLayout {
         anchors.fill:parent;spacing:0
         BenchToolbar {theme:root.theme;title:"系统设置";Layout.fillWidth:true
@@ -73,11 +75,33 @@ Item {
                             delegate:Rectangle {
                                 id:setting
                                 required property var modelData
+                                readonly property bool isPath:modelData.length>2
                                 Layout.fillWidth:true;implicitHeight:49;color:root.theme.surface
                                 Rectangle {anchors.bottom:parent.bottom;width:parent.width;height:1;color:root.theme.line}
                                 RowLayout {anchors.fill:parent;anchors.leftMargin:16;anchors.rightMargin:16
                                     BenchText {theme:root.theme;secondary:true;Layout.preferredWidth:110;text:setting.modelData[0]}
-                                    BenchText {theme:root.theme;Layout.fillWidth:true;text:setting.modelData[1]}
+                                    ColumnLayout {
+                                        Layout.fillWidth:true;Layout.minimumWidth:0;spacing:1
+                                        BenchText {
+                                            theme:root.theme;Layout.fillWidth:true;Layout.minimumWidth:0
+                                            text:setting.modelData[1] || "—"
+                                            elide:setting.isPath ? Text.ElideMiddle : Text.ElideRight
+                                            HoverHandler {id:pathHover}
+                                            ToolTip.visible:pathHover.hovered && truncated
+                                            ToolTip.delay:350;ToolTip.text:text
+                                        }
+                                        BenchText {visible:!!text;theme:root.theme;secondary:true;font.pixelSize:11;text:setting.modelData[2]||""}
+                                    }
+                                    ShellButton {
+                                        objectName:"copyPath_"+setting.modelData[0]
+                                        visible:setting.isPath && !!setting.modelData[1]
+                                        theme:root.theme;text:"复制路径";Accessible.name:"复制"+setting.modelData[0]+"路径"
+                                        onClicked:{
+                                            pathClipboard.text=setting.modelData[1]
+                                            pathClipboard.selectAll();pathClipboard.copy()
+                                            root.notify("已复制"+setting.modelData[0]+"路径","INF")
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -38,9 +38,12 @@ TestCase {
         verify(isolatedAccounts.hasRecoveryCode)
         compare(control("accountCurrentPassword").text,"")
         verify(!control("copyRecoveryCode").visible)
+        // Both opening and revealing the card can move its buttons.
+        waitForRendering(card)
         mouseClick(control("revealRecoveryCode"))
         const code=control("recoveryDisplay").text
         compare(code.length,39)
+        waitForRendering(card)
         mouseClick(control("finishRecoveryCode"))
         compare(card.code,"")
         verify(!card.revealed)
@@ -51,6 +54,16 @@ TestCase {
         isolatedAccounts.logout()
         login.requestLogin(true)
         tryCompare(login,"opened",true)
+        win.requestActivate()
+        waitForRendering(field("submitLogin"))
+        const submit=field("submitLogin")
+        const loginY=submit.mapToItem(win.contentItem,0,0).y
+        login.submit()
+        compare(field("loginError").text,"请输入密码")
+        tryCompare(field("loginPassword"),"activeFocus",true)
+        verify(!isolatedAccounts.busy)
+        waitForRendering(field("forgotPassword"))
+        compare(submit.mapToItem(win.contentItem,0,0).y,loginY)
         verify(field("forgotPassword").visible)
         field("loginPassword").text="discard"
         mouseClick(field("forgotPassword"))
@@ -58,7 +71,11 @@ TestCase {
         const token=field("loginRecoveryCode"),pass=field("loginPassword"),again=field("loginConfirm")
         compare(pass.text,"")
         compare(token.echoMode,TextInput.Password)
+        login.submit()
+        compare(field("loginError").text,"请输入一次性恢复码")
+        tryCompare(token,"activeFocus",true)
         token.text=code;pass.text="new-test-pass";again.text="incorrect"
+        waitForRendering(field("submitLogin"))
         mouseClick(field("submitLogin"))
         verify(field("loginError").text.includes("不一致"))
         verify(!isolatedAccounts.busy)
@@ -66,16 +83,21 @@ TestCase {
         compare([token.text,pass.text,again.text],["","",""])
         field("loginName").text="测试账号"
         token.text=code
+        waitForRendering(field("cancelLogin"))
         mouseClick(field("cancelLogin"))
         compare(token.text,"")
         verify(!login.recovering && login.opened)
+        waitForRendering(field("forgotPassword"))
         mouseClick(field("forgotPassword"))
+        verify(login.recovering)
         token.text="invalid";pass.text="new-test-pass";again.text=pass.text
+        waitForRendering(field("submitLogin"))
         mouseClick(field("submitLogin"))
         tryCompare(isolatedAccounts,"busy",false,15000)
         verify(field("loginError").text.includes("恢复码无效"))
         verify(login.opened && !isolatedAccounts.user)
         token.text=code
+        waitForRendering(field("submitLogin"))
         mouseClick(field("submitLogin"))
         const renewal=field("loginRecoveryCard")
         tryCompare(renewal,"visible",true,23000)
@@ -83,11 +105,13 @@ TestCase {
         verify(!renewal.revealed && renewal.code!==code)
         compare(signedIn.count,0)
         verify(!isolatedAccounts.user && !isolatedAccounts.canOperate)
+        waitForRendering(renewal)
         mouseClick(field("finishRecoveryCode"))
         compare(renewal.code,"")
         verify(login.opened && !login.recovering && field("loginSuccess").visible)
         compare(field("loginName").text,"测试账号")
         pass.text="new-test-pass"
+        waitForRendering(field("submitLogin"))
         mouseClick(field("submitLogin"))
         tryCompare(login,"visible",false,15000)
         compare(signedIn.count,1)

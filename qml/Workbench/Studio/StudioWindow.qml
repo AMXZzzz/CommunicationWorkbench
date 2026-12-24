@@ -78,10 +78,14 @@ ApplicationWindow {
         }
     }
     ListModel {id:messages}
+    property bool followOutput:true
+    function showLatest(){
+        if(followOutput)output.positionViewAtEnd()
+    }
     function log(tag,text) {
         if(messages.count>=300)messages.remove(0)
         messages.append({stamp:Qt.formatTime(new Date(),"hh:mm:ss"),tag,body:String(text)})
-        Qt.callLater(output.positionViewAtEnd)
+        if(followOutput)Qt.callLater(showLatest)
     }
     function info(index) {
         const p=projects[index]
@@ -386,7 +390,7 @@ ApplicationWindow {
         }
         onOpened:{nameField.text="";nameField.forceActiveFocus()}
     }
-    Shortcut {sequence:"Ctrl+Shift+N";onActivated:createDialog.open()}
+    Shortcut {sequence:"Ctrl+Shift+N";enabled:createProject.enabled && !createDialog.visible;onActivated:createDialog.open()}
     ColumnLayout {
         anchors.fill:parent;anchors.margins:20;spacing:12
         RowLayout {
@@ -397,11 +401,11 @@ ApplicationWindow {
                 enabled:win.editing && !win.loadFailed && !win.codeAction;onClicked:win.prepare()}
             Tool {objectName:"monitorEvents";text:"事件监控";hint:"查看运行时的事件数据和订阅回执"
                 enabled:win.editing && !win.loadFailed;onClicked:win.openEventMonitor()}
-            Tool {text:"新建工程";onClicked:createDialog.open()}
+            Tool {id:createProject;text:"新建工程";enabled:win.editing && !win.loadFailed && !win.codeAction;onClicked:createDialog.open()}
             Tool {objectName:"installCodePlugin";text:win.codeAction==="install"?"正在安装…":"安装 VS Code 插件"
-                enabled:win.editing && !win.codeAction;onClicked:win.openCode(true)}
+                enabled:win.editing && win.initialized && !win.loadFailed && !win.codeAction;onClicked:win.openCode(true)}
             Tool {objectName:"openCodeWorkspace";primary:true;text:win.codeAction==="prepare"?"同步工作区…":win.codeAction==="open"?"正在打开…":"在 VS Code 中打开"
-                enabled:win.editing && !win.codeAction;onClicked:win.openCode()}
+                enabled:win.editing && win.initialized && !win.loadFailed && !win.codeAction;onClicked:win.openCode()}
         }
         TextField {
             Layout.fillWidth:true;readOnly:true;selectByMouse:true;font.pixelSize:12;color:"#acc6eb"
@@ -453,13 +457,24 @@ ApplicationWindow {
                 }
             }
         }
-        Ink {text:"校验与运行输出";font.bold:true}
+        RowLayout {
+            Layout.fillWidth:true
+            Ink {text:"校验与运行输出";font.bold:true}
+            Ink {Layout.fillWidth:true;text:win.followOutput?"":"已暂停跟随";color:"#eeb96c"}
+            Tool {
+                objectName:"followStudioOutput"
+                text:win.followOutput?"自动滚动":"回到最新";selected:win.followOutput
+                hint:win.followOutput?"暂停自动滚动，继续接收输出":"回到最新输出并自动滚动"
+                onClicked:{win.followOutput=!win.followOutput;win.showLatest()}
+            }
+        }
         Rectangle {
             Layout.fillWidth:true;Layout.preferredHeight:Math.min(180,win.height*0.24)
             color:"#0b1018";radius:6;border.color:"#273446"
             ListView {
-                id:output;anchors.fill:parent;anchors.margins:10;clip:true;model:messages;spacing:3
-                ScrollBar.vertical:ScrollBar {}
+                id:output;objectName:"studioOutput";anchors.fill:parent;anchors.margins:10;clip:true;model:messages;spacing:3
+                onContentYChanged:if((moving || outputBar.pressed) && !atYEnd)win.followOutput=false
+                ScrollBar.vertical:ScrollBar {id:outputBar}
                 delegate:Ink {
                     required property string stamp
                     required property string tag

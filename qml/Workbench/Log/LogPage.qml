@@ -17,6 +17,7 @@ Item {
     property bool millis: false
     property bool followEnd: true
     property alias searchText: query.text
+    readonly property bool filtered: level !== "ALL" || !!category || !!searchText.trim()
     readonly property int capacity: logModel.capacity
     readonly property int sequence: logModel.sequence
     readonly property int issueCount: logModel.issueCount
@@ -214,19 +215,28 @@ Item {
                                 onActivated: i => root.category = i > 0 ? model[i] : ""
                                 currentIndex: Math.max(0, model.indexOf(root.category))
                             }
-                            VarInput { id: query; objectName: "logSearch"; theme: root.theme; Layout.preferredWidth: 135; Layout.minimumWidth: 65; Layout.fillWidth: true; placeholderText: "搜索正文 / 分类 (Ctrl+F)"; Accessible.name: "搜索日志" }
+                            VarInput { id: query; objectName: "logSearch"; theme: root.theme; clearable: true; Layout.preferredWidth: 135; Layout.minimumWidth: 65; Layout.fillWidth: true; placeholderText: width < 165 ? "搜索日志" : "搜索正文 / 分类 (Ctrl+F)"; Accessible.name: "搜索日志" }
                         }
                         RowLayout {
                             Layout.alignment: Qt.AlignRight; spacing: 4
-                            ShellButton { theme: root.theme; selected: root.followEnd; text: "自动滚动"; onClicked: root.followEnd = !root.followEnd }
+                            ShellButton { objectName:"logFollow";theme: root.theme; selected: root.followEnd; text: root.followEnd ? "自动滚动" : "回到最新"; enabled:!root.frozen; onClicked: root.followEnd = !root.followEnd }
                             ShellButton { theme: root.theme; selected: root.millis; text: "毫秒"; onClicked: root.millis = !root.millis }
-                            ShellButton { theme: root.theme; selected: root.frozen; text: root.frozen ? "继续" : "暂停"; onClicked: root.toggleFreeze() }
+                            ShellButton { objectName:"logPause"; theme: root.theme; selected: root.frozen; text: root.frozen ? "恢复显示" : "暂停显示"; onClicked: root.toggleFreeze() }
                         }
                     }
                 }
                 Rectangle {
                     color: root.theme.recessed; Layout.fillWidth: true; implicitHeight: 32
-                    BenchText { anchors.left: parent.left; anchors.leftMargin: 14; anchors.verticalCenter: parent.verticalCenter; theme: root.theme; secondary: true; text: "通讯日志 · C++ 环形缓冲" }
+                    Row {
+                        anchors.left: parent.left; anchors.leftMargin: 14; anchors.verticalCenter: parent.verticalCenter; spacing: 12
+                        BenchText {
+                            objectName: "logFilterSummary"
+                            anchors.verticalCenter: parent.verticalCenter; theme: root.theme
+                            color: root.frozen ? root.theme.amber : root.theme.muted
+                            text: (root.frozen ? "已暂停显示" : "通讯日志") + (root.filtered ? " · 匹配 " : " · ") + stream.count + " 条"
+                        }
+                        ShellButton { objectName:"logResetFilters"; visible:root.filtered; theme:root.theme; text:"清除筛选"; onClicked:root.resetFilters() }
+                    }
                 }
                 ListView {
                     id: stream; objectName: "logStream"; Layout.fillHeight: true; Layout.fillWidth: true; clip: true
@@ -250,13 +260,14 @@ Item {
                         scrollIn.to = end; scrollIn.restart()
                     }
                     onDraggingChanged: if (dragging) scrollIn.stop()
+                    onContentYChanged: if (!root.frozen && (moving || logBar.pressed) && !atYEnd) root.followEnd = false
                     section.property: "day"
                     section.delegate: Rectangle {
                         required property string section
                         width: stream.width; height: 26; color: root.theme.elevated
                         BenchText { theme: root.theme; anchors.left: parent.left; anchors.leftMargin: 14; anchors.verticalCenter: parent.verticalCenter; secondary: true; text: parent.section }
                     }
-                    ScrollBar.vertical: ScrollBar {}
+                    ScrollBar.vertical: ScrollBar { id: logBar }
                     delegate: Rectangle {
                         id: entry
                         required property string stamp
@@ -284,7 +295,7 @@ Item {
                             }
                         }
                     }
-                    BenchText { theme: root.theme; visible: stream.count === 0; anchors.centerIn: parent; secondary: true; text: "没有匹配的日志" }
+                    BenchText { theme: root.theme; visible: stream.count === 0; anchors.centerIn: parent; secondary: true; text: root.filtered ? "没有匹配的日志" : "暂无通讯日志" }
                 }
                 Rectangle {
                     color: root.theme.elevated; Layout.fillWidth: true; implicitHeight: 40

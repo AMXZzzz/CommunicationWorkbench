@@ -94,23 +94,16 @@ ColumnLayout {
             }
         }
     }
-    Divider {}
-    MesLineControls {monitor:panel.monitor;line:panel.line;metrics:panel.monitorPlan.general
+    Divider {visible:lineInfo.visible}
+    MesLineControls {id:lineInfo;objectName:"fieldLineInfo_"+panel.line.id
+        monitor:panel.monitor;line:panel.line;metrics:panel.monitorPlan.general;hasParameters:paramRows.count>0
         Layout.fillWidth:true;Layout.leftMargin:panel.pad;Layout.rightMargin:panel.pad
-        Layout.topMargin:9;Layout.bottomMargin:9}
-    RowLayout {
-        Layout.fillWidth:true;Layout.leftMargin:panel.pad;Layout.rightMargin:panel.pad;Layout.topMargin:5;spacing:8
-        Label {text:"整线参数下发";font.bold:true}
-        Label {visible:paramRows.count===0;text:"尚未配置参数";secondary:true}
-        Divider {}
-        ShellButton {objectName:"fieldConfigureParams_"+panel.line.id;theme:monitor.theme;visible:monitor.canConfigure;text:"配置参数"
-            onClicked:monitor.configureLineParameters(panel.line.id)}
-    }
+        Layout.topMargin:5;Layout.bottomMargin:hasParameters?0:5}
     Grid {
         id:cards;objectName:"fieldParamGrid_"+panel.line.id
         Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:0
         Layout.leftMargin:panel.pad;Layout.rightMargin:panel.pad;Layout.topMargin:5;Layout.bottomMargin:5
-        visible:paramRows.count>0
+        visible:lineInfo.hasParameters
         spacing:10
         columns:Math.max(1,Math.min(4,paramRows.count,Math.floor((width+spacing)/(270+spacing))))
         readonly property int cardWidth:Math.min(368,Math.floor((width-(columns-1)*spacing)/columns))
@@ -202,8 +195,9 @@ ColumnLayout {
             }
         }
     }
-    Divider {}
-    MesSoloSection {monitor:panel.monitor;line:panel.line;Layout.fillWidth:true;Layout.leftMargin:panel.pad;Layout.rightMargin:panel.pad
+    Divider {visible:soloSection.visible}
+    MesSoloSection {id:soloSection;visible:panel.monitor.canConfigure || solos.length>0
+        monitor:panel.monitor;line:panel.line;Layout.fillWidth:true;Layout.leftMargin:panel.pad;Layout.rightMargin:panel.pad
         Layout.topMargin:10;Layout.bottomMargin:10}
     SectionTitle {visible:panel.lineAlarms.length>0;title:"活动报警 · "+panel.lineAlarms.length}
     Repeater {

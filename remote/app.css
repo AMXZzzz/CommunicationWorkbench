@@ -527,9 +527,12 @@ dialog:has(article,textarea.json) {width:min(850px,95vw)}
 .theme-preview i::before {content:"";display:block;width:7px;height:7px;border-radius:50%;background:currentColor}
 .theme-tools {margin:12px 0;gap:14px}
 .theme-tools input[type=range] {max-width:180px;padding:0}
-.log-viewport {height:auto;flex:1;min-height:150px;margin:0;padding:0}
+.log-viewport {position:relative;overflow:auto;scrollbar-gutter:stable;flex:1;min-height:150px;margin:0;padding:0;border:1px solid var(--line);border-radius:var(--radius)}
+.log-viewport:focus-visible {outline:2px solid var(--accentInk);outline-offset:1px}
 .log-day,.log-row {padding:8px 12px}
-.log-row {line-height:1.65;font-size:13px;grid-template-columns:100px 50px minmax(85px,11%) 1fr}
+.log-day {margin:0;font-size:13px;background:var(--elevated)}
+.log-row {display:grid;gap:8px;line-height:22px;font-size:13px;grid-template-columns:100px 50px minmax(85px,11%) minmax(0,1fr);overflow-wrap:anywhere;border-top:1px solid var(--line)}
+.log-row time {font-variant-numeric:tabular-nums}
 .log-row[data-level=ERR]{background:var(--redSoft)}
 .log-row[data-level=WRN]{background:var(--amberSoft)}
 .log-level {font-weight:700}
@@ -547,11 +550,18 @@ dialog:has(article,textarea.json) {width:min(850px,95vw)}
 .line-header h2 {font-size:17px;margin:0}
 .line-header .commands,.line-info button:last-child,.solo-heading button:last-child {margin-left:auto}
 .line-info,.line-param,.line-box>.grid,.line-box>h3,.solo-heading {margin:12px 14px}
-.line-info p {margin:0}
+.actions.line-info {height:32px;flex-wrap:nowrap;margin-top:8px;margin-bottom:0}
+.line-info strong {white-space:nowrap;font-size:13px}
+.line-info button {display:block;min-width:0;max-width:100%;height:32px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.line-info+.line-param {margin-top:6px}
 .line-box>h3 {font-size:13px}
 .hold,.outcome {padding:10px 14px;background:var(--amberSoft);color:var(--amber);margin:0 0 12px;gap:12px;border-radius:var(--radius)}
 .hold button {margin-left:auto}
-.outcome {color:var(--ink);background:var(--elevated)}
+.outcome {display:flex;align-items:center;gap:10px;padding:4px 10px;height:42px;color:var(--ink);background:var(--elevated);border:1px solid var(--line)}
+.outcome>span {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.outcome>strong,.outcome>button {flex:none}
+.outcome>button {padding:3px 10px;min-height:28px}
+.outcome>.warn {color:var(--amber)}
 .commands {display:grid;grid-auto-flow:column;grid-auto-columns:1fr;text-align:center}
 .commands button[data-command=start]{color:var(--okInk)}
 .commands button[data-command=stop]{color:var(--red)}
@@ -564,7 +574,10 @@ dialog:has(article,textarea.json) {width:min(850px,95vw)}
 .station>.actions:first-child {justify-content:space-between}
 .station>[class=actions]:nth-child(3){justify-content:space-between}
 .station>.commands {margin-top:auto}
-.station-readings>div {display:flex;align-items:center;gap:5px;min-height:28px;border-top:1px solid var(--line)}
+.station-readings>* {display:flex;align-items:center;gap:5px;min-height:32px;width:100%;border:0;border-top:1px solid var(--line);border-radius:0;background:transparent;padding:2px 0;text-align:left;color:inherit;font:inherit}
+.station-readings>button:hover:enabled,.station-readings>button:focus-visible {background:var(--accentSoft)}
+tr:has(.inspected-variable) td {background:var(--accentSoft)}
+.inspected-variable {color:var(--accentInk)}
 .station-readings span {flex:1}
 .station-readings strong {max-width:49%;font:600 15px var(--mono);color:var(--accentInk)}
 .station-readings small {max-width:18%;color:var(--muted)}
@@ -617,6 +630,13 @@ dialog:has(article,textarea.json) {width:min(850px,95vw)}
   .toolbar>.actions>* ,#filters>*,#tools>* {flex-shrink:0}
   .toolbar>.actions>.actions {flex-wrap:nowrap}
   .toolbar h1 {flex:none;white-space:nowrap;font-size:14px;max-width:36vw;overflow:hidden}
+  #pageHead .mes-toolbar {display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1.15fr);gap:6px 10px}
+  #pageHead .mes-toolbar>.actions {display:contents}
+  .mes-toolbar select {min-width:0;width:100%;max-width:none}
+  .mes-toolbar span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+  .mes-toolbar .mes-tools {grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .mes-toolbar .mes-tools:has(>button:nth-child(4)) {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mes-tools button {padding:5px 3px;min-width:0;justify-content:center}
   #filters {padding:6px 10px}
   #filters .compact-route {display:flex}
   #searchLabel {width:190px}

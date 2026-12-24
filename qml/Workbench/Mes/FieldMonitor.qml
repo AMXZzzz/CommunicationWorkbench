@@ -36,8 +36,9 @@ Item {
     }
     readonly property var controller:workflow
     signal navigate(string page)
-    signal configureLineParameters(string lineId)
+    signal configureLine(string lineId)
     signal configureVariables(string deviceId)
+    signal inspectVariable(string deviceId, string key)
     signal guideJump(var guide)
     function followGuide(guide) {
         if (!guide) return
@@ -62,12 +63,10 @@ Item {
     function toggleFreeze(){
         if (frozen) { frozen=null; return }
         const live=controller.catalog
-        frozen={catalog:Bindings.create(live.devices,live.rows.map(row=>Object.assign({},row)),live.positions),
-                clocks:controller.downtime,at:Date.now()}
+        frozen={catalog:Bindings.create(live.devices,live.rows.map(row=>Object.assign({},row)),live.positions),at:Date.now()}
     }
     readonly property var catalog: frozen?.catalog || controller.catalog
-    readonly property var clocks: frozen?.clocks || controller.downtime
-    readonly property double sampleAt: frozen?.at || clocks[selectedLine?.id]?.at || Date.now()
+    readonly property double sampleAt: frozen?.at || controller.downtime[selectedLine?.id]?.at || Date.now()
     readonly property var overview: { void monitor.readingRevision; return Observations.overview(catalog,lines,sampleAt) }
     readonly property var onlineIds: new Set(catalog.devices.filter(d=>d.online).map(d=>d.id))
     function liveValue(key,owner){
@@ -187,48 +186,55 @@ Item {
         anchors.fill:parent;spacing:0
         BenchToolbar {
             Layout.fillWidth:true;theme:monitor.theme;title:"MES 监控"
+            color:monitor.frozen ? Qt.tint(theme.surface,Qt.alpha(theme.amber,0.09)) : theme.surface
             WorkbenchComboBox { theme:monitor.theme;
                 id:linePicker;objectName:"fieldLinePicker";visible:monitor.lines.length>0;model:monitor.lines;textRole:"name"
-                Layout.preferredWidth:166;Accessible.name:"监控产线"
+                Layout.preferredWidth:monitor.width<560?112:166;Accessible.name:"监控产线"
                 onActivated:index=>{monitor.selectedLineId=monitor.lines[index].id;monitor.showAllLines=false}
             }
-            Item {Layout.fillWidth:true}
-            Label {visible:monitor.width>1080 && !!monitor.selectedLine;secondary:true
-                color:monitor.frozen || !monitor.overview.live?monitor.theme.amber:monitor.theme.okInk
-                text:monitor.frozen?"读数已冻结":monitor.overview.period?(monitor.overview.live?"最新读值 ":"采集超时 ")+(monitor.overview.latest?Qt.formatTime(new Date(monitor.overview.latest),"hh:mm:ss"):""):"未开启轮询"}
-            ShellButton {objectName:"fieldFreeze";theme:monitor.theme;warn:!!monitor.frozen;selected:!!monitor.frozen;text:monitor.frozen?"恢复显示":"冻结读数";onClicked:monitor.toggleFreeze()}
-            ShellButton {objectName:"fieldToggleSolos";theme:monitor.theme;text:monitor.showSolos?"收起离散设备":"展开离散设备";onClicked:{monitor.showSolos=!monitor.showSolos;monitor.collapsedSolos={}}}
-            ShellButton {theme:monitor.theme;objectName:"fieldAlarmHistory";danger:monitor.alarmCount>0;selected:monitor.alarmCount>0;text:monitor.alarmCount?"活动报警 "+monitor.alarmCount:"报警记录 "+controller.history.length;onClicked:monitor.showAlarm(null)}
-            ShellButton {theme:monitor.theme;visible:monitor.canConfigure;text:"配置产线";onClicked:monitor.navigate("lines")}
-        }
-        // Anti-mistake freeze guard: impossible to confuse frozen snapshot with live plant state.
-        Rectangle {
-            id: frozenBanner
-            objectName: "fieldFrozenBanner"
-            visible: !!monitor.frozen
-            Layout.fillWidth: true
-            implicitHeight: visible ? 38 : 0
-            color: Qt.alpha(monitor.theme.amber, 0.16)
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Qt.alpha(monitor.theme.amber, 0.55) }
-            RowLayout {
-                anchors { fill: parent; leftMargin: 16; rightMargin: 16 }
-                spacing: 10
-                Glyph { name: "alert"; size: 15; color: monitor.theme.amber }
-                Label {
-                    Layout.fillWidth: true
-                    color: monitor.theme.amber
-                    font.bold: true
-                    text: "读数已冻结（" + (monitor.frozen ? Qt.formatTime(new Date(monitor.frozen.at), "HH:mm:ss") : "") + "）· 画面不会随现场变化，请勿据此判断实时设备状态"
+            Item {Layout.fillWidth:true;visible:!monitor.frozen}
+            Label {visible:!monitor.frozen && monitor.width>1080 && !!monitor.selectedLine;secondary:true
+                color:monitor.overview.live?monitor.theme.okInk:monitor.theme.amber
+                text:monitor.overview.period?(monitor.overview.live?"最新读值 ":"采集超时 ")+(monitor.overview.latest?Qt.formatTime(new Date(monitor.overview.latest),"hh:mm:ss"):""):"未开启轮询"}
+            ShellButton {objectName:"fieldFreeze";visible:!monitor.frozen;theme:monitor.theme;text:"冻结读数";onClicked:monitor.toggleFreeze()}
+            // Keep the snapshot warning inside the toolbar so controls below never move.
+            Item {
+                id:frozenBanner
+                objectName:"fieldFrozenBanner"
+                visible:!!monitor.frozen
+                Layout.fillWidth:true
+                implicitWidth:resume.implicitWidth
+                implicitHeight:resume.implicitHeight
+                readonly property string stamp:monitor.frozen ? Qt.formatTime(new Date(monitor.frozen.at),"HH:mm:ss") : ""
+                readonly property string warning:"读数已冻结 "+stamp+" · 画面不会随现场变化，请勿据此判断实时设备状态"
+                readonly property bool compact:monitor.width<850
+                Row {
+                    visible:!frozenBanner.compact
+                    anchors.right:resume.left;anchors.rightMargin:10;anchors.verticalCenter:parent.verticalCenter
+                    spacing:6
+                    Glyph {anchors.verticalCenter:parent.verticalCenter;name:"alert";size:15;color:monitor.theme.amber}
+                    Label {
+                        color:monitor.theme.amber;font.bold:true;secondary:true
+                        text:frozenBanner.width>=510 ? frozenBanner.warning : "读数已冻结 "+frozenBanner.stamp
+                        ToolTip.visible:hover.hovered;ToolTip.text:frozenBanner.warning
+                        HoverHandler {id:hover}
+                    }
                 }
                 ShellButton {
-                    objectName: "fieldUnfreezeNow"
-                    theme: monitor.theme
-                    primary: true
-                    implicitHeight: 26
-                    text: "恢复实时"
-                    onClicked: monitor.toggleFreeze()
+                    id:resume;objectName:"fieldUnfreezeNow"
+                    anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter
+                    theme:monitor.theme;warn:true;selected:true
+                    text:frozenBanner.compact ? "已冻结 "+frozenBanner.stamp+" 恢复实时" : "恢复实时"
+                    Accessible.description:frozenBanner.warning
+                    ToolTip.visible:hovered;ToolTip.text:frozenBanner.warning
+                    onClicked:monitor.toggleFreeze()
                 }
             }
+            ShellButton {objectName:"fieldToggleSolos";theme:monitor.theme;visible:monitor.displayedLines.some(l=>l.solos?.length)
+                text:monitor.showSolos?"收起离散设备":"展开离散设备";onClicked:{monitor.showSolos=!monitor.showSolos;monitor.collapsedSolos={}}}
+            ShellButton {theme:monitor.theme;objectName:"fieldAlarmHistory";danger:monitor.alarmCount>0;selected:monitor.alarmCount>0;text:monitor.alarmCount?"活动报警 "+monitor.alarmCount:"报警记录 "+controller.history.length;onClicked:monitor.showAlarm(null)}
+            ShellButton {objectName:"fieldConfigureLine";theme:monitor.theme;visible:monitor.canConfigure;text:"配置产线"
+                onClicked:monitor.configureLine(monitor.selectedLine?.id || "")}
         }
         Repeater {
             model:monitor.lines.filter(l=>controller.holds.some(h=>h.lineId===l.id))

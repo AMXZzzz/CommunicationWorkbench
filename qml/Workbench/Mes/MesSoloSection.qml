@@ -18,7 +18,7 @@ ColumnLayout {
     spacing:8
     RowLayout {
         Layout.fillWidth:true
-        ShellButton {id:toggle;objectName:"fieldSoloSection";theme:section.theme;text:"离散设备 · "+section.solos.length
+        ShellButton {id:toggle;objectName:"fieldSoloSection";theme:section.theme;visible:section.solos.length>0;text:"离散设备 · "+section.solos.length
             glyph:section.expanded?"down":"right";onClicked:section.monitor.toggleSolos(section.line.id)}
         Item {Layout.fillWidth:true}
         ShellButton {objectName:"fieldAddSolo";theme:section.theme;glyph:"plus";text:"添加离散设备"
@@ -26,14 +26,7 @@ ColumnLayout {
     }
     CollapsibleSection {
         objectName:"fieldSoloReveal_"+section.line.id; Layout.fillWidth:true
-        theme:section.theme; expanded:section.expanded; contentExtent:section.solos.length?cards.implicitHeight:empty.implicitHeight
-        Rectangle {
-            id:empty; visible:!section.solos.length; width:parent.width; height:implicitHeight
-            implicitHeight:Math.max(40,message.implicitHeight+16); color:"transparent";radius:section.theme.buttonRadius
-            DashedOutline {anchors.fill:parent;ink:section.theme.borderStrong;corner:parent.radius}
-            BenchText {id:message;anchors.verticalCenter:parent.verticalCenter;x:12;width:Math.max(0,parent.width-24)
-                theme:section.theme;secondary:true;wrapMode:Text.Wrap;text:"此产线还没有离散设备。可从设备管理中选择设备并添加监控变量。"}
-        }
+        theme:section.theme; visible:section.solos.length>0; expanded:section.expanded; contentExtent:cards.implicitHeight
         Flow {
             id:cards;visible:section.solos.length>0;width:parent.width;spacing:10
             readonly property real cardWidth:Math.min(278,width)

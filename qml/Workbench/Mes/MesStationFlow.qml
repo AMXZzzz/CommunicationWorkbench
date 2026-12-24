@@ -20,6 +20,10 @@ Flickable {
     readonly property var theme:monitor.theme
     readonly property var stations:line.stations || []
     readonly property int gap:32
+    readonly property real columnWidth:{
+        const count=Math.max(1,Math.min(4,stations.length))
+        return Math.max(234,Math.min(count<4?318:266,Math.floor((width-(count-1)*gap)/count)))
+    }
     readonly property var protocolNames:({"modbus-tcp":"Modbus TCP","modbus-rtu":"Modbus RTU","modbus-ascii":"Modbus ASCII",
         "siemens-s7-1200":"S7-1200","siemens-s7-1500":"S7-1500","panasonic-mewtocol":"MEWTOCOL","raw-tcp":"Raw TCP","raw-serial":"Raw Serial"})
     function endpointLabel(device) {
@@ -81,7 +85,7 @@ Flickable {
                 readonly property bool alerting:operatingState==="alarm" || alarms.length>0
                 readonly property color edgeInk:alerting?(operatingState==="alarm"?track.theme.red:badge.ink):stateInk
                 objectName:"fieldStation_"+modelData.id
-                width:Math.max(234,Math.min(266,Math.round((track.width-3*track.gap)/4)))
+                width:track.columnWidth
                 height:174 + track.monitorPlan.maxRows * track.metricHeight
                 radius:10
                 color:hover.hovered?track.theme.elevated:track.theme.surface
@@ -193,9 +197,14 @@ Flickable {
                         id:valueLabel;objectName:"fieldValue_"+card.modelData.id
                         visible:readout.hasValue;Layout.maximumWidth:readout.width*.54
                         theme:track.theme;code:true;font.pixelSize:20;font.bold:true;text:readout.hasValue?card.reading:""
+                        TapHandler {
+                            enabled: !!card.point; cursorShape: Qt.PointingHandCursor
+                            onTapped: track.monitor.inspectVariable(card.modelData.deviceId,card.valueKey)
+                        }
                         HoverHandler {id:valueHover;blocking:false}
-                        ToolTip.visible:valueLabel.visible && valueHover.hovered && (truncated || unitLabel.truncated || readoutLabel.truncated)
-                        ToolTip.text:card.detail;ToolTip.delay:380
+                        font.underline: valueHover.hovered && !!card.point
+                        ToolTip.visible:valueLabel.visible && valueHover.hovered
+                        ToolTip.text:card.detail + (card.point ? "\n查看变量详情" : "");ToolTip.delay:380
                     }
                     BenchText {
                         id:unitLabel;visible:readout.hasValue && text!=="";Layout.maximumWidth:readout.width*.18
@@ -213,8 +222,9 @@ Flickable {
                     anchors {left:parent.left;right:parent.right;top:readout.bottom;leftMargin:12;rightMargin:12}
                     Repeater {
                         model:card.metrics
-                        delegate:Item {
+                        delegate:AbstractButton {
                             id:metric
+                            objectName:"fieldInspect_"+metric.metricId
                             required property var modelData
                             required property int index
                             readonly property string metricId:modelData.id || card.modelData.id+"_"+index
@@ -223,8 +233,16 @@ Flickable {
                             readonly property string value:track.monitor.liveValue(modelData.variableKey,card.modelData.deviceId)
                             readonly property string unit:modelData.unit ?? point?.unit ?? ""
                             width:measurements.width;height:track.metricHeight
-                            Accessible.role:Accessible.StaticText
-                            Accessible.name:[title,value || "暂无读数",unit].filter(Boolean).join(" ")
+                            enabled:!!point
+                            hoverEnabled:true
+                            Accessible.name:[card.stationName,title,value || "暂无读数",unit,"查看变量详情"].filter(Boolean).join(" ")
+                            onActiveFocusChanged:if(activeFocus)track.reveal(card)
+                            onClicked:track.monitor.inspectVariable(card.modelData.deviceId,modelData.variableKey)
+                            background:Rectangle {
+                                radius:4
+                                color:metric.hovered || metric.down ? track.theme.accentSoft : "transparent"
+                                border.color:metric.visualFocus ? track.theme.accentInk : "transparent"
+                            }
                             Rectangle {width:parent.width;height:1;color:Qt.alpha(track.theme.line,.58)}
                             RowLayout {
                                 anchors.fill:parent;spacing:5
@@ -246,9 +264,10 @@ Flickable {
                                     theme:track.theme;secondary:true;font.pixelSize:11;text:metric.unit
                                 }
                             }
-                            HoverHandler {id:metricHover;blocking:false}
-                            ToolTip.visible:metricHover.hovered;ToolTip.delay:380
+                            HoverHandler {blocking:false;cursorShape:Qt.PointingHandCursor}
+                            ToolTip.visible:metric.hovered;ToolTip.delay:380
                             ToolTip.text:[metric.title,metric.point?.address,metric.value || "—",metric.unit].filter(Boolean).join("  ")
+                                + (track.monitor.frozen ? "\n查看变量实时详情，监控页保持冻结" : "\n查看变量详情")
                         }
                     }
                 }

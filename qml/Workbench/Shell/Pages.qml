@@ -29,8 +29,9 @@ Item {
     property bool readableProject: true
     property string closeAction: "ask"
     property string section: "devices"
-    function openLineParameters(lineId) {
-        lines.openParameters(lineId)
+    function openLine(lineId) {
+        const index=lines.lines.findIndex(line=>line.id===lineId)
+        if(index>=0)lines.changeLine(index)
     }
     property alias lineRecords: lines.lines
     required property var workspace

@@ -45,17 +45,21 @@ QtObject {
     function sameChannel(first,second) {
         return first===second || (typeof runtime.sharesTransport==="function" && runtime.sharesTransport(first,second))
     }
-    function report(job,error) {
+    function report(job,error,readValue) {
         if(!job)return
         if(job.op==="write" && journal) {
             const value=job.pulseMs?"脉冲 "+job.pulseMs+" ms，复位 0":String(job.input)
             const result=error?"失败 · "+error:"已确认"
             journal.record(job.source,"写入",job.deviceName+" · "+job.label+" ← "+value+" · "+result,!!error,job.signature,value)
         }
-        if(job.receipt) {const cb=job.receipt;job.receipt=null;cb(error||"")}
+        function finish(cb) {
+            if(job.op==="read")cb(error||"",error?"":readValue)
+            else cb(error||"")
+        }
+        if(job.receipt) {const cb=job.receipt;job.receipt=null;finish(cb)}
         if(job.waiters?.length) {
             const list=job.waiters;job.waiters=[]
-            for(const cb of list) if(cb) cb(error||"")
+            for(const cb of list) if(cb)finish(cb)
         }
     }
     function rawBusy(id) {
@@ -63,7 +67,15 @@ QtObject {
         return false
     }
     function request(row, op, value, quiet, pulseMs, receipt, source) {
+        return enqueue(row,{op,input:value,quiet,pulseMs:pulseMs||0,receipt,source,shareRead:op==="read"})
+    }
+    // Each SDK call requests its own frame, then publishes the normal manual sample.
+    function readOnce(row, receipt) {
+        return enqueue(row,{op:"read",quiet:true,receipt,shareRead:false})
+    }
+    function enqueue(row, job) {
         if(stopping)return false
+        const {op,quiet,pulseMs,receipt}=job
         const d=device(row)
         if(row.kind!=="自由协议" && !String(row.address||"").trim()){
             receipt?.rejected?.("InvalidConfig","未填写设备地址")
@@ -77,10 +89,10 @@ QtObject {
         if(rawBusy(d.id)){if(!quiet)notice("自由协议收发期间，常规读写暂停");return false}
         const l=lane(d.id)
         const signature=wireSignature(row)
-        if(op==="read") {
+        if(job.shareRead) {
             // A write to any key can change an overlapping register or trigger a PLC action.
             const tail=l.queue.length ? l.queue[l.queue.length-1] : l.active
-            const existing=tail && tail.op==="read" && !tail.invalid && tail.signature===signature ? tail : null
+            const existing=tail?.shareRead && !tail.invalid && tail.signature===signature ? tail : null
             if(existing) {
                 // Coalesce identical concurrent read requests into the single in-flight/queued wire frame.
                 if(!existing.waiters)existing.waiters=[]
@@ -99,9 +111,11 @@ QtObject {
             if(!quiet)notice(row.name+" · 上一次脉冲尚未完成")
             return false
         }
-        const job={key:row.key,label:row.name+" / "+row.address,signature:signature,op:op,input:value,quiet:quiet,pulseMs:pulseMs||0,receipt:receipt}
+        job.key=row.key
+        job.label=row.name+" / "+row.address
+        job.signature=signature
         if(op==="write"){
-            job.source=source||{name:"本机手动"}
+            job.source=job.source||{name:"本机手动"}
             job.deviceName=d.name
         }
         l.queue.push(job)
@@ -135,15 +149,17 @@ QtObject {
         const q=l.active
         l.active=null
         const row=store.lookup(q.key), d=device(row)
+        const current=!q.invalid && row && d?.online && q.signature===wireSignature(row)
         if(q.pulseMs>0)notice(q.label+" · "+(error||"脉冲复位已确认"))
-        if(!q.invalid && row && d && d.online && q.signature===wireSignature(row)) {
+        if(current) {
             if(q.op==="read")applyReading(row,value,error,Date.now(),q.quiet)
             if(!q.quiet && !q.pulseMs)notice(error ? row.name+" · "+error : row.name+(q.op==="write" ? " · 已写入" : " · 已读取"))
         }
-        if(q.op==="write" && !q.pulseMs && !q.quiet && (q.invalid || !row || !d || !d.online || q.signature!==wireSignature(row))){
+        if(q.op==="write" && !q.pulseMs && !q.quiet && !current){
             notice(q.label+(error?" · 原点位写入失败："+error:" · 原点位写入已确认，当前点表已变更"))
         }
-        report(q,error || (q.invalid && !q.pulseMs?"点位已改变":""))
+        const invalid=q.op==="read" ? !current : q.invalid && !q.pulseMs
+        report(q,error || (invalid?"点位已改变":""),value)
         Qt.callLater(pump)
     }
     function invalidate() {

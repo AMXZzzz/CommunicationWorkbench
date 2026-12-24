@@ -56,7 +56,7 @@ ColumnLayout {
                 Rectangle {
                     implicitWidth: verLab.implicitWidth + 12; implicitHeight: 20; radius: 4
                     color: panel.theme.surface; border.color: panel.theme.line
-                    BenchText { id: verLab; anchors.centerIn: parent; theme: panel.theme; code: true; font.pixelSize: 11; text: "当前 v" + (panel.updater ? panel.updater.currentVersion : "1.0.9") }
+                    BenchText { id: verLab; anchors.centerIn: parent; theme: panel.theme; code: true; font.pixelSize: 11; text: panel.updater?.currentVersion ? "当前 v" + panel.updater.currentVersion : "版本信息不可用" }
                 }
                 Item { Layout.fillWidth: true }
                 Rectangle {
@@ -198,7 +198,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             BenchText {
                                 theme: panel.theme; code: true; secondary: true; font.pixelSize: 11
-                                text: panel.state === "ready"
+                                text: !panel.updater ? "" : panel.state === "ready"
                                     ? "下载完成 · " + panel.formatBytes(panel.updater.bytesTotal || panel.updater.bytesReceived)
                                     : panel.formatBytes(panel.updater.bytesReceived) + (panel.updater.bytesTotal > 0 ? " / " + panel.formatBytes(panel.updater.bytesTotal) + "  (" + Math.round(panel.updater.progress * 100) + "%)" : "")
                             }

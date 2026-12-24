@@ -168,12 +168,30 @@ Item {
         anchors.fill:parent;spacing:0
         BenchToolbar{
             theme:root.theme;title:"寄存器模板";Layout.fillWidth:true
-            ButtonItem{objectName:"newTemplate";text:"＋ 新建模板";onClicked:root.edit("new")}
-            ButtonItem{text:"导入模板";enabled:!!root.fileStore;onClicked:loadTemplates.open()}
-            ButtonItem{text:"导出模板";objectName:"exportTemplateLibrary";enabled:root.count>0;onClicked:exportDialog.show()}
+            ButtonItem{objectName:"newTemplate";visible:root.count>0;text:"＋ 新建模板";onClicked:root.edit("new")}
+            ButtonItem{visible:root.count>0;text:"导入模板";enabled:!!root.fileStore;onClicked:loadTemplates.open()}
+            ButtonItem{text:"导出模板";objectName:"exportTemplateLibrary";visible:root.count>0;enabled:root.count>0;onClicked:exportDialog.show()}
             Item{Layout.fillWidth:true}Label{secondary:true;text:root.count+" 套模板"}
         }
+        BenchPanel {
+            objectName:"templateEmpty";visible:!root.count;theme:root.theme
+            Layout.fillWidth:true;Layout.fillHeight:true;Layout.margins:14
+            ColumnLayout {
+                anchors.centerIn:parent;spacing:12;width:Math.min(440,parent.width-32)
+                Label {Layout.alignment:Qt.AlignHCenter;font.bold:true;font.pixelSize:18;text:"还没有寄存器模板"}
+                Label {
+                    Layout.fillWidth:true;secondary:true;horizontalAlignment:Text.AlignHCenter
+                    wrapMode:Text.Wrap;text:"把同型号设备的变量名称、地址和类型保存为模板，添加新设备时就能复用。"
+                }
+                RowLayout {
+                    Layout.alignment:Qt.AlignHCenter;spacing:10
+                    ButtonItem {objectName:"createFirstTemplate";text:"新建模板";primary:true;onClicked:root.edit("new")}
+                    ButtonItem {visible:!!root.fileStore;text:"导入已有模板";onClicked:loadTemplates.open()}
+                }
+            }
+        }
         GridLayout{
+            visible:root.count>0
             Layout.fillWidth:true;Layout.fillHeight:true;Layout.margins:14;columns:root.width<800?1:2;rowSpacing:6;columnSpacing:13
             BenchList{theme:root.theme;heading:"模板库";entries:root.entries;selectedIndex:root.selected;onPicked:index=>root.selected=index;compact:root.width<800;Layout.fillWidth:compact;Layout.preferredWidth:root.width>=1000?220:156;Layout.fillHeight:!compact}
             BenchPanel{
@@ -190,7 +208,7 @@ Item {
                             Label{visible:!!root.count;secondary:true;text:root.usedBy?"被 "+root.usedBy+" 台设备使用":"尚未被设备使用"}
                             ButtonItem{text:"编辑模板";enabled:root.count>0;onClicked:root.edit("edit")}
                             ButtonItem{text:"删除模板";enabled:root.count>0;onClicked:root.askRemove(null)}
-                            ButtonItem{objectName:"applyTemplateFromLibrary";text:"同步到变量表";primary:true;enabled:root.count>0&&!root.resolved.error;onClicked:root.applyTemplate(root.current.id)}
+                            ButtonItem{objectName:"applyTemplateFromLibrary";text:"同步到变量表";primary:true;enabled:root.slots.length>0&&!root.resolved.error;onClicked:root.applyTemplate(root.current.id)}
                         }
                     }
                     RowLayout{
@@ -250,7 +268,7 @@ Item {
                                 }
                             }
                         }
-                        Label{anchors.centerIn:parent;visible:!rows.count;secondary:true;text:root.count?(root.resolved.error||"此模板还没有功能槽"):"请先新建模板"}
+                        Label{anchors.centerIn:parent;visible:!rows.count;secondary:true;text:root.resolved.error||"点击「添加功能槽」定义变量，或引用已有模板"}
                     }
                     Rectangle{
                         Layout.fillWidth:true;implicitHeight:47;color:root.theme.elevated

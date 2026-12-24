@@ -51,6 +51,9 @@ Popup {
     function submit() {
         if (access.busy || !visible || issued.active || pending) return
         success.text=""
+        if (!name.text.trim()) { feedback.text="请输入账号";name.forceActiveFocus();return }
+        if (recovering && !recovery.text.trim()) { feedback.text="请输入一次性恢复码";recovery.forceActiveFocus();return }
+        if (!password.text) { feedback.text=recovering?"请输入新密码":"请输入密码";password.forceActiveFocus();return }
         if ((setup || recovering) && password.text!==again.text) { feedback.text="两次输入的密码不一致";again.forceActiveFocus();return }
         feedback.text=""
         pending=true
@@ -181,10 +184,14 @@ Popup {
                 }
                 Label {visible:page.recovering;Layout.fillWidth:true;color:page.theme.muted;wrapMode:Text.Wrap
                     text:"没有恢复码？请另一位管理员登录后，点击头像，在「账号管理」中编辑你的账号并重置密码。"}
-                Label {id:feedback;objectName:"loginError";visible:!!text;Layout.fillWidth:true;color:page.theme.red;wrapMode:Text.Wrap}
+                Label {
+                    id:feedback;objectName:"loginError"
+                    Layout.fillWidth:true;Layout.minimumHeight:18
+                    color:page.theme.red;wrapMode:Text.Wrap
+                }
                 Label {text:page.access.problem;visible:!!text;Layout.fillWidth:true;color:page.theme.red;wrapMode:Text.Wrap}
                 RowLayout {
-                    Layout.fillWidth:true;Layout.topMargin:10;spacing:10
+                    Layout.fillWidth:true;spacing:10
                     ShellButton {
                         objectName:"cancelLogin";theme:page.theme;text:page.recovering?"返回登录":"取消"
                         Layout.preferredWidth:90;Layout.preferredHeight:38

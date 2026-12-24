@@ -23,7 +23,9 @@ Item {
     property string selectedStationId: ""
     property var working: ({})
     property var baselines: ({})
-    readonly property bool hasDrafts:Object.keys(working).length>0
+    readonly property int draftCount:Object.keys(working).length
+    readonly property bool hasDrafts:draftCount>0
+    readonly property bool otherDrafts:draftCount>(dirty?1:0)
     property string addRoute:""
     property string addPosition:"end"
     property bool webExport:false
@@ -157,17 +159,10 @@ Item {
         showPopup("removeStation")
     }
     function changeLine(i){selectedStationId="";selectedLine=i;topo.reset();inspector.contentY=0}
-    function openParameters(lineId){
-        const index=lines.findIndex(line=>line.id===lineId)
-        if(index<0)return
-        changeLine(index)
-        Qt.callLater(()=>{if(page.visible && page.active.id===lineId && !page.station)properties.focusParameters()})
-    }
-    function revert(report){
+    function revert(all){
         const drafts=Object.assign({},working),bases=Object.assign({},baselines)
-        delete drafts[saved.id];delete bases[saved.id];working=report?{}:drafts;baselines=report?{}:bases
+        delete drafts[saved.id];delete bases[saved.id];working=all?{}:drafts;baselines=all?{}:bases
         if(selectedStationId && !active.stations.some(s=>s.id===selectedStationId))selectedStationId=""
-        if(report)notify("已还原产线配置")
     }
     function save(){
         const next=lines.slice(),drafts=Object.assign({},working),bases=Object.assign({},baselines),problems=[],savedNames=[]
@@ -208,6 +203,7 @@ Item {
     }
     function showPopup(mode){
         popupMode=mode;problem=""
+        if(mode==="revertAll")modal.pendingDrafts=working
         newName.text=mode==="new"?"新产线 "+(lines.length+1):""
         if(mode==="station"){addRoute="";addPosition="end"}
         if(mode==="export" || mode==="import")transfer.text=mode==="export"?JSON.stringify(webExport?Exchange.exportLines(lines):lines,null,2):""
@@ -231,7 +227,11 @@ Item {
         working=drafts;changeLine(first);notify("已导入 "+items.length+" 条产线")
     }
     function accept(){
-        if(popupMode==="delete"){
+        if(popupMode==="revertAll"){
+            if(modal.pendingDrafts!==working){problem="草稿已变化，请取消后重新确认";return}
+            revert(true)
+            notify("已还原全部产线草稿")
+        }else if(popupMode==="delete"){
             const next=lines.slice(),idx=selectedLine,id=saved.id;next.splice(idx,1)
             if(!publish(next))return
             const drafts=Object.assign({},working),bases=Object.assign({},baselines)
@@ -274,15 +274,18 @@ Item {
                 Txt{text:"产线配置";font.pixelSize:15;font.weight:Font.DemiBold}
                 WorkbenchComboBox {
                     objectName:"compactLinePicker";theme:page.theme;visible:page.width<800 && page.lineCount>0
-                    Layout.preferredWidth:132;model:page.lines;textRole:"name";currentIndex:page.selectedLine
+                    Layout.preferredWidth:132;model:page.lines.map((line,i)=>{
+                        const draft=page.working[line.id||"legacy-line-"+i]
+                        return draft?"● "+draft.name:line.name
+                    });currentIndex:page.selectedLine
                     Accessible.name:"选择产线";onActivated:index=>page.changeLine(index)
                 }
                 Small{Layout.fillWidth:true;visible:page.width>930;text:"点击整线或工站修改属性"}
                 Item{visible:page.width<=930;Layout.fillWidth:true}
-                Act{text:"导出 JSON";enabled:page.lines.length>0;onClicked:{page.webExport=false;page.fileStore?exporter.open():page.showPopup("export")}}
-                Act{text:"导出 Web JSON";enabled:page.lines.length>0;onClicked:{page.webExport=true;page.fileStore?exporter.open():page.showPopup("export")}}
-                Act{text:"导入 JSON";onClicked:page.fileStore?importer.open():page.showPopup("import")}
-                Act{text:"← 返回 MES 监控";onClicked:page.navigate("mes")}
+                Act{text:page.width<800?"导出":"导出 JSON";Accessible.name:"导出 JSON";enabled:page.lines.length>0;onClicked:{page.webExport=false;page.fileStore?exporter.open():page.showPopup("export")}}
+                Act{text:page.width<800?"导出 Web":"导出 Web JSON";Accessible.name:"导出 Web JSON";enabled:page.lines.length>0;onClicked:{page.webExport=true;page.fileStore?exporter.open():page.showPopup("export")}}
+                Act{text:page.width<800?"导入":"导入 JSON";Accessible.name:"导入 JSON";onClicked:page.fileStore?importer.open():page.showPopup("import")}
+                Act{text:page.width<800?"返回监控":"← 返回 MES 监控";onClicked:page.navigate("mes")}
                 Act{objectName:"lineAdd";text:"＋ 新建产线";primary:true;onClicked:page.showPopup("new")}
             }
         }
@@ -304,7 +307,9 @@ Item {
                             background:Rectangle{color:page.selectedLine===lineRow.index?page.theme.accentSoft:lineRow.hovered?page.theme.elevated:"transparent";Rectangle{visible:page.selectedLine===lineRow.index;width:3;height:parent.height;color:page.theme.accent}Rectangle{anchors.bottom:parent.bottom;width:parent.width;height:1;color:page.theme.line}}
                             contentItem:ColumnLayout{
                                 anchors.fill:parent;anchors.leftMargin:12;anchors.rightMargin:9;anchors.topMargin:6;anchors.bottomMargin:6;spacing:2
-                                RowLayout{Layout.fillWidth:true;Txt{Layout.fillWidth:true;text:lineRow.row?.name||"";font.weight:Font.DemiBold}
+                                RowLayout{Layout.fillWidth:true
+                                    Small{visible:!!page.working[lineRow.row?.id];text:"●";color:page.theme.amber;Accessible.name:"未保存"}
+                                    Txt{Layout.fillWidth:true;text:lineRow.row?.name||"";font.weight:Font.DemiBold}
                                     Badge{visible:lineRow.issues>0 || !lineRow.row?.stations.length;label:lineRow.issues?lineRow.issues+" 处待检查":"空线";shade:lineRow.issues?page.theme.amber:page.theme.muted}}
                                 Small{Layout.fillWidth:true;text:lineRow.row?lineRow.row.stations.length+" 工站 · "+lineRow.row.solos.length+" 离散 · "+page.countRules(lineRow.row)+" 条报警":""}
                             }
@@ -317,7 +322,7 @@ Item {
                 Column{
                     anchors.centerIn:parent;visible:!page.lines.length;spacing:10
                     Txt{anchors.horizontalCenter:parent.horizontalCenter;text:"还没有产线";color:page.theme.muted}
-                    Act{visible:page.hasDrafts;text:"清除已移除产线的本地草稿";onClicked:page.revert(true)}
+                    Act{visible:page.hasDrafts;text:"清除已移除产线的本地草稿";onClicked:page.showPopup("revertAll")}
                     Act{objectName:"lineFirst";text:"＋ 新建第一条产线";primary:true;onClicked:page.showPopup("new")}
                 }
                 ColumnLayout{
@@ -429,10 +434,11 @@ Item {
                     Sep{}
                     RowLayout{
                         Layout.fillWidth:true;Layout.preferredHeight:50;Layout.leftMargin:13;Layout.rightMargin:13;spacing:7
-                        Small{Layout.fillWidth:true;text:page.hasDrafts?Object.keys(page.working).length+" 条产线尚未保存":"尚无未保存修改";color:page.hasDrafts?page.theme.amber:page.theme.muted}
+                        Small{Layout.fillWidth:true;Layout.minimumWidth:0;text:page.hasDrafts?page.draftCount+" 条产线未保存":"无待保存修改";color:page.hasDrafts?page.theme.amber:page.theme.muted}
                         Act{visible:!!page.station;text:"删除工站";danger:true;onClicked:page.showPopup("removeStation")}
-                        Act{objectName:"lineRevert";text:"还原";enabled:page.hasDrafts;onClicked:page.revert(true)}
-                        Act{objectName:"lineSave";text:"保存配置";primary:true;enabled:page.hasDrafts;onClicked:page.save()}
+                        Act{objectName:"lineRevert";text:"还原本线";enabled:page.dirty;onClicked:{page.revert(false);page.notify("已还原「"+page.saved.name+"」")}}
+                        Act{objectName:"lineRevertAll";text:"还原全部";visible:page.otherDrafts;onClicked:page.showPopup("revertAll")}
+                        Act{objectName:"lineSave";text:page.otherDrafts?"保存全部 ("+page.draftCount+")":"保存配置";primary:true;enabled:page.hasDrafts;onClicked:page.save()}
                     }
                 }
             }
@@ -449,11 +455,21 @@ Item {
     }
     WorkbenchDialog{ theme:page.theme;
         id:modal;objectName:"lineDialog";parent:Overlay.overlay;anchors.centerIn:parent;modal:true;focus:true;padding:16;width:Math.min(500,parent?parent.width-28:500)
+        property var pendingDrafts:null
+        onClosed:pendingDrafts=null
         onAboutToShow:if(newName.visible){newName.forceActiveFocus();newName.selectAll()}
         background:Rectangle{color:page.theme.surface;radius:8;border.color:page.theme.borderStrong}
         contentItem:ColumnLayout{
             spacing:12
-            Txt{font.pixelSize:16;font.weight:Font.DemiBold;text:({new:"新建产线",station:"添加工站",delete:"删除产线",removeStation:"删除工站",import:"导入产线 JSON",export:"导出产线 JSON"})[page.popupMode]||""}
+            Txt{font.pixelSize:16;font.weight:Font.DemiBold;text:({new:"新建产线",station:"添加工站",delete:"删除产线",removeStation:"删除工站",import:"导入产线 JSON",export:"导出产线 JSON",revertAll:"还原全部产线草稿？"})[page.popupMode]||""}
+            Small {
+                visible:page.popupMode==="revertAll";Layout.fillWidth:true;wrapMode:Text.WrapAnywhere
+                textFormat:Text.PlainText;maximumLineCount:5
+                text:{
+                    const names=Object.values(modal.pendingDrafts||{}).map(d=>d.name||"未命名产线")
+                    return "将丢弃 "+names.length+" 条产线的未保存修改，无法撤销。\n"+names.slice(0,5).join("、")+(names.length>5?"…":"")
+                }
+            }
             Small{visible:page.popupMode==="delete" || page.popupMode==="removeStation";text:page.popupMode==="delete"?"确认删除「"+page.active.name+"」及其配置？":"从当前产线移除「"+(page.station?.name||"")+"」？"}
             Field{id:newName;objectName:"lineNewName";visible:page.popupMode==="new";Layout.fillWidth:true;onAccepted:page.accept()}
             LineChoice {id:addDevice;objectName:"lineAddDevice";visible:page.popupMode==="station";theme:page.theme;Layout.fillWidth:true
@@ -469,7 +485,7 @@ Item {
             RowLayout{
                 Layout.alignment:Qt.AlignRight
                 Act{text:page.popupMode==="export"?"关闭":"取消";onClicked:modal.close()}
-                Act{objectName:"lineAccept";visible:page.popupMode!=="export";enabled:page.popupMode!=="station" || !!page.addRoute;text:"确定";danger:page.popupMode==="delete" || page.popupMode==="removeStation";primary:!danger;onClicked:page.accept()}
+                Act{objectName:"lineAccept";visible:page.popupMode!=="export";enabled:page.popupMode!=="station" || !!page.addRoute;text:page.popupMode==="revertAll"?"还原全部":"确定";danger:page.popupMode==="delete" || page.popupMode==="removeStation" || page.popupMode==="revertAll";primary:!danger;onClicked:page.accept()}
             }
         }
     }

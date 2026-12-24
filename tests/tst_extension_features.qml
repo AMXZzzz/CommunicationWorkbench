@@ -17,10 +17,23 @@ TestCase {
         signal rawStateChanged(string id,string token,bool active,string error)
         signal rawFrame(string id,string token,string text,string hex)
         signal rawSent(string id,string token,int count,string error)
-        function readVariable(id,token,row){variableResult(id,token,"read",row.key==="speed"?"42":row.key==="state"?"1":"22","")}
+        property int speedReads:0
+        function readVariable(id,token,row){
+            if(row.key!=="speed")return variableResult(id,token,"read",row.key==="state"?"1":"22","")
+            // Keep the first of the concurrent SDK requests in flight while the others arrive.
+            ++speedReads
+            delayedRead.token=token
+            delayedRead.start()
+        }
         property int pulse:0
         function pulseVariable(id,token,row,value,pulseMs){pulse=pulseMs;writeVariable(id,token,row,value)}
         function writeVariable(id,token,row,value){writes.push(row.key+"="+value);variableResult(id,token,"write","","")}
+    }
+    Timer {
+        id:delayedRead
+        property string token
+        interval:50
+        onTriggered:wire.variableResult("one",token,"read",String([42,42,43,44,45][wire.speedReads-1]),"")
     }
     QtObject {
         id:store
@@ -150,7 +163,11 @@ public sealed class Client : Extension
             Check(read.Success && string.Join(",",read.Items.Select(r=>r.Value))=="42,22,42","read order");
             await Task.Delay(60);
         }
-        await speed.ReadAsync();
+        var first=speed.ReadAsync();
+        var second=speed.ReadWithResultAsync();
+        var third=speed.ReadAsync();
+        await Task.WhenAll(first,second,third);
+        Check(first.Result==43 && second.Result.Value=="44" && third.Result==45,"separate manual reads");
         var write=await Variables.WriteBatchAsync((Devices.PLC.目标,12),(speed,13),(Devices.PLC.目标,14));
         Check(count==2 && changes==1,"subscription "+count+"/"+changes);
         Check(!write.Success && write.Items[0].Success && write.Items[1].Error?.Code=="AccessDenied" && write.Items[2].Success,"write failure");
@@ -237,6 +254,10 @@ public sealed class Client : Extension
     }
     function test_01_communication(){
         verify(seen("batch-ok"))
+        compare(wire.speedReads,5)
+        const speed=session.variables.rowFor("speed")
+        verify(!speed.poll)
+        compare(speed.lastReadValue,"45")
         compare(wire.writes.join(","),"target=12,target=14")
         verify(seen("rpc-ok"))
         tryVerify(()=>seen("cancel-user") && seen("cancel-timeout"))

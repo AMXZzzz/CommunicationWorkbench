@@ -4,7 +4,7 @@
 
 **只打开、编译和运行可信工程。** MSBuild 可以执行构建脚本。每个工程在独立的本机进程中运行，拥有当前 Windows 用户的文件和网络权限，能够读写现场设备。进程隔离不提供安全沙箱。请先在离线工程调试。
 
-**v1.0.37 沿用 SDK 3.0 和 Workbench 插件 1.6.1。** 使用 SDK 2.x 的工程需要按[工程生命周期](#工程生命周期)更新方法名并重新生成。使用过 v1.0.22 共享事件的工程，还需按[跨工程事件](#跨工程事件)更新两端源码。
+**v1.0.38 沿用 SDK 3.0 和 Workbench 插件 1.6.1。** 使用 SDK 2.x 的工程需要按[工程生命周期](#工程生命周期)更新方法名并重新生成。使用过 v1.0.22 共享事件的工程，还需按[跨工程事件](#跨工程事件)更新两端源码。
 
 ## 首次使用
 
@@ -107,7 +107,9 @@ public sealed class SpeedMonitor : Extension
 }
 ```
 
-- `ReadAsync()` 发起读取并等待 Qt 通讯回执。`HasValue` 表示是否有有效缓存，强类型 `Value` 在没有读数时会抛出异常。订阅不会自动打开轮询，请根据需要在变量配置中启用轮询。
+- 每次调用 `ReadAsync()` 或 `ReadWithResultAsync()` 相当于在变量表手动读取一次。即使同时读取同一变量，工作台也会逐次发送请求，每次返回对应的读数。读取沿用设备的通讯队列和最小 I/O 间隔。
+- 关闭轮询后仍可主动读取。成功时会更新变量表、关联的实时监控和采样订阅。主动读取和订阅都不会自动打开轮询。
+- `HasValue` 表示是否有有效缓存。访问 `Value` 只取缓存，没有读数时强类型 `Value` 会抛出异常。
 - 有小数位的整数以 decimal 表示，普通整数按符号和位宽映射。Bool、Float、Double、String、Hex 分别对应 bool、float、double、string、byte[]。
 - 同一工程可同时访问多个设备，例如 `await Devices.二号线.目标.WriteAsync(value);`。写入沿用 Qt 的连接状态、变量权限、类型校验和通讯队列。写入成功表示收到通讯回执。
 - 使用 `Devices.GetAll()`、`device.Variables`、`Variables.GetById<short>(key)` 获取实例。设备或变量名称经过标识符转换，同名加序号。运行中已绑定的设备、变量配置或排列变化会使当前共享该表的扩展停止，重新启动时使用新绑定。
@@ -388,7 +390,7 @@ catch (WorkbenchException e) { Log.Warn($"{e.Code} · {e.Message}"); }
 | 可重写方法 | 触发条件 |
 | --- | --- |
 | `OnDeviceConnected(Device device)`、`OnDeviceDisconnected(Device device)` | 在线状态发生切换。启动时用 `IsConnected` 检查已有连接，用 `LastError` 查看当前连接异常 |
-| `OnSample(Sample point)` | 每次成功采集普通变量，包括相同数值。合并的并发读取只产生一次采样 |
+| `OnSample(Sample point)` | 每次成功采集普通变量时触发，包括轮询、手动读取和 C# 主动读取。连续读到相同数值也会逐次触发 |
 | `OnValueChanged(Sample point)` | 缓存收到不同的有效值，包括首次有效读数。使用 `point.Value` 和 `point.Timestamp` 读取本次快照 |
 | `OnFrameReceived(RawFrame frame)` | 自由协议每个完整帧，重复条码也触发。可读 `Channel`、`Text`、`Hex` 和 `Timestamp` |
 | `OnCommunicationCompleted(CommunicationResult result)` | 本工程发出的 SDK 请求收到成功或失败回执。连接请求成功表示工作台已受理 |

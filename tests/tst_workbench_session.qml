@@ -21,6 +21,13 @@ TestCase {
         id:transport
         property var supportedProtocols:["modbus-tcp"]
         property var calls:[]
+        property var pollKeys:[]
+        property int generation:0
+        signal pollResult(string id,string key,int generation,string value,string error,double sampledAt)
+        function replacePolling(rows,revision){
+            pollKeys=rows.map(r=>r.key)
+            generation=revision
+        }
         signal deviceStateChanged(string id,string state,string message)
         signal variableResult(string id,string token,string op,string value,string error)
         function connectDevice(id,d){calls=calls.concat(["connect "+id])}
@@ -28,6 +35,10 @@ TestCase {
         function pulseVariable(id,token,row,value,ms){calls=calls.concat([token])}
     }
     WorkbenchSession {id:work;runtime:transport;projectStore:storage}
+    Component {
+        id:desktopWindow
+        Main {workspace:work;runtime:transport;accessGate:isolatedAccounts;systemAnimationsEnabled:false;visible:false}
+    }
     function init(){
         storage.error=""
         storage.saved={devices:[{id:"d",name:"设备",endpoint:"localhost:1502",order:"ABCD",protocol:"modbus-tcp",autoConnect:false}],
@@ -41,6 +52,39 @@ TestCase {
         const state=work.remoteRequest("state",{owner:"test"})
         verify(!!state.revision,JSON.stringify(state))
         return work.remoteRequest("action",Object.assign({owner:"test",revision:state.revision},data))
+    }
+    function test_desktop_startup_preserves_saved_polling(){
+        const first=storage.saved.devices[0],point=storage.saved.variables[0]
+        first.autoConnect=true
+        storage.saved.devices.push(Object.assign({},first,{id:"other",endpoint:"localhost:1503"}))
+        Object.assign(point,{poll:true,period:200})
+        storage.saved.variables.push(Object.assign({},point,{key:"b",deviceId:"other"}),
+                                     Object.assign({},point,{key:"manual",address:"40002",poll:false}))
+        const win=createTemporaryObject(desktopWindow,test)
+        verify(!!win)
+        compare(transport.calls,["connect d","connect other"])
+        compare(transport.pollKeys,["a","b"])
+        compare(transport.generation,work.variables.live.pollGeneration)
+        const vars=findChild(win.contentItem,"variablesView")
+        compare(vars.workspace,work.variables)
+        transport.deviceStateChanged("d","online","")
+        transport.deviceStateChanged("other","online","")
+        win.showPage("variables")
+        const now=Date.now()
+        transport.pollResult("d","a",transport.generation,"1","",now)
+        transport.pollResult("other","b",transport.generation,"2","",now)
+        compare(vars.rowFor("a").lastReadValue,"1")
+        compare(vars.rowFor("b").lastReadValue,"2")
+        win.showPage("mes")
+        transport.pollResult("d","a",transport.generation,"3","",now+200)
+        compare(vars.rowFor("a").lastReadValue,"3")
+        compare(transport.pollKeys,["a","b"])
+        compare(storage.attempts,0)
+        // An intentional empty plan must still stop both devices' polling.
+        verify(work.variables.store.updateConfig("a",{poll:false}))
+        compare(transport.pollKeys,["b"])
+        verify(work.variables.store.updateConfig("b",{poll:false}))
+        compare(transport.pollKeys,[])
     }
     function test_remote_and_desktop_edits_leave_live_project_intact_when_save_fails(){
         const before=work.document(),next=Object.assign({},before.devices[0],{autoConnect:true,endpoint:"localhost:2502"})

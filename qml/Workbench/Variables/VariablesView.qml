@@ -28,27 +28,25 @@ Item {
         selectRow(key)
         Qt.callLater(function(){if(view.selectedKey===key)table.locatePoint(key)})
     }
-    property var devices:[]
-    property var templateRecords:[]
+    // Only the project session owns the polling plan. An inline default workspace
+    // would publish an empty plan when this view finishes loading.
+    required property VariableWorkspace workspace
+    readonly property var devices:workspace.devices
+    readonly property int onlineCount:devices.filter(d=>d.online).length
+    readonly property var templateRecords:workspace.templateRecords
     readonly property var templateList:Catalog.normalize(templateRecords)
     property string chosenTemplateId:""
     function openTemplate(id){if(!canConfigure)return;if(id)chosenTemplateId=id;templateApply.showFor(id||chosenTemplateId,deviceIndex)}
     function selectRouteTemplate(){chosenTemplateId=deviceIndex>=0?store?.scopeRows(deviceIndex,"").find(r=>r.templateId)?.templateId||"":""}
     onTemplateRecordsChanged:if(templateApply && templateApply.visible)templateApply.close()
-    property var runtime:null
+    readonly property var runtime:workspace.runtime
     readonly property var variableRows:store.rows
     readonly property var configuredRows:store.layout.all
     readonly property var rowPositions:store.layout.positions
     readonly property int readingRevision:store.readingRevision
     function rowFor(key){return store.lookup(key)}
-    property VariableWorkspace workspace:VariableWorkspace {
-        devices:view.devices;runtime:view.runtime;templateRecords:view.templateRecords
-        onNotify:message=>view.notify(message)
-        onLogged:(message,level)=>view.logged(message,level)
-    }
     readonly property var store:workspace.store
     readonly property var live:workspace.live
-    function loadConfig(rows){workspace.loadConfig(rows)}
     Connections {
         target:view.workspace
         function onValidation(key,message){if(view.current?.key===key)inspector.showError(message)}
@@ -92,7 +90,6 @@ Item {
     }
     property bool revealDetails:false
     signal notify(string message)
-    signal logged(string message, string level)
     signal deviceChosen(int index)
     signal manageDevices()
     Connections {
@@ -116,12 +113,17 @@ Item {
     function detailOf(index){
         if(index===-1){
             const missing=store.layout.orphans.size
-            return missing?"含 "+missing+" 个残留路由":"全部配置设备"
+            return missing?"含 "+missing+" 个残留路由":devices.length?onlineCount+" / "+devices.length+" 台在线":"尚无设备"
         }
         if(index===-2)return "设备已删除"
         var d=devices[index];return d?(d.protocol||"")+" · "+(d.endpoint||""):""
     }
     function isOnline(index){return index>=0&&!!devices[index]&&devices[index].online}
+    function routeColor(index){
+        if(index===-2 || (index===-1 && store.layout.orphans.size))return theme.amber
+        if(index===-1 && onlineCount>0 && onlineCount<devices.length)return theme.amber
+        return (index===-1?onlineCount>0:isOnline(index))?theme.green:theme.muted
+    }
     function addVariable(){
         if(!canConfigure)return
         if(!devices.length){notify("请先在设备管理中添加设备");return}
@@ -136,6 +138,14 @@ Item {
         notify("批量读取已受理 "+accepted+"/"+list.length+" 条")
     }
     function selectRow(key){selectedKey=key;if(floating)revealDetails=true}
+    function togglePolling(key){
+        const row=store.lookup(key)
+        if(!canConfigure || !row)return
+        // In the polling filter, the selected row disappears. Keep its neighbour selected.
+        const index=filterMode==="polling" && currentKey===key ? visibleRows.indexOf(row) : -1
+        if(!store.updateConfig(key,{poll:!row.poll}))return
+        if(index>=0)selectedKey=visibleRows[Math.min(index,visibleRows.length-1)]?.key || ""
+    }
     function readSelected(){
         if(!canOperate)return
         if(!current||!isOnline(current.device)||current.access==="WO")return
@@ -250,6 +260,7 @@ Item {
                             property bool chosen:view.deviceIndex===routeIndex && (routeIndex!==-2 || view.orphanRoute===modelData.route)
                             width:routes.width;height:57;leftPadding:14;rightPadding:14;topPadding:7;bottomPadding:6;flat:true;hoverEnabled:true
                             Accessible.name:title
+                            Accessible.description:routeIndex<0?view.detailOf(routeIndex):(view.isOnline(routeIndex)?"在线":"离线")
                             background:Rectangle {
                                 color:deviceButton.chosen?view.theme.accentSoft:deviceButton.hovered?view.theme.elevated:view.theme.surface
                                 Rectangle{visible:deviceButton.chosen;width:3;height:parent.height;color:view.theme.accent}
@@ -257,7 +268,7 @@ Item {
                             }
                             contentItem:RowLayout {
                                 spacing:8
-                                Rectangle{Layout.preferredWidth:8;Layout.preferredHeight:8;Layout.alignment:Qt.AlignTop;Layout.topMargin:8;radius:4;color:deviceButton.routeIndex===-2?view.theme.amber:deviceButton.routeIndex===-1||view.isOnline(deviceButton.routeIndex)?view.theme.green:view.theme.muted}
+                                Rectangle{Layout.preferredWidth:8;Layout.preferredHeight:8;Layout.alignment:Qt.AlignTop;Layout.topMargin:8;radius:4;color:view.routeColor(deviceButton.routeIndex)}
                                 ColumnLayout {
                                     Layout.fillWidth:true;spacing:2
                                     RowLayout{Layout.fillWidth:true;spacing:3
@@ -286,7 +297,7 @@ Item {
                 theme:view.theme;rows:view.visibleRows;pointStore:store;deviceFilter:view.deviceIndex;orphanDeviceId:view.orphanRoute;selectedKey:view.currentKey;allDevices:view.deviceIndex===-1
                 scopeName:view.nameOf(view.deviceIndex);scopeHint:(view.devices[view.deviceIndex]?"站 "+view.devices[view.deviceIndex].station+" · "+view.devices[view.deviceIndex].order+" · ":"")+view.currentRows.length+" 变量 · "+view.currentRows.filter(r=>r.poll).length+" 轮询";filter:view.filterMode;routeLabel:view.nameOf
                 onSelectRow:key=>view.selectRow(key)
-                onTogglePoll:function(key){if(!view.canConfigure)return;var r=store.lookup(key);if(r)store.updateConfig(key,{poll:!r.poll})}
+                onTogglePoll:key=>view.togglePolling(key)
                 onOpenRaw:key=>view.openRaw(key)
                 onAddRequested:view.addVariable()
                 onChangeFilter:filter=>{view.filterMode=filter}
@@ -300,7 +311,7 @@ Item {
     }
     VarInspector {
         lastWrite:entry && view.workspace.journal ? view.workspace.journal.lastWrite(view.workspace.live.wireSignature(entry)) : null
-        id:inspector;canOperate:view.canOperate;canConfigure:view.canConfigure;objectName:"variableInspector";theme:view.theme;anchors.right:parent.right;anchors.rightMargin:14;y:64;height:parent.height-78
+        id:inspector;canOperate:view.canOperate;canConfigure:view.canConfigure;objectName:"variableInspector";theme:view.theme;anchors.right:parent.right;anchors.rightMargin:14;y:panes.y;height:panes.height
         width:view.floating?Math.min(304,view.width*.72):view.compact?239:Math.min(304,Math.max(281,view.width*.249))
         visible:!view.floating||view.revealDetails;canDismiss:view.floating;entry:view.current;online:view.current?view.isOnline(view.current.device):false;deviceName:view.current?view.nameOf(view.current.device):"";byteLength:view.current?(store.byteCount(view.current.kind)||(['String','Hex'].includes(view.current.kind)?view.current.byteLength||2:0)):0
         onDismiss:view.revealDetails=false

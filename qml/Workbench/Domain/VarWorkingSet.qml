@@ -15,10 +15,10 @@ QtObject {
     signal configurationChanged()
     property var commitConfig:null
     property string saveError:""
-    function commitRows(next){
+    function commitRows(next, editedRow=null){
         saveError=commitConfig?commitConfig(next.map(row=>configOf(row))):""
         if(saveError)return false
-        replaceRows(next)
+        replaceRows(next,editedRow)
         configurationChanged() // persistence succeeded
         return true
     }
@@ -43,11 +43,13 @@ QtObject {
         return {all:configured, positions:Bindings.rowIndexes(configured), byDevice:byDevice, orphans:orphans,
                 polling:polling, labels:labels, searches:new Map()}
     }
-    function replaceRows(next) {
+    function replaceRows(next, editedRow=null) {
         rows=next
         layout=buildLayout(next)
         errorKeys=new Set(next.filter(r=>r.error).map(r=>r.key))
-        tableModel.resetRows(next)
+        // Keep the ListView's scroll anchor and pending readings on single-row edits.
+        if(editedRow)tableModel.upsertRow(editedRow)
+        else tableModel.resetRows(next)
     }
     function scopeRows(device,orphan) {
         if(device===-1)return layout.all
@@ -175,8 +177,9 @@ QtObject {
         var old=lookup(key)
         if(!old || !Object.keys(changes).some(k=>old[k]!==changes[k]))return !!old
         const next=rows.slice()
-        next[layout.positions[key]]=revisedRow(old,changes)
-        return commitRows(next)
+        const edited=revisedRow(old,changes)
+        next[layout.positions[key]]=edited
+        return commitRows(next,edited.key===key?edited:null)
     }
     function applyTemplateRows(device, template, edits, obsoleteKeys) {
         const remove=new Set(obsoleteKeys||[])

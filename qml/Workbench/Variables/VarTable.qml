@@ -23,6 +23,9 @@ Rectangle {
     property string filter: "all"
     property alias query: search.text
     readonly property int visibleCount: proxyModel.count
+    readonly property bool filtered: filter !== "all" || !!query.trim()
+    readonly property int matchingErrors: pointStore && pointStore.errorKeys.size
+        ? pointStore.filterRows(deviceFilter,orphanDeviceId,"error",query.trim().toLowerCase()).length : 0
     signal selectRow(string key)
     signal togglePoll(string key)
     signal openRaw(string key)
@@ -94,24 +97,38 @@ Rectangle {
         anchors.fill: parent; anchors.margins: 1; spacing: 0
         RowLayout {
             Layout.fillWidth: true; Layout.preferredHeight: 50; Layout.leftMargin: 12; Layout.rightMargin: 11; spacing: 8
-            SmallText { visible: table.width > 435; text: table.scopeName; color: table.theme.ink; font.weight: Font.DemiBold; Layout.maximumWidth: 150 }
-            SmallText { visible: table.width > 540; text: table.scopeHint; Layout.maximumWidth: Math.max(50, table.width * .16); font.pixelSize: 11 }
+            SmallText { visible: table.width > 435; text: table.scopeName; color: table.theme.ink; font.weight: Font.DemiBold; Layout.maximumWidth: Math.min(150,table.width*.23) }
+            SmallText { visible: table.width > 670; text: table.scopeHint; Layout.maximumWidth: table.width * .28; font.pixelSize: 11 }
             Item { Layout.fillWidth: true }
-            VarInput { id: search; objectName: "variableSearch"; theme: table.theme; Layout.preferredWidth: Math.min(205, Math.max(90, table.width * .30)); placeholderText: "搜索变量名 / 地址 (Ctrl+F)"; Keys.onEscapePressed: clear() }
+            VarInput {
+                id: search; objectName: "variableSearch"; theme: table.theme
+                Layout.preferredWidth: Math.min(205, Math.max(90, table.width * .33))
+                clearable: true; Accessible.name: "搜索变量名或地址"
+                placeholderText: width < 170 ? "变量名 / 地址" : "变量名 / 地址 (Ctrl+F)"
+            }
             Row {
                 id: filterBar; spacing: 4
                 FilterButton { text: "全部"; mode: "all" }
-                FilterButton { text: "轮询中"; mode: "polling" }
-                FilterButton { text: "有错误"; mode: "error"; badgeCount: table.pointStore ? table.pointStore.tableModel.errorCount : 0 }
+                FilterButton { text: "已启用轮询"; mode: "polling" }
+                FilterButton { text: "错误"; mode: "error"; badgeCount: table.matchingErrors }
             }
         }
         Item {
             id: sheet; Layout.fillWidth: true; Layout.fillHeight: true; clip: true
-            readonly property real innerWidth: Math.max(544, width)
+            readonly property real innerWidth: Math.max(408, width)
+            readonly property bool compact: innerWidth < 560
             readonly property int usable: innerWidth - 24
-            readonly property var widths: [Math.floor(usable * .27), Math.floor(usable * .14), Math.floor(usable * .13), Math.floor(usable * .22), Math.floor(usable * .10), Math.max(50, usable - Math.floor(usable * .27) - Math.floor(usable * .14) - Math.floor(usable * .13) - Math.floor(usable * .22) - Math.floor(usable * .10))]
+            readonly property var widths: {
+                const addr = Math.max(76, Math.floor(usable * .14))
+                const type = compact ? 0 : Math.floor(usable * .13)
+                const age = Math.max(56, Math.floor(usable * .10))
+                const period = Math.max(84, Math.floor(usable * .14))
+                const rest = usable - addr - type - age - period
+                const value = Math.floor(rest * .44)
+                return [rest-value, addr, type, value, age, period]
+            }
             Flickable {
-                id: horizontal; anchors.fill: parent; contentWidth: sheet.innerWidth; contentHeight: height; clip: true; boundsBehavior: Flickable.StopAtBounds
+                id: horizontal; objectName:"variableColumns"; anchors.fill: parent; contentWidth: sheet.innerWidth; contentHeight: height; clip: true; boundsBehavior: Flickable.StopAtBounds
                 flickableDirection: Flickable.HorizontalFlick
                 ScrollBar.horizontal: ScrollBar { policy: horizontal.contentWidth > horizontal.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
                 Column {
@@ -123,9 +140,10 @@ Rectangle {
                         Row {
                             x: 12; height: parent.height
                             Repeater {
-                                model: ["变量名称", "地址", "数据类型", "当前值", "刷新", "轮询"]
+                                model: ["变量名称", sheet.compact ? "地址 / 类型" : "地址", "数据类型", "当前值", "读数更新", "轮询周期"]
                                 delegate: SmallText {
                                     required property int index; required property string modelData
+                                    visible: sheet.widths[index] > 0
                                     width: sheet.widths[index]; height: parent.height; text: modelData; font.pixelSize: 11
                                     verticalAlignment: Text.AlignVCenter
                                     horizontalAlignment: index === 3 || index === 4 ? Text.AlignRight : Text.AlignLeft
@@ -156,10 +174,20 @@ Rectangle {
                             required property string age
                             required property bool error
                             required property bool stale
+                            required property bool awaitingRead
+                            required property double lastReadAt
                             required property double changedAt
 
                             readonly property bool chosen: table.selectedKey === key
                             readonly property bool raw: kind === "自由协议"
+                            readonly property bool online: !!table.pointStore.devices[device]?.online
+                            readonly property bool waiting: awaitingRead || (!lastReadAt && poll && !raw)
+                            readonly property string freshness: access === "WO" ? "—" : !online ? "离线"
+                                    : error ? "失败" : waiting ? (raw ? "等报文" : "待读取") : age
+                            readonly property color freshnessColor: !online || access === "WO" ? table.theme.muted
+                                    : error ? table.theme.red : waiting || stale ? table.theme.amber : table.theme.muted
+                            readonly property color pollTone: !poll || !online ? table.theme.muted
+                                    : error ? table.theme.red : waiting || stale ? table.theme.amber : table.theme.okInk
                             readonly property color typeTone: raw || kind === "String" || kind === "StringFp" ? (table.theme.dark ? "#BB9CF8" : "#7954AD")
                                                             : kind === "Bool" ? table.theme.okInk
                                                             : (kind === "Float" || kind === "Double") ? table.theme.amber
@@ -189,16 +217,21 @@ Rectangle {
                                     SmallText { width: parent.width - 6; text: row.name; font.pixelSize: 13; color: row.chosen ? table.theme.accentInk : table.theme.ink; font.weight: Font.DemiBold }
                                     SmallText { visible: table.allDevices; width: parent.width - 6; text: table.routeLabel(row.device, row.deviceId || ""); font.pixelSize: 10 }
                                 }
-                                SmallText { width: sheet.widths[1]; height: parent.height; text: row.address || "—"; font.family: table.theme.mono; color: row.raw ? table.theme.muted : table.theme.accentInk; font.pixelSize: 13; verticalAlignment: Text.AlignVCenter; rightPadding: 4 }
+                                Column {
+                                    width: sheet.widths[1]; anchors.verticalCenter: parent.verticalCenter; spacing: 2
+                                    SmallText { width: parent.width; text: row.address || "—"; font.family: table.theme.mono; color: row.raw ? table.theme.muted : table.theme.accentInk; font.pixelSize: 13; rightPadding: 4 }
+                                    SmallText { visible: sheet.compact; width: parent.width; text: row.kind + (row.decimals ? " · " + row.decimals + "位" : ""); color: row.typeTone; font.pixelSize: 10 }
+                                }
                                 Item {
+                                    visible: !sheet.compact
                                     width: sheet.widths[2]; height: parent.height
                                     Column {
                                         anchors.verticalCenter: parent.verticalCenter; spacing: 2
                                         Rectangle {
-                                            width: Math.min(sheet.widths[2] - 3, typeTitle.implicitWidth + 12); height: 20; radius: 3; color: "transparent"; border.color: Qt.alpha(row.typeTone, .40)
+                                            width: Math.min(Math.max(0,sheet.widths[2] - 3), typeTitle.implicitWidth + 12); height: 20; radius: 3; color: "transparent"; border.color: Qt.alpha(row.typeTone, .40)
                                             SmallText { id: typeTitle; anchors.centerIn: parent; text: row.kind; color: row.typeTone; font.pixelSize: 11; font.family: row.raw ? table.theme.font : table.theme.mono; font.weight: Font.DemiBold }
                                         }
-                                        SmallText { visible: !!row.decimals; text: "." + row.decimals; font.family: table.theme.mono; font.pixelSize: 10 }
+                                        SmallText { visible: !!row.decimals; text: row.decimals + " 位小数"; font.pixelSize: 10 }
                                     }
                                 }
                                 Item {
@@ -209,27 +242,35 @@ Rectangle {
                                     }
                                     Row {
                                         anchors.right: parent.right; anchors.rightMargin: 7; anchors.verticalCenter: parent.verticalCenter; spacing: 3
-                                        Rectangle { visible: row.kind === "Bool" && row.value === "ON"; width: 6; height: 6; radius: 3; color: table.theme.okInk; anchors.verticalCenter: parent.verticalCenter }
+                                        Rectangle { visible: row.online && !row.stale && !row.waiting && row.kind === "Bool" && row.value === "ON"; width: 6; height: 6; radius: 3; color: table.theme.okInk; anchors.verticalCenter: parent.verticalCenter }
                                         SmallText {
-                                            text: row.value || "—"; width: Math.min(implicitWidth, Math.max(16, sheet.widths[3] - unitText.implicitWidth - 16))
+                                            text: row.value || "—"; width: Math.min(implicitWidth, Math.max(16, sheet.widths[3] - unitText.width - 18))
                                             font.family: table.theme.mono; font.pixelSize: row.raw || row.error ? 11 : 13; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter
-                                            color: row.error ? table.theme.red : row.stale ? table.theme.muted : row.kind === "Bool" && row.value === "ON" ? table.theme.okInk : table.theme.ink
+                                            color: row.error ? table.theme.red : !row.online || row.stale || row.waiting ? table.theme.muted : row.kind === "Bool" && row.value === "ON" ? table.theme.okInk : table.theme.ink
+                                            HoverHandler { id: valueHover; blocking: false }
+                                            ToolTip.visible: valueHover.hovered && truncated
+                                            ToolTip.delay: 400
+                                            ToolTip.text: text
                                         }
-                                        SmallText { id: unitText; text: row.error ? "" : row.unit; visible: text !== ""; font.pixelSize: 10; anchors.verticalCenter: parent.verticalCenter }
+                                        SmallText { id: unitText; text: row.error ? "" : row.unit; width: Math.min(implicitWidth,sheet.widths[3]*.28); visible: text !== ""; font.pixelSize: 10; anchors.verticalCenter: parent.verticalCenter }
                                     }
                                 }
-                                SmallText { width: sheet.widths[4]; height: parent.height; text: row.age; font.family: table.theme.mono; font.pixelSize: 11; color: row.stale ? table.theme.amber : table.theme.muted; horizontalAlignment: Text.AlignRight; verticalAlignment: Text.AlignVCenter; rightPadding: 7 }
+                                SmallText { width: sheet.widths[4]; height: parent.height; text: row.freshness; font.family: table.theme.mono; font.pixelSize: 11; color: row.freshnessColor; horizontalAlignment: Text.AlignRight; verticalAlignment: Text.AlignVCenter; rightPadding: 7 }
                                 Item {
                                     width: sheet.widths[5]; height: parent.height
                                     Button {
+                                        objectName: "variablePollButton"
                                         id: pollBtn; x: 5; anchors.verticalCenter: parent.verticalCenter; width: Math.min(parent.width - 5, contentItem.implicitWidth + 10); height: 27; leftPadding: 5; rightPadding: 5; topPadding: 0; bottomPadding: 0; flat: true; hoverEnabled: true
                                         enabled: table.canConfigure && row.access !== "WO"
-                                        Accessible.name: row.raw ? "收发" : row.name + "轮询"
+                                        Accessible.name: row.raw ? "收发" : row.name + (row.poll ? "，关闭轮询" : "，启用轮询")
+                                        ToolTip.visible: hovered
+                                        ToolTip.delay: 400
+                                        ToolTip.text: row.raw ? "打开收发窗口" : (row.poll ? "关闭" : "开启") + "轮询 · " + row.name + " · " + row.period + " ms"
                                         background: Rectangle { radius: 4; color: pollBtn.hovered ? table.theme.elevated : "transparent"; border.color: pollBtn.visualFocus ? table.theme.accent : "transparent" }
                                         contentItem: Row {
                                             spacing: 4
-                                            Rectangle { visible: !row.raw && row.access !== "WO"; width: 6; height: 6; radius: 3; color: row.poll ? table.theme.okInk : table.theme.muted; anchors.verticalCenter: parent.verticalCenter }
-                                            SmallText { text: row.raw ? "收发 →" : row.access === "WO" ? "只写" : row.poll ? row.period + " ms" : "关闭"; color: row.raw ? table.theme.accentInk : row.poll ? table.theme.okInk : table.theme.muted; font.pixelSize: 11; font.family: row.raw || !row.poll ? table.theme.font : table.theme.mono; anchors.verticalCenter: parent.verticalCenter }
+                                            Rectangle { visible: !row.raw && row.access !== "WO"; width: 6; height: 6; radius: 3; color: row.pollTone; anchors.verticalCenter: parent.verticalCenter }
+                                            SmallText { text: row.raw ? "收发 →" : row.access === "WO" ? "只写" : row.poll ? row.period + " ms" : "关闭"; color: row.raw ? table.theme.accentInk : row.pollTone; font.pixelSize: 11; font.family: row.raw || !row.poll ? table.theme.font : table.theme.mono; anchors.verticalCenter: parent.verticalCenter }
                                         }
                                         onClicked: if (row.raw) table.openRaw(row.key); else table.togglePoll(row.key)
                                     }
@@ -239,14 +280,22 @@ Rectangle {
                     }
                 }
             }
-            SmallText { anchors.centerIn: parent; visible: proxyModel.count === 0; text: "没有符合当前筛选条件的变量" }
+            SmallText { anchors.centerIn: parent; visible: proxyModel.count === 0; text: table.filtered ? "没有匹配的变量" : "尚未配置变量" }
         }
         Rectangle {
             Layout.fillWidth: true; Layout.preferredHeight: 51; color: table.theme.elevated
             Rectangle { width: parent.width; height: 1; color: table.theme.line }
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 14; spacing: 8
-                SmallText { Layout.fillWidth: true; text: "点选变量查看详情与读写 · 超过 10s 显示为陈旧数据 · 增量 30Hz 合流刷新"; font.pixelSize: 11 }
+                SmallText {
+                    Layout.fillWidth: true; font.pixelSize: 11
+                    text: table.filtered ? "匹配 " + table.visibleCount + " 个变量"
+                        : table.canConfigure ? "点选变量查看详情，点击周期可切换轮询" : "点选变量查看详情"
+                }
+                VarAction {
+                    objectName: "variableResetFilters"; visible: table.filtered; theme: table.theme; text: "清除筛选"
+                    onClicked: { table.changeFilter("all"); search.clearSearch() }
+                }
                 VarAction { theme: table.theme; visible:table.canConfigure;primary: true; text: "＋ 添加变量"; onClicked: table.addRequested() }
             }
         }

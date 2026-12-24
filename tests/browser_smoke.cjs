@@ -79,12 +79,24 @@ async function check(page,plcs) {
     assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true,id);
   };
   await page.locator(".station .commands").first().waitFor();
-  assert.equal(await page.locator(".station-readings>div").count(),1);
+  assert.equal(await page.locator(".station-readings>button").count(),1);
   assert.equal(await page.locator(".station").first().locator(".station-readings span").textContent(),"产量");
+  assert.doesNotMatch(await page.locator(".line-box").first().innerText(),/确认停机|未观测|配置参数/);
+  await page.locator(".station-readings>button").first().click();
+  await page.locator("#panel[data-page=variables]").waitFor();
+  assert.equal(await page.locator(".inspected-variable").textContent(),"产量");
+  assert.match(await page.locator("tr:has(.inspected-variable)").innerText(),/400031/);
+  await page.locator("#search").fill("不匹配");
+  await page.getByRole("button",{name:"清除筛选"}).click();
+  assert.equal(await page.locator("#search").inputValue(),"");
+  await page.getByRole("button",{name:"返回 MES 监控"}).click();
+  await page.locator("#panel[data-page=mes]").waitFor();
+  assert.deepEqual(plcs.map(p=>p.writes.length),[0,0]);
   assert.equal(await page.locator(".line-box .metric").count(),0);
   assert.equal(await page.locator(".station .commands").filter({hasText:"仅监测"}).count(),2);
   const lineCommands = page.locator(".line-header .commands button");
   assert.deepEqual(await lineCommands.allTextContents(),["一键启动","一键停止","一键复位"]);
+  assert.equal(await page.getByRole("button",{name:/收起离散设备|展开离散设备/}).count(),0);
   assert.equal(await page.locator(".station .commands button").count(),0);
   assert.equal(await lineCommands.evaluateAll(buttons=>buttons.every(b=>b.disabled && b.title.includes("未绑定"))),true);
   const parameter = page.locator(".line-param");
@@ -97,7 +109,50 @@ async function check(page,plcs) {
   await page.locator("#pageHead button").filter({hasText:"报警记录"}).click();
   await page.locator("#alarms[open]").waitFor();
   await page.keyboard.press("Escape");
-  for (const id of ["devices","templates","log","settings"]) await go(id);
+  for (const id of ["devices","templates","log"]) await go(id);
+  await page.getByRole("button",{name:"冻结",exact:true}).click();
+  const displayed=await page.locator(".log-row").count();
+  await page.locator("#search").fill("no-match-ux-137");
+  assert.equal(await page.locator(".log-row").count(),0);
+  await page.getByRole("button",{name:"清除筛选"}).click();
+  assert.equal(await page.locator(".log-row").count(),displayed);
+  await page.getByRole("button",{name:/恢复刷新/}).click();
+  // Seed only this browser tab. Exercise the rolling display limit without writing to the host.
+  const statePath="**/api/state*";
+  await page.route(statePath,route=>route.fulfill({status:304}));
+  try {
+    await page.evaluate(async()=>{
+      while(pendingRefresh)await pendingRefresh;
+      window.originalLogState=state;
+      const logs=Array.from({length:330},(_,i)=>["2026-01-01 12:00:00","INF","模拟通讯","消息 "+i]);
+      state={...state,logs,logSequence:logs.length};
+      render();
+    });
+    const viewport=page.locator(".log-viewport");
+    const atBottom=()=>viewport.evaluate(el=>el.scrollTop>0 && el.scrollHeight-el.scrollTop-el.clientHeight<=1);
+    assert.equal(await page.locator(".log-row").count(),300);
+    assert.ok(await atBottom());
+    await viewport.hover();
+    await page.mouse.wheel(0,-500);
+    const latest=page.getByRole("button",{name:"回到最新",exact:true});
+    await latest.waitFor();
+    const row=page.locator(".log-row").filter({hasText:"消息 310"});
+    const y=(await row.boundingBox()).y;
+    const box=await viewport.boundingBox();
+    assert.ok(y>box.y && y<box.y+box.height);
+    await page.evaluate(()=>{
+      state.logs.push(["2026-01-01 12:00:01","INF","模拟通讯","一条新消息"]);
+      ++state.logSequence;
+      render();
+    });
+    assert.equal((await row.boundingBox()).y,y);
+    await latest.click();
+    assert.ok(await atBottom());
+  } finally {
+    await page.evaluate(()=>{state=window.originalLogState;delete window.originalLogState;render()});
+    await page.unroute(statePath);
+  }
+  await go("settings");
   await page.getByText("背景主题",{exact:true}).click();
   await page.locator('[data-theme-id="blue-collage"]').click();
   await page.locator(".theme-tools input[type=range]").fill("76");
@@ -133,7 +188,7 @@ async function check(page,plcs) {
   await dialog.locator("#accept").click();
   await dialog.waitFor({state:"hidden"});
   await go("mes");
-  assert.equal(await page.locator(".station-readings>div").count(),1);
+  assert.equal(await page.locator(".station-readings>button").count(),1);
   assert.equal(await page.locator(".station .commands button[data-command=start]").count(),1);
   assert.deepEqual(await lineCommands.evaluateAll(buttons=>buttons.map(b=>b.disabled)),[false,true,true]);
   assert.equal(await page.locator(".station .commands").filter({hasText:"仅监测"}).count(),1);
@@ -197,6 +252,9 @@ async function check(page,plcs) {
   await dialog.locator("#accept").click();
   await dialog.waitFor({state:"hidden"});
   await go("mes");
+  // Read the live element within one browser task. A snapshot can replace the DOM between handles.
+  const measureInput=()=>page.evaluate(()=>document.querySelector(".line-param input").getBoundingClientRect().y);
+  const parameterY=await measureInput();
   await lineCommands.first().click();
   assert.match(await dialog.innerText(),/整线仅下发一次/);
   assert.match(await dialog.innerText(),/\[400031\].*写入 1/);
@@ -208,8 +266,25 @@ async function check(page,plcs) {
   assert.deepEqual(plcs[0].writes,[["06001e0001",1]]);
   assert.deepEqual(plcs[1].writes,rmw ? [["0600000019",0x19],["0600000091",0x91]]
                                      : [["160000fff70008",0x19],["160000fff70000",0x91]]);
+  await page.locator(".outcome").filter({hasText:"已确认 2 / 2"}).waitFor();
+  assert.equal(await measureInput(),parameterY);
+  await page.locator(".outcome button").click();
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(),/测试线.*启动/);
+  assert.ok(await dialog.locator("#accept").isHidden());
+  await dialog.getByRole("button",{name:"关闭",exact:true}).click();
   await page.setViewportSize({width:390,height:844});
   assert.equal(await lineCommands.evaluateAll(buttons=>buttons.every(b=>b.getBoundingClientRect().right<=innerWidth)),true);
+  assert.equal(await page.locator(".mes-tools button").evaluateAll(items=>items.length===3 && items.every(b=>b.getBoundingClientRect().right<=innerWidth)),true);
+  const mobileY=await measureInput();
+  const x=await page.evaluate(()=>{const el=document.querySelector(".flow-strip");el.scrollLeft=70;return el.scrollLeft});
+  const stripX=()=>page.evaluate(()=>document.querySelector(".flow-strip").scrollLeft);
+  assert.ok(x>0);
+  await page.getByText("冻结读数",{exact:true}).click();
+  assert.equal(await stripX(),x);
+  assert.equal(await measureInput(),mobileY);
+  await page.getByText("恢复实时显示",{exact:true}).click();
+  assert.equal(await stripX(),x);
   await page.click("#navToggle");
   await go("lines");
   assert.deepEqual(errors,[]);

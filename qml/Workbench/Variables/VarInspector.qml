@@ -29,6 +29,10 @@ Rectangle {
     signal rawRequested()
     property bool isRaw: !!entry && entry.kind === "自由协议"
     readonly property bool writable: !!entry && !isRaw && entry.access !== "RO"
+    readonly property bool waiting: !!entry && (entry.awaitingRead || (entry.poll && !entry.lastReadAt && !isRaw))
+    readonly property string readStatus: !entry || entry.access==="WO" ? "" : !online ? "设备离线"
+        : entry.error ? "读取异常" : waiting ? (isRaw ? "等待报文" : "等待读取")
+        : !entry.age || entry.age==="—" ? "暂无读数" : (entry.stale ? "陈旧 · " : "更新于 ") + entry.age + " 前"
     color: theme.surface; border.color: theme.line; radius: 9
     function showError(reason) { message = reason }
     function editingIdentity(row) {
@@ -56,7 +60,7 @@ Rectangle {
             RowLayout {
                 anchors.fill:parent;anchors.leftMargin:15;anchors.rightMargin:13
                 Text {text:"变量详情";color:panel.theme.ink;font.family:panel.theme.font;font.pixelSize:15;font.weight:Font.DemiBold;Layout.fillWidth:true}
-                VarAction { theme:panel.theme; plain:true; visible:panel.canConfigure;text:"✎ 编辑"; enabled:!!panel.entry; pad:3; textInk:panel.theme.accentInk; onClicked:panel.editRequested() }
+                VarAction { theme:panel.theme; plain:true; visible:panel.canConfigure;text:"编辑"; enabled:!!panel.entry; pad:6; textInk:panel.theme.accentInk; onClicked:panel.editRequested() }
                 VarAction { visible:panel.canDismiss;plain:true;text:"关闭";theme:panel.theme;onClicked:panel.dismiss() }
             }
             Rectangle {width:parent.width;height:1;anchors.bottom:parent.bottom;color:panel.theme.line}
@@ -81,8 +85,8 @@ Rectangle {
                         anchors.fill:parent;anchors.leftMargin:13;anchors.rightMargin:13;anchors.topMargin:9;anchors.bottomMargin:8;spacing:2
                         RowLayout {
                             Layout.fillWidth:true
-                            Caption {Layout.fillWidth:true;text:panel.isRaw?"最近接收报文":"当前值"}
-                            Caption {text:!panel.entry?"":panel.entry.error?"读取异常":panel.entry.stale?"陈旧 "+panel.entry.age:panel.entry.age==="—"?"":"刷新 "+panel.entry.age; font.pixelSize:11}
+                            Caption {Layout.fillWidth:true;text:panel.isRaw?"最近报文":panel.entry?.error?"错误信息":!panel.online || panel.waiting || panel.entry?.stale?"最近值":"当前值"}
+                            Caption {text:panel.readStatus; font.pixelSize:11}
                         }
                         RowLayout {
                             Layout.fillWidth:true;spacing:4
@@ -91,6 +95,9 @@ Rectangle {
                                 Layout.maximumWidth:Math.max(35,form.width-unitLabel.implicitWidth-38)
                                 font.family:panel.theme.mono;font.pixelSize:panel.isRaw||panel.entry&&panel.entry.error?15:28;font.weight:Font.Bold
                                 color:!panel.entry?panel.theme.ink:panel.entry.error?panel.theme.red:panel.entry.stale?panel.theme.amber:panel.theme.accentInk
+                                HoverHandler {id:readingHover}
+                                ToolTip.visible:readingHover.hovered && truncated
+                                ToolTip.text:text;ToolTip.delay:350
                             }
                             Caption{id:unitLabel;text:panel.entry&&!panel.entry.error?panel.entry.unit:"";font.pixelSize:11}
                             Item{Layout.fillWidth:true}
@@ -100,7 +107,7 @@ Rectangle {
                 ColumnLayout {
                     Layout.topMargin:7;Layout.fillWidth:true;spacing:6
                     DetailRow {label:"地址";value:panel.entry?panel.entry.address||"—":"—";ink:panel.theme.accentInk}
-                    DetailRow {label:"数据类型";value:panel.entry?panel.entry.kind+(panel.byteLength?" · "+panel.byteLength+"B":"")+(panel.entry.decimals?" · 小数."+panel.entry.decimals:""):"—"}
+                    DetailRow {label:"数据类型";value:panel.entry?panel.entry.kind+(panel.byteLength?" · "+panel.byteLength+"B":"")+(panel.entry.decimals?" · "+panel.entry.decimals+" 位小数":""):"—"}
                     DetailRow {label:"读写权限";value:panel.entry?({RO:"只读 (RO)",RW:"可读写 (RW)",WO:"只写脉冲 (WO)",RAW:"自由协议独占"})[panel.entry.access]||"可读写 (RW)":"—"
                         ink:!panel.entry?panel.theme.ink:panel.entry.access==="RO"?panel.theme.accentInk:panel.entry.access==="WO"?panel.theme.amber:panel.entry.access==="RAW"?(panel.theme.dark?"#b79cf8":"#6d48b3"):panel.theme.okInk}
                     DetailRow {label:panel.isRaw?"接收起止符":"轮询周期";value:!panel.entry?"—":panel.isRaw?(panel.entry.rxStart||"无")+" / "+(panel.entry.rxEnd||"无"):panel.entry.access==="WO"?"只写不轮询":panel.entry.period+" ms（"+(panel.entry.poll?"开启":"已关")+"）"
@@ -122,7 +129,8 @@ Rectangle {
                 }
                 Caption {visible:!!panel.entry&&panel.entry.access==="RO";text:"只读变量";font.pixelSize:12}
                 Caption {visible:panel.message!=="";text:panel.message;color:panel.theme.red;Layout.fillWidth:true;wrapMode:Text.Wrap}
-                VarAction {text:panel.isRaw?"打开自由协议收发终端":"↻ 读取当前值";Layout.topMargin:5;Layout.fillWidth:true;theme:panel.theme;enabled:panel.isRaw?panel.canConfigure:panel.canOperate&&panel.online&&!!panel.entry&&panel.entry.access!=="WO";onClicked:if(panel.isRaw)panel.rawRequested();else panel.readRequested()}
+                Caption {visible:!!panel.entry&&!panel.isRaw&&!panel.canOperate;Layout.fillWidth:true;wrapMode:Text.Wrap;text:"当前为只读模式，请登录有操作权限的账号。"}
+                VarAction {text:panel.isRaw?"打开自由协议收发终端":"读取当前值";Layout.topMargin:5;Layout.fillWidth:true;theme:panel.theme;enabled:panel.isRaw?panel.canConfigure:panel.canOperate&&panel.online&&!!panel.entry&&panel.entry.access!=="WO";onClicked:if(panel.isRaw)panel.rawRequested();else panel.readRequested()}
                 VarAction {visible:panel.canConfigure;text:panel.entry&&(panel.entry.templateName||panel.entry.templateId)?"删除变量（模板锁定）":"删除变量";theme:panel.theme;danger:true;plain:true;pad:2;enabled:!!panel.entry&&!panel.entry.templateName&&!panel.entry.templateId;onClicked:panel.removeRequested()}
             }
         }

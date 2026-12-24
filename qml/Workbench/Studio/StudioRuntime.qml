@@ -287,13 +287,13 @@ QtObject {
         if(live.rawBusy(live.device(row).id))return reply("通道正在收发自由协议报文","","ChannelBusy")
         const write=b.op==="write"
         if(write && row.access==="RO" || !write && row.access==="WO")return reply("变量权限不允许此操作","","AccessDenied")
-        const done=error=>{
+        const done=(error,readValue)=>{
             if(write)recorded()
-            reply(error,error?"":write?(done.value??b.value):vars.rowFor(b.key)?.lastReadValue,done.problem?.code)
+            reply(error,error?"":write?(done.value??b.value):readValue,done.problem?.code)
         }
         done.valid=()=>!w.stopped && workers.get(w.id)===w && (!route || workspace.hooks.lease(w,route))
         done.rejected=(code,message)=>{done.problem={code,message}}
-        const ok=write?vars.requestCommand(b.key,b.value,0,done,source(w.id)):vars.remoteRead(b.key,done)
+        const ok=write?vars.requestCommand(b.key,b.value,0,done,source(w.id)):live.readOnce(row,done)
         if(!ok)reply(done.problem?.message||"读写被拒绝，请检查设备状态","",done.problem?.code||"Rejected")
     }
     function release(w) {
