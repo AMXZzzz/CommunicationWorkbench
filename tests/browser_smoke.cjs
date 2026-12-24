@@ -1,4 +1,4 @@
-// Optional UI regression. Run node tests/browser_smoke.cjs [deployed exe] with
+// Optional UI regression. Run node tests/browser_smoke.cjs [deployed exe] [--rmw] with
 // Playwright on NODE_PATH. Set CHROME_PATH to use an installed browser.
 const assert = require("node:assert/strict");
 const {spawn} = require("node:child_process");
@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
 const {chromium} = require("playwright");
+const rmw = process.argv.includes("--rmw");
 
 // Bind the two test PLCs before starting the workbench so no write can reach an existing service.
 async function mockPlc() {
@@ -33,7 +34,7 @@ async function mockPlc() {
         }
         plc.writes.push([pdu.toString("hex"),plc.word]);
         // Another task in the PLC sets bit 7 before the timed pulse clear.
-        if(pdu[0]===22 && plc.writes.length===1)plc.word|=0x80;
+        if((pdu[0]===22 || (pdu[0]===6 && pdu.readUInt16BE(1)===0)) && plc.writes.length===1)plc.word|=0x80;
         socket.write(frame);
       }
     });
@@ -49,6 +50,7 @@ function project(plcs) {
   return {
     format:"CommunicationWorkbench", version:1,
     devices:["a","b"].map((id,index)=>({
+      ...(rmw && index===1 ? {bitWriteMode:"rmw"} : {}),
       id, name:"回环设备 "+id, endpoint:plcs[index].endpoint, station:"1",
       protocol:"modbus-tcp", transport:"tcp", order:"ABCD", autoConnect:false
     })),
@@ -116,11 +118,12 @@ async function check(page,plcs) {
   assert.equal(await mapping.count(),0);
   await status.selectOption("n");
   assert.equal(await mapping.count(),1);
-  await dialog.getByLabel("运行对应值").first().fill("7");
+  const stateCodes = [["运行 / 自动对应值","7"],["手动对应值（可选）","1"],["老化对应值（可选）","4"]];
+  for (const [label,code] of stateCodes) await dialog.getByLabel(label).first().fill(code);
   await status.selectOption("");
   assert.equal(await mapping.count(),0);
   await status.selectOption("n");
-  assert.equal(await dialog.getByLabel("运行对应值").first().inputValue(),"7");
+  for (const [label,code] of stateCodes) assert.equal(await dialog.getByLabel(label).first().inputValue(),code);
   await status.selectOption("");
   const start = dialog.getByLabel("启动点位（可选）").first();
   assert.equal(await start.inputValue(),"");
@@ -203,7 +206,8 @@ async function check(page,plcs) {
   await dialog.waitFor({state:"hidden"});
   for(let i=0;i<100 && (plcs[0].writes.length<1 || plcs[1].writes.length<2);i++)await page.waitForTimeout(50);
   assert.deepEqual(plcs[0].writes,[["06001e0001",1]]);
-  assert.deepEqual(plcs[1].writes,[["160000fff70008",0x19],["160000fff70000",0x91]]);
+  assert.deepEqual(plcs[1].writes,rmw ? [["0600000019",0x19],["0600000091",0x91]]
+                                     : [["160000fff70008",0x19],["160000fff70000",0x91]]);
   await page.setViewportSize({width:390,height:844});
   assert.equal(await lineCommands.evaluateAll(buttons=>buttons.every(b=>b.getBoundingClientRect().right<=innerWidth)),true);
   await page.click("#navToggle");
@@ -212,7 +216,7 @@ async function check(page,plcs) {
 }
 
 async function main() {
-  const exe = path.resolve(process.argv[2] || "out/Release/CommunicationWorkbench.exe");
+  const exe = path.resolve(process.argv.slice(2).find(arg=>arg!=="--rmw") || "out/Release/CommunicationWorkbench.exe");
   fs.accessSync(exe);
   const dir = fs.mkdtempSync(path.resolve("build/Testing/browser-"));
   const file = path.join(dir,"isolated.json");
