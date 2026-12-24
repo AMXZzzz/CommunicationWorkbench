@@ -102,6 +102,13 @@ QString validate(const QJsonObject &p)
         if (id.isEmpty() || devices.contains(id) || d.value("name").toString().trimmed().isEmpty()
             || d.value("protocol").toString().isEmpty() || d.value("endpoint").toString().isEmpty())
             return QStringLiteral("设备标识重复，或名称、协议、端点不完整");
+        if (d.contains("bitWriteMode")) {
+            const auto protocol=d.value("protocol").toString();
+            const auto mode=d.value("bitWriteMode").toString();
+            if ((mode!="fc22" && mode!="rmw") ||
+                (protocol!="modbus-tcp" && protocol!="modbus-rtu" && protocol!="modbus-ascii"))
+                return QStringLiteral("设备的寄存器位写入方式无效：")+id;
+        }
         devices.insert(id);
     }
     QSet<QString> keys, rawDevices;

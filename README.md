@@ -35,9 +35,9 @@
 
 | Windows x64 | 适用场景 |
 | --- | --- |
-| [下载安装版 v1.0.36](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.36/CommunicationWorkbench-Setup-1.0.36.exe) | 长期部署，可选开机启动和托盘运行 |
-| [下载便携版 v1.0.36](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.36/CommunicationWorkbench-Windows-x64-1.0.36.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
-| [下载 VS Code 插件 1.6.1](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.36/Workbench.vsix) | 在 VS Code 的「扩展 → 从 VSIX 安装」中选择文件，重新加载窗口 |
+| [下载安装版 v1.0.37](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.37/CommunicationWorkbench-Setup-1.0.37.exe) | 长期部署，可选开机启动和托盘运行 |
+| [下载便携版 v1.0.37](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.37/CommunicationWorkbench-Windows-x64-1.0.37.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
+| [下载 VS Code 插件 1.6.1](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.37/Workbench.vsix) | 在 VS Code 的「扩展 → 从 VSIX 安装」中选择文件，重新加载窗口 |
 | [查看所有版本](https://github.com/AMXZzzz/CommunicationWorkbench/releases) | 查看变更说明、历史安装包和在线更新清单 |
 
 已有客户端可在 **系统设置 → 关于与更新 → 立即检查更新** 中升级。默认更新源为 `github:AMXZzzz/CommunicationWorkbench`。工厂内网可托管安装包和 `latest.json`，将清单中的 `url` 指向同一安装包的内网地址，保留对应的 SHA-256 和文件大小。
@@ -57,6 +57,8 @@
 | 操作员 | 连接设备、读写变量、控制产线、下发参数、确认报警、启停已授权扩展 |
 | 工程师 | 修改配置和系统设置、使用自由协议终端、开发扩展并授权 |
 | 管理员 | 创建账号、分配角色、重置密码和停用账号 |
+
+**忘记密码时**，点击登录窗口的「忘记密码？」，使用该账号预先保存的一次性恢复码设置新密码。保存换发的新码后，用新密码登录。首次创建管理员会生成恢复码，已有账号请先登录，点击 **左下角头像 → 生成恢复码**。没有恢复码时，可请另一位管理员在「账号管理」中重置密码。
 
 **交班时**，从头像菜单退出账号，并在运行中心核对后台任务。退出账号或关闭 VS Code 后，正式运行的扩展仍会继续执行。
 
@@ -92,7 +94,7 @@
 
 正式工程启动成功后，工作台下次打开会自动恢复该版本。操作员只能在运行中心启动工程师已授权的版本。仅保存源文件不会改变现场运行版本，切换运行版本或更改设备、产线绑定后需要重新审核。
 
-**v1.0.36 沿用 SDK 3.0。** 每次启动调用一次 `OnInitialize()` 或 `OnInitializeAsync()`，初始化完成后工程继续运行、接收事件。正常停止时调用 `OnShutdown()` 或 `OnShutdownAsync()` 清理资源。使用 SDK 2.x 的工程请按[生命周期方法对照表](docs/CSharp-Extensions.md#工程生命周期)更新方法名，重新生成并按需授权。
+**v1.0.37 沿用 SDK 3.0。** 每次启动调用一次 `OnInitialize()` 或 `OnInitializeAsync()`，初始化完成后工程继续运行、接收事件。正常停止时调用 `OnShutdown()` 或 `OnShutdownAsync()` 清理资源。使用 SDK 2.x 的工程请按[生命周期方法对照表](docs/CSharp-Extensions.md#工程生命周期)更新方法名，重新生成并按需授权。
 
 Workbench 插件已更新至 1.6.1，内置事件分析器同步使用 SDK 3.0。在 [VS Code 资源管理器](docs/CSharp-Extensions.md#源码编译与运行)里右键 `Collector` 等工程目录即可操作选中的工程，`.csproj` 仍默认隐藏。
 
@@ -261,6 +263,7 @@ CommunicationWorkbench.exe --page mes --theme starry-town    # 启动直达指�
 - [C# 扩展开发与调试](docs/CSharp-Extensions.md)
 - [Qt 串口仿真对比](docs/Qt串口仿真对比.md)
 - [WebMaster 与 Qt 性能实测及原始数据](docs/WebMaster与Qt性能实测.md)
+- [v1.0.37 更新说明](docs/releases/1.0.37.txt)
 - [v1.0.36 更新说明](docs/releases/1.0.36.txt)
 - [v1.0.35 更新说明](docs/releases/1.0.35.txt)
 - [v1.0.34 更新说明](docs/releases/1.0.34.txt)

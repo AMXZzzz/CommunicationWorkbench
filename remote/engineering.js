@@ -94,7 +94,7 @@ function bindField(parent, record, key, label, choices, onChange) {
   return input;
 }
 function stateMapping(parent, mapping) {
-  ["运行对应值", "停止对应值", "报警对应值"].forEach((label, i) =>
+  ["运行 / 自动对应值", "停止 / 待机对应值", "报警对应值", "手动对应值（可选）", "老化对应值（可选）"].forEach((label, i) =>
     bindField(parent, mapping, i, label),
   );
 }

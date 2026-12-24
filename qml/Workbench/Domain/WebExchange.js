@@ -141,6 +141,7 @@ function device(d,profiles) {
     }
     if(d.autoConnect!==undefined)result.autoConnect=d.autoConnect!==false
     if(d.timeoutMs!==undefined)result.timeoutMs=d.timeoutMs
+    if(d.bitWriteMode!==undefined)result.bitWriteMode=d.bitWriteMode
     return result
 }
 function exportDevice(d,profiles) {
@@ -165,12 +166,17 @@ function exportDevice(d,profiles) {
     if(d.slot!==undefined)row.Slot=d.slot
     if(d.autoConnect!==undefined)row.AutoConnect=d.autoConnect
     if(d.timeoutMs!==undefined)row.TimeoutMs=d.timeoutMs
+    if(d.bitWriteMode!==undefined)row.BitWriteMode=d.bitWriteMode
     return row
 }
 const kpiFields=[["output","班次产量"],["target","目标产量"],["yield","良率"],["cycle","节拍"]]
 const alarmOperators=["bitSet","bitClear","==","!=","<",">","on","off","<=",">="]
 function exportLines(lines) {
-    function mapping(values){return {Run:values?.[0]??"1",Stop:values?.[1]??"0",Alarm:values?.[2]??"2"}}
+    function mapping(values){
+        const result={Run:values?.[0]??"1",Stop:values?.[1]??"0",Alarm:values?.[2]??"2"}
+        if(values?.length>3){result.Manual=values[3]??"";result.Aging=values[4]??""}
+        return result
+    }
     function alarm(rule){
         const op=alarmOperators.indexOf(rule.op)
         if(op<0)throw Error("报警条件无法导出："+(rule.name||rule.id))

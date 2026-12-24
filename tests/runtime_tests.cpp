@@ -651,6 +651,138 @@ private slots:
         QVERIFY(Modbus::describeAddress("2:40001").value("warning").toBool());
         QCOMPARE(Modbus::describeAddress("holding: 17").value("text").toString(),"保持寄存器，区内偏移 17。");
     }
+    void guardedRegisterBitWrites()
+    {
+        Modbus::Request request;
+        QVariantMap bit{{"kind","Bool"},{"address","400031.3"},{"access","RW"}};
+        QString value;
+        bool more=false;
+        auto reply=[&](const char *hex){return Modbus::advance(request,QByteArray::fromHex(hex),value,more);};
+        QCOMPARE(Modbus::prepare(bit,"CDAB",true,"1",request,true),QString());
+        QCOMPARE(request.pdu.toHex(),"03001e0001");
+        QCOMPARE(reply("03028011"),QString());
+        QVERIFY(more);
+        QCOMPARE(request.pdu.toHex(),"03001e0001");
+        QVERIFY(reply("03028010").contains("冲突"));
+        QVERIFY(!more);
+        for(const auto malformed:{"8301","030100","0304aabbccdd","06001e0011"}){
+            QCOMPARE(Modbus::prepare(bit,"CDAB",true,"1",request,true),QString());
+            QVERIFY(!reply(malformed).isEmpty());
+            QVERIFY(!more);
+        }
+        QCOMPARE(Modbus::prepare(bit,"DCBA",true,"1",request,true),QString());
+        QCOMPARE(reply("03028011"),QString());
+        QCOMPARE(reply("03028011"),QString());
+        QVERIFY(more);
+        QCOMPARE(request.pdu.toHex(),"06001e8019");
+        QVERIFY(!reply("06001e0019").isEmpty());
+        QVERIFY(!more);
+        bit["access"]="WO";
+        QVERIFY(!Modbus::prepare(bit,"CDAB",true,"1",request,true).isEmpty());
+        bit["access"]="RO";
+        QVERIFY(!Modbus::prepare(bit,"CDAB",true,"1",request,true).isEmpty());
+        QCOMPARE(Modbus::prepare(bit,"CDAB",false,{},request,true),QString());
+        QCOMPARE(reply("03020008"),QString());
+        QCOMPARE(value,"ON");
+        QVERIFY(!more);
+        bit["access"]="RW";
+        QCOMPARE(Modbus::prepare(bit,"CDAB",true,"1",request),QString());
+        QCOMPARE(request.pdu.toHex(),"16001efff70008");
+        QVERIFY(reply("9601").contains("FC22"));
+        QVERIFY(!more);
+        bit["address"]="000001";
+        QCOMPARE(Modbus::prepare(bit,"CDAB",true,"1",request,true),QString());
+        QCOMPARE(request.pdu.toHex(),"050000ff00");
+        bit["kind"]="UInt16";
+        bit["address"]="432487";
+        QCOMPARE(Modbus::prepare(bit,"CDAB",true,"1",request,true),QString());
+        QCOMPARE(request.pdu.toHex(),"067ee60001");
+    }
+    void guardedBitQueueAndPulse()
+    {
+        FieldService service;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QSignalSpy states(&service,&FieldService::deviceStateChanged);
+        QSignalSpy results(&service,&FieldService::variableResult);
+        QSignalSpy notices(&service,&FieldService::pulseNotice);
+        service.connectDevice("d",{{"protocol","modbus-tcp"},{"order","CDAB"},{"bitWriteMode","rmw"},
+            {"endpoint",QString("127.0.0.1:%1").arg(server.serverPort())},{"minIoIntervalMs",8},{"autoReconnect",false}});
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto peer=server.nextPendingConnection();
+        QTRY_VERIFY(!states.isEmpty() && states.last()[1].toString()=="online");
+        // Each request below has a five-byte PDU. A fresh transaction is mandatory
+        // even for the second FC03. Replies on the preceding transaction are stale.
+        int transaction=0;
+        auto frame=[&](const char *expected,const char *response){
+            QTRY_VERIFY_WITH_TIMEOUT(peer->bytesAvailable()>=12,1800);
+            const auto packet=peer->read(12);
+            QCOMPARE(packet,Modbus::adu("modbus-tcp",++transaction,1,QByteArray::fromHex(expected)));
+            if(response){
+                peer->write(Modbus::adu("modbus-tcp",transaction,1,QByteArray::fromHex(response)));
+                peer->flush();
+            }
+        };
+        const auto read="03001e0001";
+        const QVariantMap reset{{"kind","Bool"},{"address","400031.3"},{"access","RW"}};
+        auto stop=reset;
+        stop["address"]="400031.2";
+        service.writeVariable("d","reset",reset,"1");
+        service.writeVariable("d","stop",stop,"1");
+        frame(read,"03020011");
+        peer->write(Modbus::adu("modbus-tcp",transaction,1,QByteArray::fromHex("0302ffff")));
+        frame(read,"03020011");
+        frame("06001e0019","06001e0019");
+        frame(read,"03020019");
+        frame(read,"03020019");
+        frame("06001e001d","06001e001d");
+        QTRY_COMPARE(results.size(),2);
+        QCOMPARE(results[0][1].toString(),"reset");
+        QCOMPARE(results[1][1].toString(),"stop");
+        for(const auto &r:results){QCOMPARE(r[2].toString(),"write");QCOMPARE(r[3].toString(),"ON");QVERIFY(r[4].toString().isEmpty());}
+        // The PLC cleared the start bit between assertion and pulse expiry.
+        service.pulseVariable("d","p",reset,"1",40);
+        frame(read,"03020011");
+        frame(read,"03020011");
+        frame("06001e0019","06001e0019");
+        frame(read,"03020018");
+        frame(read,"03020018");
+        frame("06001e0010","06001e0010");
+        QTRY_COMPARE(results.size(),3);
+        QVERIFY(results.last()[4].toString().isEmpty());
+        // A self-cleared pulse must never cause a redundant whole-word write.
+        service.pulseVariable("d","selfclear",reset,"1",40);
+        frame(read,"03020011");
+        frame(read,"03020011");
+        frame("06001e0019","06001e0019");
+        frame(read,"03020010");
+        frame(read,"03020010");
+        QTRY_COMPARE(results.size(),4);
+        QVERIFY(results.last()[4].toString().isEmpty());
+        service.pulseVariable("d","occupied",reset,"1",40);
+        frame(read,"03020018");
+        frame(read,"03020018");
+        QTRY_COMPARE(results.size(),5);
+        QVERIFY(results.last()[4].toString().contains("冲突"));
+        service.pulseVariable("d","competing",reset,"1",40);
+        frame(read,"03020011");
+        frame(read,"03020011");
+        frame("06001e0019","06001e0019");
+        frame(read,"03020019");
+        frame(read,"03020018");
+        QTRY_COMPARE(results.size(),6);
+        QVERIFY(results.last()[4].toString().contains("冲突"));
+        QCOMPARE(notices.size(),3);
+        QTest::qWait(275);
+        QCOMPARE(peer->bytesAvailable(),0);
+        service.writeVariable("d","disconnect",reset,"1");
+        frame(read,"03020000");
+        frame(read,nullptr);
+        peer->abort();
+        QTRY_COMPARE(results.size(),7);
+        QVERIFY(!results.last()[4].toString().isEmpty());
+        QCOMPARE(results.last()[2].toString(),"write");
+    }
     void holdingRegisterBits()
     {
         QCOMPARE(Modbus::describeAddress("400031.0").value("registerBit",-1).toInt(),0);

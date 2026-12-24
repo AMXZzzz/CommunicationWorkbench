@@ -58,7 +58,8 @@ Flickable {
                 readonly property string stationName:Observations.stationName(track.monitor.catalog,modelData) || device?.name || ""
                 readonly property string operatingState:track.states[index] || "unknown"
                 readonly property color stateInk:track.monitor.stateColor(operatingState)
-                readonly property string code:({run:"运行中",stop:"已停止",alarm:"报警",offline:"离线",unknown:modelData.bindings?.state?"状态未知":"在线"})[operatingState]
+                readonly property string code:Observations.stationMode(track.monitor.catalog,track.line,modelData,track.monitor.sampleAt,operatingState)
+                    || ({run:"运行中",stop:"已停止",alarm:"报警",offline:"离线",unknown:modelData.bindings?.state?"状态未知":"在线"})[operatingState]
                 readonly property var commands:Object.keys(track.monitor.workflow.labels).filter(key=>!!modelData.bindings?.[key])
                 readonly property string hint:Observations.stationHint(track.monitor.catalog,track.line,modelData,track.monitor.sampleAt)
                 readonly property var metrics: {

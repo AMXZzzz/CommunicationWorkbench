@@ -74,7 +74,7 @@ QVariantMap describeAddress(const QString &input)
         const QString reason=stationPrefix.match(raw).hasMatch() ? "站号请在设备管理填写，每个从站选择独立设备。" : "使用 0/1/3/4 区标准编号或 holding:0 等区内偏移。";
         return {{"text","地址被拒绝："+reason},{"warning",true}};
     }
-    if(bit>=0) return {{"text",QString("保持寄存器，区内偏移 %1，位 %2（Bool）。写入需设备支持 FC22 掩码写，只改变这一位。").arg(offset).arg(bit)},
+    if(bit>=0) return {{"text",QString("保持寄存器，区内偏移 %1，位 %2（Bool）。默认 FC22 掩码写，可在设备属性中选择读改写。").arg(offset).arg(bit)},
                        {"registerBit",bit}};
     static const QStringList names{"","线圈","离散输入","保持寄存器","输入寄存器"};
     QString text=QString("%1，区内偏移 %2。").arg(names[function]).arg(offset);
@@ -83,7 +83,8 @@ QVariantMap describeAddress(const QString &input)
     return {{"text",text},{"warning",ambiguous}};
 }
 
-QString prepare(const QVariantMap &row, const QString &order, bool write, const QString &input, Request &r)
+QString prepare(const QVariantMap &row, const QString &order, bool write, const QString &input, Request &r,
+                bool readModifyWrite)
 {
     int fn, offset, bit;
     if (!address(row.value("address").toString(), fn, offset, bit)) return "无效的 Modbus 地址";
@@ -110,6 +111,15 @@ QString prepare(const QVariantMap &row, const QString &order, bool write, const 
     if (!error.isEmpty()) return error;
     r.writtenValue = Values::format(r, data);
     if (r.registerMask) {
+        if (readModifyWrite) {
+            if (access == "WO") return "寄存器位读改写需要可读写的变量";
+            r.bitStep = Request::BitStep::Sample;
+            r.write = false;
+            r.pdu.append(char(3));
+            appendWord(r.pdu,offset);
+            appendWord(r.pdu,1);
+            return {};
+        }
         // FC22 preserves all other bits at the slave, including changes from other writers.
         r.pdu.append(char(MaskWriteRegister));
         appendWord(r.pdu, offset);
@@ -146,6 +156,33 @@ QString decode(const Request &r, const QByteArray &pdu, QString &value)
         else
             value = r.bit ? (quint8(pdu[2]) & 1 ? "ON" : "OFF") : Values::format(r, pdu.mid(2));
     }
+    return {};
+}
+QString advance(Request &r, const QByteArray &pdu, QString &value, bool &more)
+{
+    using Step = Request::BitStep;
+    more = false;
+    const auto error = decode(r,pdu,value);
+    if (r.bitStep == Step::None || r.bitStep == Step::Commit) return error;
+    if (!error.isEmpty()) return "读改写预读失败，未写入：" + error;
+
+    // Decode validated the FC03 response, including its exact byte count.
+    const quint16 current = qFromBigEndian<quint16>(pdu.constData()+2);
+    if (r.bitStep == Step::Sample) {
+        r.sample = current;
+        r.bitStep = Step::Compare;
+    } else {
+        if (current != r.sample) return "读改写冲突，寄存器在两次读取间发生变化，未写入";
+        // A PLC can clear a pulse itself. Do not rewrite the word in that case.
+        if (value == r.writtenValue) return {};
+        const quint16 updated = r.writtenValue == "ON" ? current | r.registerMask : current & ~r.registerMask;
+        r.pdu[0] = char(6);
+        r.pdu.truncate(3);
+        appendWord(r.pdu,updated);
+        r.write = true;
+        r.bitStep = Step::Commit;
+    }
+    more = true;
     return {};
 }
 quint16 crc16(QByteArrayView data)

@@ -85,7 +85,14 @@ ApplicationWindow {
     }
     AccountLogin {
         id:loginDialog;objectName:"loginDialog";theme:t;access:accessGate
-        onAuthenticated:forStudio=>{if(forStudio)win.openStudio()}
+        property list<string> remindedAdmins:[]
+        onAuthenticated:forStudio=>{
+            if (access.administrator && !access.hasRecoveryCode && !remindedAdmins.includes(access.user)) {
+                remindedAdmins.push(access.user)
+                win.displayNotice("尚未设置恢复码。请点击左下角头像 → 生成恢复码，保存后可自助重置密码。","INF","账号")
+            }
+            if(forStudio)win.openStudio()
+        }
     }
     AccountPanel {
         id:accountPanel;objectName:"accountPanel";theme:t;access:accessGate

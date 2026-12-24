@@ -30,6 +30,7 @@ Item {
     }
     property var serialPorts: []
     readonly property string editingProtocol: protocolPicker.currentText
+    readonly property bool modbusEditor:["modbus-tcp","modbus-rtu","modbus-ascii"].includes(editingProtocol)
     readonly property var editingMedia:profile.modes||["tcp"]
     property string originalEndpoint: ""
     readonly property bool serialEditor: editingMedia.length === 1 ? editingMedia[0] === "serial"
@@ -120,6 +121,7 @@ Item {
         rackField.text=String(d.rack ?? 0); slotField.text=String(d.slot ?? profile.slot ?? 0)
         stationField.text=String(d.station ?? "1")
         orderField.currentIndex=orderField.model.indexOf(String(d.order || defaultByteOrder(d.protocol)).toUpperCase())
+        bitMode.currentIndex=d.bitWriteMode==="rmw"?1:0
         timeoutField.text=String(d.timeoutMs ?? 2000)
         autoLink.checked=d.autoConnect!==false
         intervalField.text=d.minIoIntervalMs===undefined?"":String(d.minIoIntervalMs)
@@ -157,6 +159,7 @@ Item {
                     const record={id:d.id,name:d.name,endpoint:d.endpoint,protocol:d.protocol,station:String(d.station ?? "—"),order:String(d.order ?? defaultByteOrder(d.protocol)).toUpperCase(),online:false,state:"未连接"}
                     if(!orderField.model.includes(record.order)) throw Error("字节序应为 ABCD、BADC、CDAB 或 DCBA")
                     if(!protocols.includes(record.protocol)) throw Error("不支持的协议：" + record.protocol)
+                    if(d.bitWriteMode!==undefined)record.bitWriteMode=d.bitWriteMode
                     if(d.autoConnect!==undefined)record.autoConnect=d.autoConnect!==false
                     if(d.minIoIntervalMs!==undefined) {
                         const interval=Number(d.minIoIntervalMs)
@@ -198,6 +201,8 @@ Item {
             if(!rawEditor && orderField.currentIndex<0){problem="请选择设备字节序";return}
             item.station=rawEditor ? item.station ?? "—" : stationField.text.trim() || "—"
             item.order=rawEditor ? item.order || "ABCD" : orderField.currentText
+            if(modbusEditor && bitMode.currentIndex===1)item.bitWriteMode="rmw"
+            else delete item.bitWriteMode
             if(timeoutField.text.trim() && !timeoutField.acceptableInput){problem="超时应为 100–60000 毫秒";return}
             const ms=Number(timeoutField.text.trim() || 2000)
             if(ms===2000) delete item.timeoutMs; else item.timeoutMs=ms
@@ -404,6 +409,7 @@ Item {
                     WorkbenchComboBox { theme:page.theme;id:protocolPicker;objectName:"devProtocol";Layout.fillWidth:true;model:page.protocols;Accessible.name:"通讯协议"
                         onActivated:{
                             transportPicker.currentIndex=0
+                            bitMode.currentIndex=0
                             orderField.currentIndex=orderField.model.indexOf(page.defaultByteOrder(currentText))
                             if(page.profile.slot>=0){rackField.text="0";slotField.text=String(page.profile.slot)}
                             if(page.editingMedia.includes("serial"))
@@ -452,6 +458,17 @@ Item {
                     Small {visible:!page.rawEditor;text:"字节序"} WorkbenchComboBox { theme:page.theme;id:orderField;objectName:"devByteOrder";visible:!page.rawEditor;model:["ABCD","BADC","CDAB","DCBA"];Layout.fillWidth:true;Accessible.name:"字节序"}
                     Small {visible:suggestOrder.visible;text:"协议建议"}
                     Action {id:suggestOrder;visible:!page.rawEditor && orderField.currentText!==page.defaultByteOrder(page.editingProtocol);text:"采用 "+page.defaultByteOrder(page.editingProtocol);onClicked:orderField.currentIndex=orderField.model.indexOf(page.defaultByteOrder(page.editingProtocol))}
+                    Small {visible:page.modbusEditor;text:"寄存器位写入"}
+                    WorkbenchComboBox {
+                        id:bitMode;objectName:"devBitWriteMode";theme:page.theme;Layout.fillWidth:true
+                        visible:page.modbusEditor;Accessible.name:"寄存器位写入方式"
+                        model:["FC22 掩码写（默认）","FC03 + FC06 读改写"]
+                    }
+                    Small {
+                        objectName:"devBitWriteWarning";visible:page.modbusEditor && bitMode.currentIndex===1
+                        Layout.columnSpan:2;Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone
+                        text:"仅用于可读写的保持寄存器位。写前两次读值不同会取消。读写分两步，请勿与其他上位机同时写同一命令字。"
+                    }
                     Small {text:"超时 (ms)"} Field {id:timeoutField;objectName:"devTimeout";Layout.fillWidth:true;placeholderText:"2000";Accessible.name:"超时毫秒";validator:IntValidator{bottom:100;top:60000}}
                     Small {text:"最小 I/O 间隔 (ms)"} Field {id:intervalField;objectName:"devMinInterval";Layout.fillWidth:true;placeholderText:"默认：串口 15，TCP 0";Accessible.name:"最小 I/O 间隔毫秒";validator:IntValidator{bottom:0;top:2147483647}}
                     Small {visible:rackField.visible;text:"机架 / 槽位"}

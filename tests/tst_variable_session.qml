@@ -6,6 +6,8 @@ import Workbench.Theme
 import Workbench.Domain
 import Workbench.Devices
 import Workbench.Variables
+import "../qml/Workbench/Domain/WebExchange.js" as Exchange
+import "../qml/Workbench/Domain/BindingCatalog.js" as Bindings
 
 TestCase {
     id: test
@@ -415,6 +417,40 @@ TestCase {
         tryCompare(transport.calls,"length",1)
         compare(transport.calls[0].type,"write");compare(transport.calls[0].addr,"40001");compare(transport.calls[0].value,"42")
         acknowledge(0,"42")
+    }
+    function test_bit_write_mode_is_per_device_and_survives_transfer(){
+        const win=createTemporaryObject(fieldWindow,test,{width:1100,height:800})
+        const cards=findChild(win,"cards")
+        cards.protocols=["modbus-tcp","raw-tcp"]
+        cards.devices=[Object.assign({},routes[0],{name:"一号",station:"1"}),
+                       Object.assign({},routes[0],{id:"two",name:"二号",endpoint:"localhost:1503",station:"1"})]
+        cards.commitRecords=function(records){cards.devices=records;return ""}
+        const before=Bindings.routeSignature(cards.devices[1])
+        cards.edit(1)
+        const dialog=findChild(cards,"devDialog")
+        tryCompare(dialog,"opened",true)
+        const mode=findChild(dialog.contentItem,"devBitWriteMode")
+        const warning=findChild(dialog.contentItem,"devBitWriteWarning")
+        compare(mode.currentIndex,0)
+        verify(!warning.visible)
+        mode.currentIndex=1
+        verify(warning.visible)
+        cards.save()
+        tryCompare(dialog,"visible",false)
+        compare(cards.devices[1].bitWriteMode,"rmw")
+        verify(Bindings.routeSignature(cards.devices[1])!==before)
+        verify(!cards.devices[0].bitWriteMode)
+        const row=Exchange.exportDevice(cards.devices[1],{})
+        compare(row.BitWriteMode,"rmw")
+        compare(Exchange.device(Exchange.fields(row),{}).bitWriteMode,"rmw")
+        cards.edit(1)
+        tryCompare(dialog,"opened",true)
+        compare(mode.currentIndex,1)
+        mode.currentIndex=0
+        cards.save()
+        tryCompare(dialog,"visible",false)
+        verify(!cards.devices[1].bitWriteMode)
+        compare(Bindings.routeSignature(cards.devices[1]),before)
     }
     function test_remote_change_invalidates_desktop_device_and_variable_drafts(){
         const win=createTemporaryObject(fieldWindow,test)

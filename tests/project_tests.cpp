@@ -301,7 +301,7 @@ private slots:
         AccountSession auth(file);
         QSignalSpy done(&auth,&AccountSession::result);
         auto result=[&]() -> QString {
-            if(done.isEmpty()&&!done.wait(6000))return "timeout";
+            if(done.isEmpty()&&!done.wait(15000))return "timeout";
             return done.takeFirst().first().toString();
         };
         QVERIFY(!auth.configured());
@@ -392,6 +392,161 @@ private slots:
         QVERIFY(f.open(QIODevice::WriteOnly));f.write("broken");f.close();
         AccountSession broken(file);
         QVERIFY(broken.configured() && !broken.problem().isEmpty());
+    }
+    void passwordRecovery() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto file=dir.filePath("accounts.json");
+        AccountSession session(file);
+        QSignalSpy done(&session,&AccountSession::result);
+        QSignalSpy issued(&session,&AccountSession::recoveryCodeIssued);
+        QSignalSpy audit(&session,&AccountSession::audit);
+        auto result=[&]() -> QString {
+            if(done.isEmpty()&&!done.wait(15000))return "timeout";
+            return done.takeFirst().first().toString();
+        };
+        auto takeCode=[&]{return issued.isEmpty()?QString():issued.takeFirst().first().toString();};
+        auto read=[&]{
+            QFile f(file);
+            return f.open(QIODevice::ReadOnly)?f.readAll():QByteArray{};
+        };
+        session.recoverPassword("Admin","unknown","replacement");
+        QCOMPARE(result(),QString("当前账号无权执行此操作"));
+        QVERIFY(!QFile::exists(file));
+        session.setup("Admin","local-old-password");
+        QCOMPARE(result(),QString());
+        const auto first=takeCode();
+        QCOMPARE(first.size(),39);
+        QVERIFY(session.hasRecoveryCode());
+        QVERIFY(!session.accounts().first().toMap().contains("recovery"));
+        session.recoverPassword("Admin",first,"new-password");
+        QCOMPARE(result(),QString("当前账号无权执行此操作"));
+        session.generateRecoveryCode("wrong");
+        QCOMPARE(result(),QString("当前密码不正确"));
+        QVERIFY(issued.isEmpty());
+        session.generateRecoveryCode("local-old-password");
+        QCOMPARE(result(),QString());
+        const auto code=takeCode();
+        QVERIFY(code.size()==39 && code!=first);
+        session.saveAccount("Line1","操作员","test-line-pass",true,true);
+        QCOMPARE(result(),QString());
+        QVERIFY(issued.isEmpty());
+        QCOMPARE(session.updateAvatar("test-png"),QString());
+        const auto avatar=session.avatar();
+        session.logout();
+        QVERIFY(!session.hasRecoveryCode());
+        session.generateRecoveryCode("local-old-password");
+        QCOMPARE(result(),QString("当前账号无权执行此操作"));
+        const auto before=read();
+        QVERIFY(!before.isEmpty());
+        QVERIFY(!before.contains(code.toUtf8()));
+        QVERIFY(!before.contains(QString(code).remove('-').toUtf8()));
+        const QString invalid="账号或恢复码无效，或账号已停用";
+        session.recoverPassword("Admin",first,"new-password");
+        QCOMPARE(result(),invalid);
+        session.recoverPassword("Line1",code,"new-password");
+        QCOMPARE(result(),invalid);
+        session.recoverPassword("not-found",code,"new-password");
+        QCOMPARE(result(),invalid);
+        session.recoverPassword("admin",code,"short");
+        QCOMPARE(result(),QString("新密码至少 8 个字符"));
+        QCOMPARE(read(),before);
+        QVERIFY(issued.isEmpty());
+        // A failed commit must not consume the code or display a replacement.
+        const auto saved=dir.filePath("saved.json");
+        QVERIFY(QFile::rename(file,saved));
+        QVERIFY(QDir().mkdir(file));
+        session.recoverPassword("admin",code,"not-persisted");
+        QCOMPARE(result(),QString("账号保存失败，请检查本机目录权限"));
+        QVERIFY(issued.isEmpty());
+        QVERIFY(session.user().isEmpty());
+        QVERIFY(QDir().rmdir(file));
+        QVERIFY(QFile::rename(saved,file));
+        QCOMPARE(read(),before);
+        session.recoverPassword("admin",code.toLower().replace('-',' '),"new-password");
+        QCOMPARE(result(),QString());
+        const auto next=takeCode();
+        QVERIFY(next.size()==39 && next!=code);
+        QVERIFY(session.user().isEmpty() && !session.canOperate());
+        QCOMPARE(session.recentUsers(),QStringList{"Admin"});
+        QVERIFY(!read().contains("new-password"));
+        for(const auto &entry:audit){
+            const auto line=entry[1].toString();
+            QVERIFY(!line.contains(first) && !line.contains(code) && !line.contains(next));
+            QVERIFY(!line.contains("new-password"));
+        }
+        AccountSession restarted(file);
+        QSignalSpy ready(&restarted,&AccountSession::result);
+        QSignalSpy fresh(&restarted,&AccountSession::recoveryCodeIssued);
+        restarted.recoverPassword("Admin",code,"another-pass");
+        QVERIFY(ready.wait(12000));
+        QCOMPARE(ready.takeFirst().first().toString(),invalid);
+        restarted.login("admin","local-old-password");
+        QVERIFY(ready.wait(12000));
+        QVERIFY(!ready.takeFirst().first().toString().isEmpty());
+        restarted.login("admin","new-password");
+        QVERIFY(ready.wait(12000));
+        QCOMPARE(ready.takeFirst().first().toString(),QString());
+        QVERIFY(restarted.administrator());
+        QCOMPARE(restarted.avatar(),avatar);
+        QCOMPARE(restarted.accounts().size(),2);
+        restarted.changePassword("new-password","final-password");
+        QVERIFY(ready.wait(15000));
+        QCOMPARE(ready.takeFirst().first().toString(),QString());
+        QCOMPARE(fresh.size(),1);
+        restarted.logout();
+        restarted.recoverPassword("Admin",next,"another-pass");
+        QVERIFY(ready.wait(12000));
+        QCOMPARE(ready.takeFirst().first().toString(),invalid);
+    }
+    void recoveryInvalidation() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto file=dir.filePath("accounts.json");
+        AccountSession auth(file);
+        QSignalSpy done(&auth,&AccountSession::result);
+        QSignalSpy issued(&auth,&AccountSession::recoveryCodeIssued);
+        auto result=[&]() -> QString {
+            if(done.isEmpty()&&!done.wait(15000))return "timeout";
+            return done.takeFirst().first().toString();
+        };
+        auth.setup("owner","test-owner-pass");
+        QCOMPARE(result(),QString());
+        issued.clear();
+        auth.saveAccount("worker","员工","local-pass",true,true);
+        QCOMPARE(result(),QString());
+        auth.logout();
+        const QString invalid="账号或恢复码无效，或账号已停用";
+        for(int i=0;i<3;++i){
+            auth.login("worker","local-pass");
+            QCOMPARE(result(),QString());
+            QVERIFY(!auth.hasRecoveryCode());
+            auth.generateRecoveryCode("local-pass");
+            QCOMPARE(result(),QString());
+            QCOMPARE(issued.size(),1);
+            const auto code=issued.takeFirst().first().toString();
+            auth.logout();
+            auth.login("owner","test-owner-pass");
+            QCOMPARE(result(),QString());
+            auth.saveAccount("worker",i==2?"工程师":"员工",i==0?"local-pass":"",i!=1,false);
+            QCOMPARE(result(),QString());
+            if(i==1){
+                auth.saveAccount("worker","员工","",true,false);
+                QCOMPARE(result(),QString());
+            }
+            QVERIFY(issued.isEmpty());
+            auth.logout();
+            auth.recoverPassword("worker",code,"new-worker-pass");
+            QCOMPARE(result(),invalid);
+        }
+        for(int i=0;i<4;++i){
+            auth.recoverPassword("owner","incorrect","new-owner-pass");
+            QCOMPARE(result(),i==3?QString("连续验证失败，请 30 秒后重试"):invalid);
+        }
+        auth.login("owner","test-owner-pass");
+        QCOMPARE(result(),QString("尝试次数过多，请稍后再试"));
+        auth.recoverPassword("owner","incorrect","new-owner-pass");
+        QCOMPARE(result(),QString("尝试次数过多，请稍后再试"));
     }
     void actionLog() {
         QTemporaryDir dir;

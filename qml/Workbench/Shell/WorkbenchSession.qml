@@ -132,7 +132,7 @@ QtObject {
             const d=deviceConfig(record), old=oldById.get(d.id)
             oldById.delete(d.id)
             if(old && (old.autoConnect!==false)===(d.autoConnect!==false) &&
-                ["endpoint","protocol","transport","order","station","rack","slot","timeoutMs","minIoIntervalMs","autoReconnect","reconnectMs"].every(k=>old[k]===d[k]))
+                ["endpoint","protocol","transport","order","station","rack","slot","timeoutMs","minIoIntervalMs","bitWriteMode","autoReconnect","reconnectMs"].every(k=>old[k]===d[k]))
                 return Object.assign(d,{online:old.online,state:old.state,lastError:old.lastError||""})
             if(old)close.push(old.id)
             if(d.autoConnect!==false)reconnect.push(d)

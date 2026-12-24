@@ -17,9 +17,15 @@ struct Request : Values::Format {
     bool write = false;
     bool bit = false; // Coil or discrete input
     quint16 registerMask = 0; // One bit of a holding register, zero for a whole value
+    enum class BitStep { None, Sample, Compare, Commit };
+    BitStep bitStep = BitStep::None;
+    quint16 sample = 0;
 };
-QString prepare(const QVariantMap &row, const QString &order, bool write, const QString &input, Request &request);
+QString prepare(const QVariantMap &row, const QString &order, bool write, const QString &input, Request &request,
+                bool readModifyWrite = false);
 QString decode(const Request &request, const QByteArray &pdu, QString &value);
+// Consumes one reply. More frames belong to the same queued operation.
+QString advance(Request &request, const QByteArray &pdu, QString &value, bool &more);
 QByteArray adu(const QString &protocol, quint16 transaction, quint8 station, const QByteArray &pdu);
 quint16 crc16(QByteArrayView data);
 QByteArray takeSerialResponse(const QString &protocol, quint8 station, quint8 function, QByteArray &buffer);

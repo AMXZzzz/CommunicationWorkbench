@@ -15,6 +15,7 @@ ColumnLayout {
     readonly property var stateStations:ln.stations.filter(s=>!!s.bindings?.state)
     readonly property int inheritedCount:stateStations.filter(s=>s.useLineMapping!==false).length
     readonly property bool showMapping:st?!!st.bindings.state:!!ln.stateKey || inheritedCount>0
+    readonly property var stateCodes:(st && !st.useLineMapping?st.mapping:ln.mapping) || []
     readonly property string aggregateLabel:stateStations.length?"由 "+stateStations.length+" 个工站汇总":"不采集"
     readonly property bool paired: !st && showMapping && width >= 760
     spacing: 14
@@ -131,7 +132,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 14
                 Repeater {
-                    model: ["运行","停止","报警"]
+                    model: pane.stateCodes.length>3?["自动","待机","报警"]:["运行","停止","报警"]
                     GridLayout {
                         id: map
                         required property int index
@@ -145,10 +146,36 @@ ColumnLayout {
                         Field{
                             objectName:"stateMappingValue"+map.index;Accessible.name:map.modelData+"对应值"
                             readOnly:!!pane.st&&pane.st.useLineMapping
-                            text:String((pane.st&&!pane.st.useLineMapping?pane.st.mapping:pane.ln.mapping)?.[map.index]??"")
+                            text:String(pane.stateCodes[map.index]??"")
                             onTextEdited:pane.page.alterOwner(o=>o.mapping[map.index]=text)
                         }
                     }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth:true
+                visible:pane.stateCodes.length>3 || !pane.st || !pane.st.useLineMapping
+                Repeater {
+                    model:pane.stateCodes.length>3?["手动","老化"]:[]
+                    RowLayout {
+                        id:extra
+                        required property int index
+                        required property string modelData
+                        Layout.fillWidth:true
+                        Txt {text:extra.modelData}
+                        Field {
+                            objectName:"stateMappingValue"+(extra.index+3)
+                            Accessible.name:extra.modelData+"对应值"
+                            readOnly:!!pane.st && pane.st.useLineMapping
+                            text:String(pane.stateCodes[extra.index+3]??"")
+                            onTextEdited:pane.page.alterOwner(o=>o.mapping[extra.index+3]=text)
+                        }
+                    }
+                }
+                Btn {
+                    visible:!pane.st || !pane.st.useLineMapping
+                    text:pane.stateCodes.length>3?"移除扩展状态":"＋ 手动 / 老化"
+                    onClicked:pane.page.alterOwner(o=>o.mapping=o.mapping.length>3?o.mapping.slice(0,3):o.mapping.concat(["",""]))
                 }
             }
         }

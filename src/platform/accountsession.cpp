@@ -22,16 +22,44 @@ QByteArray derive(const QString &password,const QByteArray &salt)
 {
     return QPasswordDigestor::deriveKeyPbkdf2(QCryptographicHash::Sha256,password.toUtf8(),salt,600000,32);
 }
+QByteArray randomBytes()
+{
+    QByteArray bytes(16,Qt::Uninitialized);
+    for(auto &byte:bytes)byte=char(QRandomGenerator::system()->generate() & 255);
+    return bytes;
+}
+bool setSecret(QJsonObject &row,const QString &secret)
+{
+    const auto salt=randomBytes();
+    const auto digest=derive(secret,salt);
+    if(digest.size()!=32)return false;
+    row["salt"]=QString::fromLatin1(salt.toBase64());
+    row["hash"]=QString::fromLatin1(digest.toBase64());
+    return true;
+}
+bool hasVerifier(const QJsonObject &row)
+{
+    return QByteArray::fromBase64(row["salt"].toString().toLatin1()).size()==16
+        && QByteArray::fromBase64(row["hash"].toString().toLatin1()).size()==32;
+}
 bool matches(const QString &password,const QJsonObject &row)
 {
     const auto expected=QByteArray::fromBase64(row["hash"].toString().toLatin1());
-    const auto actual=derive(password,QByteArray::fromBase64(row["salt"].toString().toLatin1()));
-    if (expected.size()!=32 || actual.size()!=32) return false;
+    const auto salt=QByteArray::fromBase64(row["salt"].toString().toLatin1());
+    // Do the same work for an unknown user or an account without a recovery code.
+    const auto actual=derive(password,salt.size()==16 ? salt : QByteArray(16, '\0'));
+    if (salt.size()!=16 || expected.size()!=32 || actual.size()!=32) return false;
     int diff=0;
     for(int i=0;i<32;++i) diff |= actual[i]^expected[i];
     return diff==0;
 }
-struct Result {QString error; QJsonObject row; bool failedLogin=false;};
+QString normalizedCode(QString code)
+{
+    code.remove('-');
+    code.remove(' ');
+    return code.trimmed().toUpper();
+}
+struct Result {QString error; QJsonObject row; bool failedLogin=false; QString recoveryCode;};
 }
 
 AccountSession::AccountSession(QObject *parent)
@@ -51,8 +79,7 @@ AccountSession::AccountSession(const QString &path,QObject *parent) : QObject(pa
         if(row["role"]=="查看员")row["role"]=roles.first();
         const auto name=row["name"].toString();
         if(!validName(name) || indexOf(name)>=0 || !roles.contains(row["role"].toString())
-           || !row["enabled"].isBool() || QByteArray::fromBase64(row["salt"].toString().toLatin1()).size()!=16
-           || QByteArray::fromBase64(row["hash"].toString().toLatin1()).size()!=32) return;
+           || !row["enabled"].isBool() || !hasVerifier(row)) return;
         m_rows.append(row);
         if(row["role"]=="管理员" && row["enabled"].toBool())hasAdmin=true;
     }
@@ -63,6 +90,12 @@ AccountSession::AccountSession(const QString &path,QObject *parent) : QObject(pa
 }
 
 QStringList AccountSession::roleNames() const { return roles; }
+
+bool AccountSession::hasRecoveryCode() const
+{
+    const int index=indexOf(m_user);
+    return index>=0 && hasVerifier(m_rows.at(index).toObject()["recovery"].toObject());
+}
 
 QStringList AccountSession::recentUsers() const
 {
@@ -168,6 +201,11 @@ void AccountSession::logout()
 void AccountSession::setup(QString name,QString password){submit("创建管理员",name,password,"管理员");}
 void AccountSession::login(QString name,QString password){submit("登录",name,password);}
 void AccountSession::changePassword(QString current,QString password){submit("修改密码",m_user,password,m_role,true,current);}
+void AccountSession::generateRecoveryCode(QString current){submit("生成恢复码",m_user,{},m_role,true,current);}
+void AccountSession::recoverPassword(QString name,QString code,QString password)
+{
+    submit("恢复码重置密码",name,password,{},true,code);
+}
 void AccountSession::saveAccount(QString name,QString role,QString password,bool enabled,bool creating)
 {
     submit(creating?"新建账号":"编辑账号",name,password,role,enabled);
@@ -181,28 +219,31 @@ void AccountSession::submit(QString action,QString name,QString password,QString
     name=name.trimmed().normalized(QString::NormalizationForm_C);
     const bool first=action=="创建管理员", login=action=="登录", self=action=="修改密码";
     const bool create=first || action=="新建账号", remove=action=="删除账号";
+    const bool issue=action=="生成恢复码", recover=action=="恢复码重置密码";
+    const bool verifying=login || self || issue || recover;
     const bool allowed = first ? !configured() && !QFile::exists(m_path)
-                       : login ? configured() && m_user.isEmpty()
-                       : self  ? !m_user.isEmpty()
-                               : administrator();
+                       : (login || recover) ? configured() && m_user.isEmpty()
+                       : (self || issue) ? !m_user.isEmpty()
+                       : administrator();
     if(!allowed){
         emit result("当前账号无权执行此操作");return;
     }
     if(!validName(name)){emit result("账号限 1 至 32 位，可用中文、字母、数字、点、下划线和短横线");return;}
     const int index=indexOf(name);
     if(create && index>=0){emit result("账号已存在");return;}
-    if(!login && !create && index<0){emit result("账号不存在");return;}
+    if(!login && !recover && !create && index<0){emit result("账号不存在");return;}
     const auto old=index>=0 ? m_rows.at(index).toObject() : QJsonObject{};
     if(index>=0)name=old["name"].toString();
-    if(!login && !self && name==m_user){emit result("不能修改当前管理员，请使用修改密码");return;}
-    if(!remove && !login && !roles.contains(role)){emit result("请选择有效角色");return;}
-    if(!remove && !login && (create || self || !password.isEmpty()) && password.trimmed().size()<8){
+    if(!verifying && name==m_user){emit result("不能修改当前管理员，请使用修改密码");return;}
+    if(!remove && !verifying && !roles.contains(role)){emit result("请选择有效角色");return;}
+    if(!remove && !login && (create || self || recover || !password.isEmpty()) && password.trimmed().size()<8){
         emit result("新密码至少 8 个字符");return;
     }
-    if((login && password.isEmpty()) || (self && current.isEmpty()) || password.size()>256 || current.size()>256){
+    if(recover && (current.trimmed().isEmpty() || current.size()>256)){emit result("请输入有效的恢复码");return;}
+    if((login && password.isEmpty()) || ((self || issue) && current.isEmpty()) || password.size()>256 || current.size()>256){
         emit result("请输入有效密码，最长 256 个字符");return;
     }
-    if((login || self) && m_cooldown.isValid() && m_cooldown.elapsed()<30000){
+    if(verifying && m_cooldown.isValid() && m_cooldown.elapsed()<30000){
         emit result("尝试次数过多，请稍后再试");return;
     }
     m_busy=true;
@@ -234,10 +275,11 @@ void AccountSession::submit(QString action,QString name,QString password,QString
         }
         if(error.isEmpty()){
             if(login || first){m_user=name;m_role=r.row["role"].toString();}
-            if(login || self)m_failures=0;
+            if(verifying)m_failures=0;
             QString detail=action+" · "+name;
-            if(!login && !self && !remove)detail+=" · "+role+(enabled?"":" · 已停用");
-            emit audit(m_user,detail);
+            if(!verifying && !remove)detail+=" · "+role+(enabled?"":" · 已停用");
+            emit audit(recover ? name : m_user,detail);
+            if(!r.recoveryCode.isEmpty())emit recoveryCodeIssued(r.recoveryCode);
         }else if(r.failedLogin)emit audit(m_user.isEmpty()?"未登录":m_user,"身份验证失败");
         emit changed();
         emit result(error);
@@ -248,18 +290,28 @@ void AccountSession::submit(QString action,QString name,QString password,QString
             if(!ok || !old["enabled"].toBool())return {"账号或密码错误，或账号已停用",{},true};
             return {{},old};
         }
-        if(self && !matches(current,old))return {"当前密码不正确",{},true};
+        if((self || issue) && !matches(current,old))return {"当前密码不正确",{},true};
+        if(recover){
+            const bool ok=matches(normalizedCode(current),old["recovery"].toObject());
+            if(!ok || !old["enabled"].toBool())return {"账号或恢复码无效，或账号已停用",{},true};
+        }
         if(remove)return {};
         auto row=old;
-        row["name"]=name; row["role"]=role; row["enabled"]=enabled;
-        if(!password.isEmpty()){
-            QByteArray salt(16,Qt::Uninitialized);
-            for(auto &byte:salt)byte=char(QRandomGenerator::system()->generate() & 255);
-            const auto digest=derive(password,salt);
-            if(digest.size()!=32)return {"密码生成失败",{}};
-            row["salt"]=QString::fromLatin1(salt.toBase64());
-            row["hash"]=QString::fromLatin1(digest.toBase64());
+        if(!verifying){
+            if(!enabled || role!=old["role"].toString() || !password.isEmpty())row.remove("recovery");
+            row["name"]=name; row["role"]=role; row["enabled"]=enabled;
         }
-        return {{},row};
+        if(!password.isEmpty() && !setSecret(row,password))return {"密码生成失败",{}};
+        // Replace the verifier in the same atomic save as the password. Administrators
+        // editing other accounts cannot obtain recovery codes for those accounts.
+        QString code;
+        if(first || issue || recover || (self && old.contains("recovery"))){
+            code=QString::fromLatin1(randomBytes().toHex().toUpper());
+            QJsonObject verifier;
+            if(!setSecret(verifier,code))return {"恢复码生成失败",{}};
+            row["recovery"]=verifier;
+            for(int i=code.size()-4;i>0;i-=4)code.insert(i,'-');
+        }
+        return {{},row,false,code};
     }));
 }

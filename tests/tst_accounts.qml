@@ -23,12 +23,22 @@ TestCase {
         mouseClick(item("accountButton"))
         tryCompare(login,"opened",true)
         compare(login.setup,first)
-        if(first)verify(!loginField("loginHistoryButton").visible)
+        if(first){
+            verify(!loginField("loginHistoryButton").visible)
+            verify(!loginField("forgotPassword").visible)
+        }
         loginField("loginName").text=name
         loginField("loginPassword").text="local-QA-pass"
         if(first)loginField("loginConfirm").text="local-QA-pass"
         mouseClick(loginField("submitLogin"))
         tryCompare(desktop,"signedIn",true,12000)
+        if(first){
+            const card=loginField("loginRecoveryCard")
+            tryCompare(card,"visible",true)
+            verify(!card.revealed && desktop.accessGate.hasRecoveryCode)
+            mouseClick(loginField("finishRecoveryCode"))
+            compare(card.code,"")
+        }
         tryCompare(login,"visible",false)
         compare(desktop.accessGate.user,name)
         compare(loginField("loginPassword").text,"")
@@ -112,11 +122,11 @@ TestCase {
         mouseClick(field("accountSave"))
         tryCompare(panel,"mode","home",12000)
         compare(desktop.accessGate.accounts.length,2)
-        for(const role of ["操作员","工程师"]){
+        for(const role of ["操作员","工程师","管理员"]){
             desktop.accessGate.saveAccount(role,role,"local-QA-pass",true,true)
             tryCompare(desktop.accessGate,"busy",false,12000)
         }
-        compare(desktop.accessGate.accounts.length,4)
+        compare(desktop.accessGate.accounts.length,5)
         mouseClick(field("accountLogout"))
         tryCompare(desktop,"signedIn",false)
         checkDefaultViewer()
@@ -221,6 +231,17 @@ TestCase {
         desktop.requestActivate()
         mouseClick(item("accountButton"))
         tryCompare(panel,"opened",true)
+        mouseClick(field("accountLogout"))
+        checkDefaultViewer()
+        // An existing administrator without a recovery code gets a non-blocking reminder.
+        compare(login.remindedAdmins.length,0)
+        signIn("管理员",false)
+        verify(!desktop.accessGate.hasRecoveryCode)
+        verify(desktop.feedback.includes("生成恢复码"))
+        compare(login.remindedAdmins.length,1)
+        mouseClick(item("accountButton"))
+        tryCompare(panel,"opened",true)
+        compare(field("manageRecoveryCode").text,"生成恢复码")
         mouseClick(field("accountLogout"))
         checkDefaultViewer()
     }

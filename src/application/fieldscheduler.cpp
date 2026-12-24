@@ -115,7 +115,8 @@ void FieldScheduler::complete(const QString &id, const QString &token, const QSt
         emit pulseNotice(id,ticket,"脉冲置位已确认，等待复位");
         return;
     }
-    if (p.stage == Pulse::Resetting && !error.isEmpty() && !p.retried) {
+    // A competing change can belong to a different writer. Do not clear it on retry.
+    if (p.stage == Pulse::Resetting && !error.isEmpty() && !p.retried && !error.startsWith("读改写冲突")) {
         p.retried = true;
         p.stage = Pulse::Waiting;
         p.due = m_clock.elapsed() + 200;

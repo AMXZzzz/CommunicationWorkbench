@@ -129,6 +129,7 @@ QtObject {
             const states=(line.stations||[]).map(s=>{
                 const state=Observations.stationState(catalog,line,s,now)
                 stations[s.id]={name:Observations.stationName(catalog,s),state:state,hint:Observations.stationHint(catalog,line,s,now),
+                                mode:Observations.stationMode(catalog,line,s,now,state),
                                 commandHints:commandHints(line,s)}
                 return state
             })

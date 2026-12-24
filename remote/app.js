@@ -397,6 +397,12 @@ function recordForm(section, record) {
     ]);
     add("timeoutMs", "通讯超时 ms", next.timeoutMs ?? 2000);
     add("minIoIntervalMs", "最小 I/O 间隔 ms", next.minIoIntervalMs);
+    add("bitWriteMode", "寄存器位写入", next.bitWriteMode || "fc22", [
+      ["fc22", "FC22 掩码写（默认）"],
+      ["rmw", "FC03 + FC06 读改写"],
+    ]);
+    const bitWarning=node("p","写前两次读值不同会取消。读写分两步，请勿与其他上位机同时写同一命令字。","muted");
+    fields.push(bitWarning);
     add("autoConnect", "启动后连接", next.autoConnect === false ? "0" : "1", [
       ["1", "是"],
       ["0", "否"],
@@ -427,10 +433,14 @@ function recordForm(section, record) {
       hint.hidden=serial || !hint.textContent;
       inputs.transport.parentNode.hidden=modes.length===1;
       inputs.station.parentNode.hidden=inputs.order.parentNode.hidden=isRawProtocol(protocol);
+      const modbus=["modbus-tcp","modbus-rtu","modbus-ascii"].includes(protocol);
+      inputs.bitWriteMode.parentNode.hidden=!modbus;
+      bitWarning.hidden=!modbus || inputs.bitWriteMode.value!=="rmw";
       for(const part of formParts)part.hidden=!serial;
       inputs.rack.parentNode.hidden=inputs.slot.parentNode.hidden=!(protocolProfile(protocol).slot>=0);
     }
     host.oninput=tcpPort.oninput=showMedia;
+    inputs.bitWriteMode.onchange=showMedia;
     host.onchange=()=>{
       const parts=splitTcpEndpoint(host.value);
       if(parts.port && !tcpFields(protocolProfile(inputs.protocol.value),host.value,tcpPort.value).error){
@@ -445,6 +455,7 @@ function recordForm(section, record) {
       modes=profile.modes||["tcp"];
       if(changed){
         inputs.transport.value="";inputs.order.value=profile.order||"ABCD";
+        inputs.bitWriteMode.value="fc22";
         if(profile.slot>=0){inputs.rack.value="0";inputs.slot.value=String(profile.slot)}
         if(modes.includes("serial"))framing.bits.value=String(profile.bits||8);
       }
@@ -541,6 +552,8 @@ function recordForm(section, record) {
       if (!next.name) throw Error("请填写名称");
       if (dev) {
         next.endpoint=deviceEndpoint();
+        if(next.bitWriteMode!=="rmw" || !["modbus-tcp","modbus-rtu","modbus-ascii"].includes(next.protocol))
+          delete next.bitWriteMode;
         if(isRawProtocol(next.protocol)){next.station=record?.station ?? "—";next.order=record?.order || "ABCD"}
         const bounded = (key, lo, hi) => {
           const n = Number(next[key]);
@@ -1162,7 +1175,7 @@ function mesPage() {
       const faults=hits.filter(h=>h.stationId===s.id);
       const title=actions(node("span",String(index+1).padStart(2,"0"),"mono"),node("strong",view?.name||s.name));
       if(faults.length)title.append(styledButton(faults.length+" 警",openAlarms,"alarm-trigger"));
-      const stateLabel=view && status==="unknown" && !s.bindings?.state?"在线":labels[status];
+      const stateLabel=view?.mode || (view && status==="unknown" && !s.bindings?.state?"在线":labels[status]);
       const data=actions(badge(stateLabel,status),node("small",view?.hint||faults[0]?.name||""));
       const group=cmds(s);group.className="actions commands";
       const info=node("small",device?[device.name===s.name?"":device.name,device.protocol].filter(Boolean).join(" · "):"未绑定设备","mono");

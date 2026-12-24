@@ -45,6 +45,26 @@ TestCase {
         flow.activeWorkspace=true;flow.observe(Date.now())
     }
     function cleanup(){flow.activeWorkspace=false}
+    function test_five_device_states(){
+        const line=clone(flow.lines[0]),station=line.stations[0]
+        line.mapping=["2","0","3","1","4"]
+        for(const [value,category,mode] of [
+            ["0","stop","待机"],["1","run","手动"],["2","run","自动"],
+            ["3","alarm",""],["4","run","老化"],["7","unknown",""]
+        ]){
+            flow.rows=flow.rows.map(r=>r.key==="As"?reading("A","s",value):r)
+            const now=Date.now()
+            compare(Observations.stationState(flow.catalog,line,station,now),category)
+            compare(Observations.stationMode(flow.catalog,line,station,now,category),mode)
+        }
+        flow.rows=flow.rows.map(r=>r.key==="As"?reading("A","s","4"):r)
+        flow.lines=[line]
+        verify(flow.parameter("L","speed","42",false).includes("请确认"))
+        compare(sent.length,0)
+        compare(Observations.stationState(flow.catalog,line,station,Date.now()+60000),"unknown")
+        line.mapping=["2","0","3"]
+        compare(Observations.stationState(flow.catalog,line,station,Date.now()),"unknown")
+    }
     function test_header_dispatch_by_station() {
         const lines=clone(flow.lines)
         const [a,b]=lines[0].stations

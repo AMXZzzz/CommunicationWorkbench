@@ -22,6 +22,7 @@ struct Pending {
     Plc::Request plc;
     WorkbenchProtocolRequest extension;
     bool write=false;
+    QElapsedTimer lastSample;
 };
 struct RawSession {
     QString key;
@@ -130,6 +131,12 @@ public:
             failConfig("不支持的通讯协议：" + protocol);
             return;
         }
+        const auto mode = config.value("bitWriteMode","fc22").toString();
+        if (mode != "fc22" && (mode != "rmw" || (protocol != "modbus-tcp" && !serialModbus()))) {
+            failConfig("无效的 Modbus 寄存器位写入方式");
+            return;
+        }
+        readModifyWrite = mode == "rmw";
         if (!rawOnly()) {
             if (!QStringList{"ABCD","BADC","CDAB","DCBA"}.contains(order)) { failConfig("字节序无效"); return; }
         }
@@ -334,6 +341,10 @@ public:
         }
         if (bus && !bus->acquire(this)) return;
         pending = queue.dequeue();
+        if (pending->lastSample.isValid() && pending->lastSample.hasExpired(timeout)) {
+            finish({},"读改写预读已过期，未写入");
+            return;
+        }
         ++transaction;
         syncFunction=0;
         if (!serialRecoveryKey.isEmpty()) {
@@ -367,8 +378,27 @@ public:
     {
         if (!pending || unit != station) return;
         QString value;
-        const auto error = Modbus::decode(pending->request,pdu,value);
-        finish(value,error);
+        bool more = false;
+        const auto error = Modbus::advance(pending->request,pdu,value,more);
+        if (more) {
+            // Reserve the head of this route until the complete read/compare/write
+            // finishes. Each frame still gets a fresh transaction ID and I/O gap.
+            deadline.stop();
+            timeouts = 0;
+            pending->lastSample.start();
+            queue.prepend(std::move(*pending));
+            pending.reset();
+            releaseTransaction();
+            QTimer::singleShot(0,this,[this]{pump();});
+            return;
+        }
+        // A pre-existing high bit does not belong to our pulse. Never clear it.
+        if (error.isEmpty() && pending->request.bitStep == Modbus::Request::BitStep::Compare
+            && value=="ON" && pending->key.startsWith("pulse/")) {
+            finish({},"读改写冲突，脉冲位已置位，未写入");
+            return;
+        }
+        finish(error.isEmpty()?value:QString{},error);
     }
     void receive(const QByteArray &chunk)
     {
@@ -505,6 +535,7 @@ public:
     quint16 transaction = 0;
     int timeout;
     int minIoInterval=0;
+    bool readModifyWrite=false;
     int setupPhase=0, rack=0, slot=1, pduSize=0;
     QTimer deadline,gap;
     QByteArray buffer;
@@ -697,7 +728,7 @@ void WorkbenchRuntime::enqueue(const QString &id,const QString &key,const QVaria
     }
     else if (link->s7()) error=Plc::prepareS7(row,link->order,write,input,link->pduSize,entry.plc);
     else if (link->mew()) error=Plc::prepareMew(row,link->station,link->order,write,input,entry.plc);
-    else error = Modbus::prepare(row,link->order,write,input,entry.request);
+    else error = Modbus::prepare(row,link->order,write,input,entry.request,link->readModifyWrite);
     if (!error.isEmpty()) {emit variableResult(id,key,write ? "write" : "read",{},error);return;}
     link->queue.enqueue(std::move(entry));
     link->pump();

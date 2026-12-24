@@ -16,11 +16,23 @@ function state(catalog,owner,key,map,now) {
     const value=sample(catalog,owner,key,now)
     if(value===null || !map)return "unknown"
     for(const i of [2,0,1])if(Values.compare(value,map[i])===0)return ["run","stop","alarm"][i]
+    // Manual and aging are operating modes. Keep the running-line write confirmation.
+    for(const i of [3,4])if(String(map[i]??"").trim() && Values.compare(value,map[i])===0)return "run"
     return "unknown"
 }
 function stationState(catalog,line,station,now) {
     if(!line || !station)return "unknown"
     return state(catalog,station.deviceId,station.bindings?.state,station.useLineMapping===false?station.mapping:line.mapping,now)
+}
+function stationMode(catalog,line,station,now,category) {
+    const map=station.useLineMapping===false?station.mapping:line.mapping
+    if(!map || ![3,4].some(i=>String(map[i]??"").trim()))return ""
+    if(category==="stop")return "待机"
+    if(category!=="run")return ""
+    const v=sample(catalog,station.deviceId,station.bindings?.state,now)
+    if(v===null)return ""
+    if(Values.compare(v,map[0])===0)return "自动"
+    return String(map[3]??"").trim() && Values.compare(v,map[3])===0?"手动":"老化"
 }
 function stationName(catalog,s){return s?.followDeviceName?(catalog.byDevice[s.deviceId]?.name || s.name):s?.name}
 function controlGuide(catalog,line){

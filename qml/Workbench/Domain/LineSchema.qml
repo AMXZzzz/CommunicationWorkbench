@@ -7,6 +7,11 @@ QtObject {
     property var devices: []
     property var variableRows: []
     function clone(v) { return JSON.parse(JSON.stringify(v)) }
+    function importStateMap(map,defaults){
+        const values=["run","stop","alarm"].map((k,i)=>String(map[k]??defaults[i]))
+        if(map.manual!==undefined || map.aging!==undefined)values.push(String(map.manual??""),String(map.aging??""))
+        return values
+    }
     function uid(group) { return group+"-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10) }
     function options(choices) { return choices.map(item=>({key:item[0],label:item[1]})) }
     readonly property var catalog: Bindings.create(devices, variableRows)
@@ -135,7 +140,7 @@ QtObject {
         }
         if (!raw.mapping && raw.stateMap) {
             st.useLineMapping=false
-            st.mapping=["run","stop","alarm"].map((k,i)=>String(raw.stateMap[k] ?? st.mapping[i]))
+            st.mapping=importStateMap(raw.stateMap,st.mapping)
         }
         if (raw.valueKey===undefined && raw.valueVariable) st.valueKey=Bindings.legacyPoint(data || catalog,raw.valueVariable,st.deviceId,"read",false)
         if (raw.relatedKeys===undefined && Array.isArray(raw.related)) st.relatedKeys=raw.related.map(v=>Bindings.legacyPoint(data || catalog,typeof v==="string"?v:v?.name,st.deviceId,"read",false))
@@ -148,7 +153,7 @@ QtObject {
         l.id=raw.id || "legacy-line-"+index
         l.masterDeviceId=deviceRef(raw,"masterDeviceId","controllerRouteId",raw.master,data)
         if(raw.stateKey===undefined && raw.state)l.stateKey=pointRef(raw.state,l.masterDeviceId,"read",data,false)
-        if (!raw.mapping && raw.stateMap) l.mapping=["run","stop","alarm"].map((k,i)=>String(raw.stateMap[k] ?? l.mapping[i]))
+        if (!raw.mapping && raw.stateMap) l.mapping=importStateMap(raw.stateMap,l.mapping)
         l.params=(raw.params || []).map((p,i)=>{
             if (Array.isArray(p)) p={name:p[0],unit:p[1],precision:Number(p[2])||0,variable:p[3]}
             return Object.assign({id:l.id+"-param-"+i,precision:p.decimals || 0},p,{variableKey:pointRef(p,l.masterDeviceId,"write",data,false)})

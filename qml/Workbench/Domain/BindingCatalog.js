@@ -2,8 +2,10 @@
 
 // Physical identity excludes names, online state and display preferences.
 function routeSignature(d) {
-    return JSON.stringify([d.id,d.protocol,d.transport,d.endpoint,d.station,d.order,d.rack,d.slot,
-        d.host,d.port,d.addressMode,d.baudRate,d.dataBits,d.parity,d.stopBits])
+    const route=[d.id,d.protocol,d.transport,d.endpoint,d.station,d.order,d.rack,d.slot,
+        d.host,d.port,d.addressMode,d.baudRate,d.dataBits,d.parity,d.stopBits]
+    if(d.bitWriteMode==="rmw")route.push("rmw")
+    return JSON.stringify(route)
 }
 function signalSignature(d,r) {
     return !d || !r ? "" : JSON.stringify([routeSignature(d),r.key,r.address,r.kind,r.byteLength||2,r.decimals||0,r.access])

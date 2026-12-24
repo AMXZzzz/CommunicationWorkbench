@@ -17,6 +17,7 @@ class AccountSession : public QObject {
     Q_PROPERTY(bool canOperate READ canOperate NOTIFY changed)
     Q_PROPERTY(bool canConfigure READ canConfigure NOTIFY changed)
     Q_PROPERTY(bool administrator READ administrator NOTIFY changed)
+    Q_PROPERTY(bool hasRecoveryCode READ hasRecoveryCode NOTIFY changed)
     Q_PROPERTY(QVariantList accounts READ accounts NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QString problem READ problem NOTIFY changed)
@@ -34,6 +35,7 @@ public:
     Q_INVOKABLE QString resetAvatar() { return updateAvatar({}); }
     QString problem() const { return m_problem; }
     bool administrator() const { return m_role=="管理员"; }
+    bool hasRecoveryCode() const;
     bool canConfigure() const { return administrator() || m_role=="工程师"; }
     bool canOperate() const { return canConfigure() || m_role=="操作员"; }
     bool busy() const { return m_busy; }
@@ -42,11 +44,15 @@ public:
     Q_INVOKABLE void setup(QString name,QString password);
     Q_INVOKABLE void logout();
     Q_INVOKABLE void changePassword(QString current,QString password);
+    Q_INVOKABLE void generateRecoveryCode(QString current);
+    Q_INVOKABLE void recoverPassword(QString name,QString code,QString password);
     Q_INVOKABLE void saveAccount(QString name,QString role,QString password,bool enabled,bool creating);
     Q_INVOKABLE void removeAccount(QString name);
 signals:
     void changed();
     void result(QString error);
+    // Delivered only to the active form, once, after the account file commits.
+    void recoveryCodeIssued(QString code);
     void audit(QString actor,QString action);
 private:
     int indexOf(const QString &name) const;
