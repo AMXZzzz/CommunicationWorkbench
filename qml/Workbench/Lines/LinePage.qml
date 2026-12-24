@@ -7,6 +7,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs as Dialogs
 import "../Domain/WebExchange.js" as Exchange
+import "../../../remote/monitors.js" as Monitors
 
 Item {
     id: page
@@ -33,6 +34,8 @@ Item {
     readonly property var active: working[saved.id] || saved
     readonly property int selectedStation: active.stations.findIndex(s=>s.id===selectedStationId)
     readonly property var station: selectedStation>=0 ? active.stations[selectedStation] : null
+    readonly property var monitorPlan: Monitors.stationMonitorPlan(active)
+    readonly property int monitorLimit: Monitors.stationMonitorLimit
     readonly property bool dirty: working[saved.id]!==undefined
     property string popupMode: ""
     property string problem: ""
@@ -50,6 +53,11 @@ Item {
     }
     function assignLines(next){internalChange=true;lines=next;internalChange=false}
     function publish(next){
+        for (const line of next) {
+            if (lines.includes(line)) continue
+            const issue = Monitors.stationMonitorPlan(line).problem
+            if (issue) { problem=issue;notify(issue);return false }
+        }
         const error=commitRecords?commitRecords(next):""
         if(error){problem=error;notify(error);return false}
         assignLines(next)
@@ -95,6 +103,25 @@ Item {
         working=drafts;baselines=bases
     }
     function alterOwner(change){const id=selectedStationId;alter(l=>change(id?l.stations.find(s=>s.id===id):l))}
+    function setMonitor(entry,key) {
+        if (!station?.deviceId) return
+        const point = key ? dataModel.variable(key) : null
+        if (key && (!point || dataModel.variableOwner(key) !== station.deviceId)) return
+        alter(l=>Monitors.changeStationMonitor(l, l.stations[selectedStation], entry,
+            point ? Object.assign({},point,{deviceId:station.deviceId}) : null, dataModel.uid("kpi")))
+    }
+    function editMonitor(entry,field,value) {
+        alter(l=>{
+            let metric = l.kpis[entry.kpiIndex]
+            if (!metric) {
+                const point = dataModel.variable(entry.variableKey)
+                metric = Object.assign(dataModel.metric(point?.name || entry.variableKey),
+                    {variableKey:entry.variableKey,deviceId:entry.deviceId,unit:point?.unit || ""})
+                l.kpis.push(metric)
+            }
+            metric[field]=value
+        })
+    }
     function stationIssues(line){
         return line.stations.reduce((count,s)=>count+(!dataModel.catalog.byDevice[s.deviceId]
             ? 1 : dataModel.bindingStates(s).filter(state=>state==="invalid").length),0)

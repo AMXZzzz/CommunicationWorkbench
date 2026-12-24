@@ -229,15 +229,16 @@ function confirmAction(title, text, kind, args) {
     "确认",
   );
 }
-async function confirmReset(line, station = "", alarmScope) {
+async function confirmCommand(command, line, station = "", alarmScope) {
   const revision = state.revision;
   const args = {line, station, alarmScope};
-  const preview = await api("action", {...args, kind: "resetPreview", revision});
-  dialog("确认复位", [
+  const preview = await api("action", {...args, kind: command+"Preview", revision});
+  const reset = command==="reset", title = reset?"确认复位":"确认启动";
+  dialog(title, [
     node("h3", preview.scope),
     ...preview.points.map(point => node("p", point)),
-    node("p", "复位可能清除设备已锁存的故障。请确认故障原因已排除，设备可以安全复位。")
-  ], () => act("command", {...args, command: "reset", confirmed: true}, revision), "确认复位");
+    node("p", reset?"复位可能清除设备已锁存的故障。请确认故障原因已排除，设备可以安全复位。":"将向现场设备下发，请确认设备周围安全。")
+  ], () => act("command", {...args, command, confirmed: true}, revision), title);
   el("cancel").focus();
 }
 function field(label, value, options) {
@@ -565,6 +566,12 @@ function recordForm(section, record) {
             throw Error("数值设置无效");
         }
         next.poll = next.poll === "1";
+        const protocol = state.config.devices.find(d=>d.id===next.deviceId)?.protocol;
+        if (next.kind!=="自由协议" && protocol?.startsWith("modbus-") && next.address.includes(".")) {
+          const hint = await api("action",{kind:"inspectAddress",protocol,address:next.address,revision:rev});
+          if (hint.invalid) throw Error(hint.text);
+          if (hint.registerBit !== undefined && next.kind!=="Bool") throw Error("保持寄存器位地址需要 Bool 类型");
+        }
         if (next.kind === "自由协议") {
           next.access = "RAW";next.address="";next.period=0;next.poll = false;
         }else if(next.access==="WO"){
@@ -937,7 +944,7 @@ function alarmItem(a) {
       a.ackedAt
         ? node("small", "已确认")
         : button("确认", () => act("ack", { occurrences: [JSON.stringify([a.key,a.raisedAt])] })),
-      ...(a.ackedAt?[button(a.stationId?"工站复位":"整线复位",()=>confirmReset(a.lineId,a.stationId||"",{occurrence:JSON.stringify([a.key,a.raisedAt])}))]:[]),
+      ...(a.ackedAt?[button(a.stationId?"工站复位":"整线复位",()=>confirmCommand("reset",a.lineId,a.stationId||"",{occurrence:JSON.stringify([a.key,a.raisedAt])}))]:[]),
     ),
   ];
 }
@@ -965,7 +972,7 @@ function renderAlarms() {
   const header=title("活动报警 · "+alarms.length,ack,button("关闭",()=>drawer.close()));
   const content=node("div",null,"alarm-content");
   if(alarms.length&&alarms.every(a=>a.ackedAt&&a.lineId===alarms[0].lineId))
-    content.append(button("整线复位",()=>confirmReset(alarms[0].lineId,"",{occurrence:""})));
+    content.append(button("整线复位",()=>confirmCommand("reset",alarms[0].lineId,"",{occurrence:""})));
   for(const alarm of alarms){
     const [place,name,level,time,ops]=alarmItem(alarm);
     const card=node("article",null,"alarm-card");
@@ -992,7 +999,7 @@ function openAlarms(){
   if(!el("alarms").open)el("alarms").showModal();
 }
 let monitorLine="";
-function lineParameterRow(line, param, readback) {
+function lineParameterRow(line, param) {
   const key = JSON.stringify([line.id, param.id]);
   const row = node("div", null, "line-param");
   const [label, input] = field(param.name + (param.unit ? " (" + param.unit + ")" : ""), mesParamDrafts.get(key) || "");
@@ -1002,8 +1009,6 @@ function lineParameterRow(line, param, readback) {
   input.autocomplete = "off";
   input.oncompositionstart = () => {input.dataset.composing = "1"};
   input.oncompositionend = () => {delete input.dataset.composing};
-  const current = node("span", (frozenMes ? "冻结回读 " : "回读 ") + (readback?.summary || "—"), readback?.mixed ? "mixed" : "muted");
-  current.title = readback?.details || "";
   const send = button("整线一键下发", () => {
     const value = input.value, revision = state.revision;
     if (!value.trim() || mesParamSends.has(key)) return;
@@ -1035,7 +1040,7 @@ function lineParameterRow(line, param, readback) {
     if (input.value) mesParamDrafts.set(key, input.value); else mesParamDrafts.delete(key);
     syncButton();
   };
-  syncButton();row.append(label, send, current);
+  syncButton();row.append(label, send);
   return row;
 }
 function mesPage() {
@@ -1104,19 +1109,15 @@ function mesPage() {
       const id = station?.id || "";
       const group = actions();
       for (const [command, label] of Object.entries({start:"启动",stop:"停止",reset:"复位"})) {
-        const participants=(station?[station]:stations).filter(s=>s.bindings?.[command]);
-        if (!participants.length) continue;
-        const b = button(label, () => {
-          if (command === "reset") return confirmReset(line.id,id);
-          const args = {line:line.id, station:id, command};
-          if (command === "stop") return act("command",args);
-          confirmAction(line.name+" · "+(target?.name || "整线"),
-            "启动 · "+participants.map(s=>live?.stations?.[s.id]?.name||s.name).join("、")+
-              (participants.some(s=>s.bindings?.state)?" · 每 5 秒核对已绑定的工站状态，可撤销保持。":""),
-            "command",args);
+        const bound=station ? !!station.bindings?.[command] : stations.some(s=>s.bindings?.[command]);
+        if (station && !bound) continue;
+        const b = button(station ? label : "一键"+label, () => {
+          if (command === "stop") return act("command",{line:line.id, station:id, command});
+          return confirmCommand(command,line.id,id);
         });
         b.dataset.command = command;
-        b.title = target?.commandHints?.[command] || "";
+        b.title = target?.commandHints?.[command] || (!bound
+          ? "未绑定「"+label+"」点位，请在产线配置中为参与的工站选择可写变量" : "");
         b.disabled = !!b.title;
         group.append(b);
       }
@@ -1136,9 +1137,10 @@ function mesPage() {
     if(guide)strip.append(button(guide.message,()=>navigatePage(guide.page,true)));
     strip.append(button("配置参数",()=>lineForm(line,"params")));
     a.append(strip);
-    for (const p of line.params || []) a.append(lineParameterRow(line, p, observations?.parameters?.[p.id]));
+    for (const p of line.params || []) a.append(lineParameterRow(line, p));
+    const monitors = stationMonitorPlan(line);
     const kpis = node("div", null, "grid");
-    for (const k of line.kpis || [])
+    for (const k of monitors.general)
       kpis.append(
         node(
           "div",
@@ -1160,14 +1162,25 @@ function mesPage() {
       const faults=hits.filter(h=>h.stationId===s.id);
       const title=actions(node("span",String(index+1).padStart(2,"0"),"mono"),node("strong",view?.name||s.name));
       if(faults.length)title.append(styledButton(faults.length+" 警",openAlarms,"alarm-trigger"));
-      const reading=s.valueKey?mesReading(snap,s.valueKey,s.deviceId):"";
-      const point=snap.config.variables.find(v=>v.key===s.valueKey && v.deviceId===s.deviceId);
       const stateLabel=view && status==="unknown" && !s.bindings?.state?"在线":labels[status];
-      const data=actions(badge(stateLabel,status),node("small",view?.hint||faults[0]?.name||(reading?reading+" "+(point?.unit||""):"")));
+      const data=actions(badge(stateLabel,status),node("small",view?.hint||faults[0]?.name||""));
       const group=cmds(s);group.className="actions commands";
       const info=node("small",device?[device.name===s.name?"":device.name,device.protocol].filter(Boolean).join(" · "):"未绑定设备","mono");
       info.title=device?.endpoint||"";
-      c.append(title,info,data,group);
+      c.append(title,info,data);
+      const readings=node("div",null,"station-readings");
+      for(const k of (monitors.byDevice.get(s.deviceId)||[]).slice(0,stationMonitorLimit)){
+        const point=snap.config.variables.find(v=>v.key===k.variableKey && v.deviceId===s.deviceId);
+        const name=k.name||point?.name||"变量已失效";
+        const value=mesReading(snap,k.variableKey,s.deviceId), unit=k.unit??point?.unit??"";
+        const row=node("div");
+        row.title=[name,point?.address,value,unit].filter(Boolean).join("  ");
+        row.append(node("span",stationMonitorLabel(name,device?.name)),node("strong",value));
+        if(unit) row.append(node("small",unit));
+        readings.append(row);
+      }
+      if(readings.childElementCount)c.append(readings);
+      c.append(group);
       grid.append(c);
     }
     a.append(node("h3","工艺流 · "+stations.length+" 站"),grid);

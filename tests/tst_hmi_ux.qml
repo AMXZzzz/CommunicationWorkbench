@@ -142,6 +142,18 @@ Item {
         compare(alarmBadge.visible, false)
     }
 
+    function test_overview_uses_solid_theme_surface() {
+        const original=theme.themeId
+        const summary=findChild(monitor,"fieldOverview")
+        try {
+            for(const id of ["azure-gaze","light","dark"]){
+                theme.themeId=id
+                compare(summary.color,theme.surface)
+                compare(summary.color.a,1)
+            }
+        } finally {theme.themeId=original}
+    }
+
     function test_disabled_reason_transparency() {
         const st1 = monitor.lines[0].stations[0]
         const st2 = monitor.lines[0].stations[1]
@@ -166,7 +178,12 @@ Item {
         verify(findChild(monitor,"fieldMonitorOnly_s1").visible)
         compare(findChild(monitor,"fieldStation_s1_start"), null)
         compare(findChild(monitor,"fieldStation_s2_stop"), null)
-        compare(findChild(monitor,"fieldLine_stop"), null)
+        const header=findChild(monitor,"fieldLineHeader_"+monitor.lines[0].id)
+        for(const command of ["stop","reset"]){
+            const button=findChild(header,"fieldLine_"+command)
+            verify(button.visible && !button.enabled)
+            verify(button.disabledReason.includes("未绑定"))
+        }
         compare(findChild(monitor,"fieldStation_s1").height, findChild(monitor,"fieldStation_s2").height)
         verify(btn !== null)
         compare(btn.enabled, false)
@@ -204,6 +221,145 @@ Item {
             monitor.visible = false
             monitor.rows = originalRows
             monitor.lines = originalLines
+        }
+    }
+
+    function test_station_monitor_cards() {
+        const originalRows = monitor.rows, originalLines = monitor.lines, originalDevices = monitor.devices
+        const line = linePage.schema.clone(originalLines[0])
+        const rows = []
+        const names = ["当前宽度","目标宽度","调宽状态","运行模式"]
+        const models = ["SC2","AM600"]
+        // Alternate ownership in the saved list. Both former subvalues are also KPIs.
+        for (let i=0; i<4; ++i) {
+            for (const [n,s] of line.stations.entries()) {
+                const key=s.deviceId+"-"+i, unit=i<2?"mm":""
+                const value=i===2 ? 0 : n*10+i
+                rows.push({key,deviceId:s.deviceId,name:names[i],unit,access:"RO",kind:"Int32",
+                           lastReadAt:Date.now(),lastReadValue:value,poll:true,period:1000})
+                line.kpis.push({id:key,deviceId:s.deviceId,source:"variable",name:models[n]+names[i],variableKey:key,unit})
+                if (!i) s.valueKey=key
+            }
+        }
+        line.kpis.splice(2,0,{id:"goal",source:"constant",deviceId:"d1",name:"班次目标",constant:"42"})
+        line.kpis.push({id:"other",source:"variable",deviceId:"extra",variableKey:"other",name:"线主控"})
+        const card = n => findChild(monitor,"fieldStation_s"+n)
+        const value = (station,key) => findChild(station,"fieldKpi_"+key)
+        try {
+            monitor.devices=originalDevices.map((d,i)=>Object.assign({},d,{online:true,name:"设备 "+models[i]}))
+            monitor.rows=rows
+            monitor.lines=[line]
+            monitor.visible=true
+            const panel=findChild(monitor,"fieldPanel_L1")
+            tryVerify(()=>card(1)?.height>174 && value(card(2),"d2-3")?.visible)
+            compare(panel.monitorPlan.general.map(k=>k.id),["goal","other"])
+            compare(value(monitor,"goal").text,"42")
+            compare(value(card(1),"goal"),null)
+            compare(value(card(1),"d2-0"),null)
+            compare(value(card(2),"d1-0"),null)
+            compare(value(card(2),"d2-0").text,"10")
+            compare(value(card(2),"d2-2").text,"0")
+            compare(card(1).metrics.length,4)
+            compare(card(1).height,card(2).height)
+            verify(!findChild(card(1),"fieldValue_s1").visible)
+            for(const n of [1,2]){
+                let bottom=0
+                for(let i=0;i<4;++i){
+                    const key="d"+n+"-"+i, v=value(card(n),key)
+                    compare(findChild(card(n),"fieldMetricName_"+key).text,names[i])
+                    const pos=v.mapToItem(card(n),0,0)
+                    verify(pos.y>=bottom && pos.x+v.width<=card(n).width)
+                    bottom=pos.y+v.height
+                }
+                verify(bottom<=card(n).height-54)
+            }
+            monitor.toggleFreeze()
+            monitor.rows=rows.map(r=>Object.assign({},r,{lastReadValue:99,stale:r.key==="d2-0"}))
+            compare(value(card(2),"d2-0").text,"10")
+            monitor.toggleFreeze()
+            compare(value(card(2),"d2-0").text,"—")
+            compare(value(card(1),"d1-0").text,"99")
+            monitor.devices=originalDevices
+            compare(value(card(1),"d1-0").text,"—")
+            const fifth={id:"fifth",deviceId:"d2",source:"variable",name:"额外点",variableKey:"extra"}
+            monitor.lines=[Object.assign({},line,{stations:line.stations.slice().reverse(),kpis:line.kpis.concat(fifth)})]
+            tryVerify(()=>card(2)?.index===0)
+            compare(card(2).metrics.length,4)
+            compare(value(monitor,"fifth"),null)
+            compare(value(card(2),"d2-1").text,"99")
+            const flow=findChild(monitor,"fieldStationFlow_L1")
+            flow.alarmsByStation = new Map([["s2",[{name:"测试报警",severity:"alarm"}]]])
+            compare(findChild(card(2),"fieldReadout_s2").text,"测试报警")
+            verify(value(card(2),"d2-1").visible)
+        } finally {
+            monitor.visible=false
+            monitor.frozen=null
+            monitor.rows=originalRows
+            monitor.devices=originalDevices
+            monitor.lines=originalLines
+        }
+    }
+
+    function test_station_monitor_edit_limit_and_save() {
+        const line=linePage.schema.clone(monitor.lines[0])
+        const points=Array.from({length:5},(_,i)=>({key:"m"+i,deviceId:"d1",access:"RO",name:"点"+i,unit:"mm",kind:"Int32"}))
+        const item=name=>findChild(linePage,name)
+        line.stations[0].valueKey="m0"
+        try {
+            linePage.variableRows=points.concat(monitor.rows,[{key:"wo",name:"写",deviceId:"d1",access:"WO"}])
+            linePage.lines=[line]
+            linePage.selectedStationId="s1"
+            linePage.visible=true
+            tryVerify(()=>item("stationMonitorAdd")?.visible)
+            compare(item("stationMonitorCount").text,"1 / 4")
+            compare(item("stationMonitorAdd").options.map(o=>o.key),["m1","m2","m3","m4"])
+            for(const key of ["m1","m2","m3"])item("stationMonitorAdd").picked(key)
+            compare(item("stationMonitorCount").text,"4 / 4")
+            verify(!item("stationMonitorAdd").visible)
+            item("stationMonitorAdd").picked("m4")
+            compare(linePage.active.kpis.length,3)
+            compare(line.stations[0].valueKey,"m0")
+            compare(line.kpis.length,0)
+            linePage.selectedStationId=""
+            item("addKpi").clicked()
+            verify(!item("kpiPoint3").options.some(o=>o.key==="m4"))
+            item("kpiPoint3").picked("m4")
+            compare(linePage.active.kpis[3].variableKey,"")
+            item("kpiPoint3").picked("r_ro")
+            compare(linePage.active.kpis[3].deviceId,"d2")
+            linePage.selectedStationId="s1"
+            item("stationMonitorPoint0").picked("m4")
+            compare(item("stationMonitorName0").text,"点4")
+            compare(item("stationMonitorUnit0").text,"mm")
+            item("stationMonitorName0").text="自定义宽度"
+            item("stationMonitorName0").textEdited()
+            item("stationMonitorRemove3").clicked()
+            compare(linePage.active.stations[0].valueKey,"")
+            item("stationMonitorAdd").picked("m0")
+            linePage.save()
+            verify(!linePage.hasDrafts)
+            compare(linePage.lines[0].kpis[0].name,"自定义宽度")
+            compare(linePage.monitorPlan.byDevice.get("d1").map(k=>k.variableKey),["m4","m2","m3","m0"])
+            compare(linePage.monitorPlan.byDevice.get("d2").length,1)
+            const copy=linePage.schema.clone(linePage.lines[0])
+            copy.stations[0].valueKey="m4"
+            linePage.mergeLines([copy])
+            linePage.selectedStationId="s1"
+            compare(item("stationMonitorCount").text,"4 / 4")
+            item("stationMonitorRemove0").clicked()
+            compare(linePage.active.stations[0].valueKey,"")
+            compare(item("stationMonitorCount").text,"3 / 4")
+            linePage.revert(false)
+            compare(item("stationMonitorCount").text,"4 / 4")
+            copy.kpis.push({id:"fifth",name:"超额",source:"variable",deviceId:"d1",variableKey:"m1"})
+            let rejected=false
+            try { linePage.mergeLines([copy]) } catch(e) { rejected=e.message.includes("最多 4 项") }
+            verify(rejected)
+            compare(linePage.monitorPlan.byDevice.get("d1").length,4)
+        } finally {
+            linePage.visible=false
+            linePage.lines=Qt.binding(()=>monitor.lines)
+            linePage.variableRows=Qt.binding(()=>monitor.rows)
         }
     }
 

@@ -651,6 +651,67 @@ private slots:
         QVERIFY(Modbus::describeAddress("2:40001").value("warning").toBool());
         QCOMPARE(Modbus::describeAddress("holding: 17").value("text").toString(),"保持寄存器，区内偏移 17。");
     }
+    void holdingRegisterBits()
+    {
+        QCOMPARE(Modbus::describeAddress("400031.0").value("registerBit",-1).toInt(),0);
+        QVERIFY(Modbus::describeAddress("400001.3").value("text").toString().contains("FC22"));
+        Modbus::Request req;
+        QString value;
+        QVariantMap row{{"kind","Bool"},{"address","400001.3"},{"access","RW"}};
+        QCOMPARE(Modbus::prepare(row,"CDAB",false,{},req),QString());
+        QCOMPARE(req.pdu.toHex(),"0300000001");
+        QCOMPARE(Modbus::decode(req,QByteArray::fromHex("0302fff7"),value),QString());
+        QCOMPARE(value,"OFF");
+        QCOMPARE(Modbus::decode(req,QByteArray::fromHex("03020008"),value),QString());
+        QCOMPARE(value,"ON");
+        for (const auto &address:{"400001.3","40001.3","4x0001.3","holding:0.3"}) {
+            row["address"]=address;
+            QCOMPARE(Modbus::prepare(row,"DCBA",true,"1",req),QString());
+            QCOMPARE(req.pdu.toHex(),"160000fff70008");
+            QCOMPARE(Modbus::decode(req,req.pdu,value),QString());
+            QCOMPARE(value,"ON");
+            QVERIFY(!Modbus::decode(req,req.pdu.left(5),value).isEmpty());
+            QVERIFY(!Modbus::decode(req,QByteArray::fromHex("160000fff70000"),value).isEmpty());
+            QVERIFY(Modbus::decode(req,QByteArray::fromHex("9601"),value).contains("不支持 FC22"));
+            QCOMPARE(Modbus::prepare(row,"ABCD",true,"OFF",req),QString());
+            QCOMPARE(req.pdu.toHex(),"160000fff70000");
+            QCOMPARE(Modbus::decode(req,req.pdu,value),QString());
+            QCOMPARE(value,"OFF");
+        }
+        row["address"]="400031.0";
+        QCOMPARE(Modbus::prepare(row,"ABCD",true,"1",req),QString());
+        QCOMPARE(req.pdu.toHex(),"16001efffe0001");
+        row["address"]="465536.15";
+        QCOMPARE(Modbus::prepare(row,"ABCD",true,"1",req),QString());
+        QCOMPARE(req.pdu.toHex(),"16ffff7fff8000");
+        for (const auto &protocol:{"modbus-rtu","modbus-ascii"}) {
+            const auto response=Modbus::adu(protocol,0,1,req.pdu);
+            QByteArray buffer=response.left(8);
+            QVERIFY(Modbus::takeSerialResponse(protocol,1,0x16,buffer).isEmpty());
+            buffer+=response.mid(8)+Modbus::adu(protocol,0,1,QByteArray::fromHex("9601"));
+            QCOMPARE(Modbus::takeSerialResponse(protocol,1,0x16,buffer),req.pdu);
+            QCOMPARE(Modbus::takeSerialResponse(protocol,1,0x16,buffer).toHex(),"9601");
+            QVERIFY(buffer.isEmpty());
+        }
+        QVERIFY(!Modbus::prepare(row,"ABCD",true,"2",req).isEmpty());
+        row["access"]="RO";
+        QVERIFY(!Modbus::prepare(row,"ABCD",true,"1",req).isEmpty());
+        row["access"]="RW";
+        for (const auto &address:{"400001.16","400001.-1","400001.","400001.1.2","00001.3","300001.3","400000.1","465537.0"}) {
+            row["address"]=address;
+            QVERIFY(Modbus::describeAddress(address).value("invalid").toBool());
+            QVERIFY(!Modbus::prepare(row,"ABCD",true,"1",req).isEmpty());
+            QVERIFY(!Modbus::prepare(row,"ABCD",false,{},req).isEmpty());
+        }
+        row["address"]="400031.0";
+        row["kind"]="UInt16";
+        QVERIFY(Modbus::prepare(row,"ABCD",true,"1",req).contains("Bool"));
+        row["address"]="400031";
+        QCOMPARE(Modbus::prepare(row,"ABCD",true,"1",req),QString());
+        QCOMPARE(req.pdu.toHex(),"06001e0001");
+        QCOMPARE(Modbus::decode(req,req.pdu,value),QString());
+        QCOMPARE(value,"1");
+    }
     void byteOrderAndWireFrames()
     {
         const QVariantMap reg{{"kind","UInt32"},{"address","40001"}};

@@ -6,6 +6,7 @@ import Workbench.Models
 import QtQuick.Controls
 import QtQuick.Layouts
 import "../Domain/MesObservations.js" as Observations
+import "../../../remote/monitors.js" as Monitors
 
 ColumnLayout {
     id:panel
@@ -13,6 +14,7 @@ ColumnLayout {
     required property var line
     readonly property var controller:monitor.workflow
     readonly property var stations:line.stations||[]
+    readonly property var monitorPlan:Monitors.stationMonitorPlan(line)
     readonly property var states:stations.map(s=>Observations.stationState(monitor.catalog,line,s,monitor.sampleAt))
     readonly property int offlineCount:states.filter(s=>s==="offline").length
     readonly property var lineAlarms:monitor.alarmsFor(line)
@@ -35,16 +37,19 @@ ColumnLayout {
     }
     component Count:Label {code:true;font.pixelSize:12;font.bold:true}
     Rectangle {
-        id:lineHead;Layout.fillWidth:true;implicitHeight:48
+        id:lineHead;objectName:"fieldLineHeader_"+panel.line.id
+        Layout.fillWidth:true;implicitHeight:stacked?88:48
+        readonly property bool stacked:width<740
         topLeftRadius:monitor.theme.panelRadius;topRightRadius:topLeftRadius
         color:Qt.tint(monitor.theme.surface,Qt.alpha(monitor.theme.elevated,.48))
         readonly property color statusInk:panel.alerting?monitor.theme.red:panel.badge==="部分停机"?monitor.theme.amber:monitor.stateColor(panel.processState)
         readonly property var master:monitor.catalog.byDevice[panel.line.masterDeviceId]
         RowLayout {
-            anchors.fill:parent;anchors.leftMargin:panel.pad;anchors.rightMargin:panel.pad;spacing:7
+            anchors {left:parent.left;right:parent.right;leftMargin:panel.pad;rightMargin:panel.pad+(lineHead.stacked?0:commands.width+16)}
+            height:48;spacing:7
             Rectangle {implicitWidth:27;implicitHeight:27;radius:6;color:monitor.theme.accentSoft;border.color:Qt.alpha(monitor.theme.accentInk,.45)
                 Glyph{anchors.centerIn:parent;name:"topology";size:16;color:monitor.theme.accentInk}}
-            Label {id:lineName;text:panel.line.name;font.bold:true;font.pixelSize:16;Layout.maximumWidth:panel.width*.32
+            Label {id:lineName;text:panel.line.name;font.bold:true;font.pixelSize:16;Layout.minimumWidth:0;Layout.maximumWidth:panel.width*.32
                 HoverHandler{id:nameHover;blocking:false}
                 ToolTip.visible:nameHover.hovered && truncated;ToolTip.delay:380;ToolTip.text:text}
             Count{text:String(panel.stations.length)}
@@ -63,9 +68,35 @@ ColumnLayout {
                     Rectangle{anchors.verticalCenter:parent.verticalCenter;width:7;height:7;radius:4;color:lineHead.statusInk}
                     Label{objectName:"fieldCommandState";text:panel.badge;font.bold:true;font.pixelSize:12;color:lineHead.statusInk}}}
         }
+        RowLayout {
+            id:commands
+            anchors {right:parent.right;rightMargin:panel.pad;top:parent.top;topMargin:lineHead.stacked?48:8}
+            width:lineHead.stacked?lineHead.width-2*panel.pad:304
+            height:32;spacing:8
+            Repeater {
+                model:Object.keys(panel.controller.labels)
+                delegate:DisabledTipHost {
+                    id:slot
+                    required property string modelData
+                    Layout.fillWidth:true;Layout.preferredWidth:1;Layout.fillHeight:true
+                    disabled:!button.enabled;reason:button.disabledReason
+                    MesCommandButton {
+                        id:button;anchors.fill:parent
+                        objectName:"fieldLine_"+command
+                        theme:panel.monitor.theme;command:slot.modelData
+                        scopeName:panel.line.name;text:"一键"+panel.controller.labels[command]
+                        disabledReason:panel.controller.lineDisabledReason(panel.line,command)
+                            || (panel.monitor.canOperate?"":"当前账号没有操作权限，请登录有操作权限的账号")
+                        enabled:!disabledReason
+                        onClicked:panel.monitor.perform(panel.line,null,command,null,"")
+                    }
+                }
+            }
+        }
     }
     Divider {}
-    MesLineControls {monitor:panel.monitor;line:panel.line;Layout.fillWidth:true;Layout.leftMargin:panel.pad;Layout.rightMargin:panel.pad
+    MesLineControls {monitor:panel.monitor;line:panel.line;metrics:panel.monitorPlan.general
+        Layout.fillWidth:true;Layout.leftMargin:panel.pad;Layout.rightMargin:panel.pad
         Layout.topMargin:9;Layout.bottomMargin:9}
     RowLayout {
         Layout.fillWidth:true;Layout.leftMargin:panel.pad;Layout.rightMargin:panel.pad;Layout.topMargin:5;spacing:8
@@ -82,14 +113,14 @@ ColumnLayout {
         visible:paramRows.count>0
         spacing:10
         columns:Math.max(1,Math.min(4,paramRows.count,Math.floor((width+spacing)/(270+spacing))))
-        readonly property int cardWidth:Math.min(488,Math.floor((width-(columns-1)*spacing)/columns))
+        readonly property int cardWidth:Math.min(368,Math.floor((width-(columns-1)*spacing)/columns))
         Repeater {
             id:paramRows;model:panel.line?.params || []
             delegate:Card {
                 id:param;required property var modelData
                 width:cards.cardWidth
                 height:content.implicitHeight+20
-                readonly property bool wide:width>=432
+                readonly property bool wide:width>=308
                 readonly property string suffix:panel.line.id+"_"+modelData.id
                 readonly property bool isBool:Observations.booleanParameter(monitor.catalog,panel.line,modelData)
                 readonly property string draftKey:JSON.stringify([panel.line.id,modelData.id])
@@ -99,19 +130,15 @@ ColumnLayout {
                 }
                 GridLayout {
                     id:content;x:12;y:10;width:parent.width-24
-                    columns:param.wide?3:2;columnSpacing:12;rowSpacing:8
-                    // Fixed side columns keep the editor and button in place as readings change.
-                    readonly property int sideWidth:param.wide?108:-1
+                    columns:param.wide?2:1;columnSpacing:12;rowSpacing:8
                     Label {
                         objectName:"fieldParamLabel_"+param.suffix
-                        Layout.row:0;Layout.column:0
-                        Layout.fillWidth:!param.wide;Layout.preferredWidth:content.sideWidth
+                        Layout.fillWidth:!param.wide;Layout.preferredWidth:param.wide?108:-1
                         Layout.minimumWidth:0;font.bold:true
                         text:param.modelData.name+(param.modelData.unit?" ("+param.modelData.unit+")":"")
                         ToolTip.visible:truncated && nameHover.hovered;ToolTip.text:text;HoverHandler{id:nameHover}
                     }
                     RowLayout {
-                        Layout.row:param.wide?0:1;Layout.column:param.wide?1:0;Layout.columnSpan:param.wide?1:2
                         Layout.fillWidth:true;spacing:8
                         VarInput {
                             objectName:"fieldParamInput_"+param.suffix;visible:!param.isBool
@@ -134,18 +161,6 @@ ColumnLayout {
                             enabled:monitor.canOperate && !controller.pendingGroups && (param.isBool?["0","1"].includes(param.draft):param.draft.trim()!=="")
                             onClicked:monitor.perform(panel.line,null,"",param.modelData,param.draft)
                         }
-                    }
-                    Label {
-                        objectName:"fieldParamReadback_"+param.suffix
-                        Layout.row:0;Layout.column:param.wide?2:1
-                        Layout.preferredWidth:content.sideWidth
-                        Layout.maximumWidth:content.width*0.55;Layout.minimumWidth:0;code:true
-                        readonly property var readback: {
-                            void monitor.readingRevision
-                            return Observations.parameterReadback(monitor.catalog,panel.line,param.modelData,monitor.sampleAt)
-                        }
-                        text:"回读 "+readback.summary;color:readback.mixed?monitor.theme.amber:monitor.theme.ink
-                        ToolTip.visible:paramsHover.hovered && readback.details.length>0;ToolTip.text:readback.details;HoverHandler{id:paramsHover}
                     }
                 }
             }
@@ -182,6 +197,7 @@ ColumnLayout {
             }
             MesStationFlow {
                 monitor:panel.monitor;line:panel.line;states:panel.states;alarmsByStation:panel.alarmsByStation
+                monitorPlan:panel.monitorPlan
                 Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:implicitHeight;visible:stations.length>0
             }
         }

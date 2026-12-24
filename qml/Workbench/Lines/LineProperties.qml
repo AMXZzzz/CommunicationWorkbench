@@ -9,6 +9,8 @@ ColumnLayout {
     readonly property var theme:page.theme
     readonly property var st:page.station
     readonly property var ln:page.active
+    readonly property var monitors:page.monitorPlan.byDevice.get(st?.deviceId) || []
+    readonly property var monitorChoices:options(false).filter(o=>!monitors.some(m=>m.variableKey===o.key))
     readonly property int boundCount:st?page.schema.bindingStates(st).filter(s=>s==="bound").length:0
     readonly property var stateStations:ln.stations.filter(s=>!!s.bindings?.state)
     readonly property int inheritedCount:stateStations.filter(s=>s.useLineMapping!==false).length
@@ -153,12 +155,65 @@ ColumnLayout {
     }
 
     Section {
+        objectName:"stationMonitorsSection"
         visible: !!pane.st
         RowLayout{
-            Layout.fillWidth:true
-            Txt{text:"卡片副值"}
-            Pick{options:pane.options(false);chosen:pane.st?.valueKey||"";placeholder:"— 不显示 —";onPicked:key=>pane.page.alterOwner(o=>o.valueKey=key)}
+            Layout.fillWidth:true;spacing:8
+            Glyph {name:"monitor";size:17;color:pane.theme.accentInk}
+            Head{Layout.fillWidth:true;text:"卡片监控"}
+            Txt{
+                objectName:"stationMonitorCount"
+                text:pane.monitors.length+" / "+pane.page.monitorLimit
+                color:pane.monitors.length>pane.page.monitorLimit ? pane.theme.amber : pane.theme.accentInk
+            }
         }
+        Repeater {
+            model:pane.monitors.length
+            RowLayout {
+                id:monitor
+                required property int index
+                readonly property var entry:pane.monitors[index] || ({})
+                readonly property var point:pane.page.schema.variable(entry.variableKey)
+                Layout.fillWidth:true;spacing:6
+                Field {
+                    objectName:"stationMonitorName"+monitor.index; Accessible.name:"监控名称"
+                    Layout.fillWidth:false;Layout.preferredWidth:120
+                    text:monitor.entry.name ?? monitor.point?.name ?? ""
+                    placeholderText:"名称";onTextEdited:pane.page.editMonitor(monitor.entry,"name",text)
+                }
+                Pick {
+                    objectName:"stationMonitorPoint"+monitor.index;Accessible.name:"监控变量"
+                    options:pane.options(false).filter(o=>o.key===chosen || !pane.monitors.some(m=>m.variableKey===o.key))
+                    chosen:monitor.entry.variableKey || "";optional:false
+                    onPicked:key=>pane.page.setMonitor(monitor.entry,key)
+                }
+                Field {
+                    objectName:"stationMonitorUnit"+monitor.index; Accessible.name:"监控单位"
+                    Layout.fillWidth:false;Layout.preferredWidth:58
+                    text:monitor.entry.unit ?? monitor.point?.unit ?? ""
+                    placeholderText:"单位";onTextEdited:pane.page.editMonitor(monitor.entry,"unit",text)
+                }
+                Btn {
+                    objectName:"stationMonitorRemove"+monitor.index;text:"移除";danger:true;plain:true;pad:6
+                    onClicked:pane.page.setMonitor(monitor.entry,"")
+                }
+            }
+        }
+        Pick {
+            objectName:"stationMonitorAdd";Accessible.name:"添加监控变量"
+            visible:pane.monitors.length<pane.page.monitorLimit
+            options:pane.monitorChoices;enabled:options.length>0
+            placeholder:!pane.st?.deviceId ? "请先绑定设备" : enabled ? "＋ 选择监控变量" : "没有可添加的可读变量"
+            onPicked:key=>{if(key)pane.page.setMonitor(null,key)}
+        }
+        Txt {
+            visible:pane.monitors.length>pane.page.monitorLimit
+            text:"卡片只显示前 "+pane.page.monitorLimit+" 项，请移除多余监控";color:pane.theme.amber
+        }
+    }
+
+    Section {
+        visible: !!pane.st && pane.ln.params.length>0
         Repeater{
             model:pane.st?pane.ln.params:[];delegate:RowLayout{
                 id:binding;required property var modelData;Layout.fillWidth:true

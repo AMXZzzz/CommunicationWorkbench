@@ -3,6 +3,7 @@ import "../Domain/DeviceStatus.js" as Status
 import "../Domain/MesObservations.js" as Observations
 import "../Domain/WebExchange.js" as Exchange
 import "../Domain/TemplateCatalog.js" as Templates
+import "../../../remote/monitors.js" as Monitors
 
 QtObject {
     id: bridge
@@ -282,6 +283,10 @@ QtObject {
             }
             if(section==="lines"){
                 const lines=workspace.normalizeRemoteLines(records)
+                for(const line of lines){
+                    const issue=Monitors.stationMonitorPlan(line).problem
+                    if(issue)return denied(issue)
+                }
                 const error=workspace.saveLineRecords(lines)
                 if(error)return denied(error)
                 return result("产线配置已保存")
@@ -301,13 +306,17 @@ QtObject {
         if(!workspace.workflow)return denied("产线监控尚未就绪")
         let error=""
         switch(kind){
+        case "startPreview":
         case "resetPreview":{
             const flow=workspace.workflow, stationId=args.station||""
-            error=flow.resetReview(args.line,stationId,args.alarmScope)
+            const line=flow.lineBy(args.line), station=flow.stationBy(line,stationId)
+            if(!line || (stationId && !station))return denied("产线或工站已移除")
+            const command=kind==="resetPreview"?"reset":"start"
+            error=command==="reset" ? flow.resetReview(args.line,stationId,args.alarmScope)
+                : station ? flow.stationDisabledReason(station,command) : flow.lineDisabledReason(line,command)
             if(error)return denied(error)
-            const line=flow.lineBy(args.line)
-            return {scope:flow.scopeName(line,flow.stationBy(line,stationId)),
-                    points:flow.targets(args.line,stationId,"reset").map(t=>flow.targetDescription(t))}
+            return {scope:flow.scopeName(line,station),
+                    points:flow.describeTargets(flow.targets(args.line,stationId,command),command,stationId)}
         }
         case "command":{
             const receipt=beginReceipt(owner,"产线指令 · "+(workspace.workflow.labels[args.command]||""))

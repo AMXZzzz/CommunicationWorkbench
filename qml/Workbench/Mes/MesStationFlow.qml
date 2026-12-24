@@ -7,6 +7,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "../Domain/BindingCatalog.js" as Bindings
 import "../Domain/MesObservations.js" as Observations
+import "../../../remote/monitors.js" as Monitors
 
 Flickable {
     id: track
@@ -14,6 +15,8 @@ Flickable {
     required property var line
     required property var states
     required property var alarmsByStation
+    required property var monitorPlan
+    readonly property int metricHeight: 27
     readonly property var theme:monitor.theme
     readonly property var stations:line.stations || []
     readonly property int gap:32
@@ -58,11 +61,17 @@ Flickable {
                 readonly property string code:({run:"运行中",stop:"已停止",alarm:"报警",offline:"离线",unknown:modelData.bindings?.state?"状态未知":"在线"})[operatingState]
                 readonly property var commands:Object.keys(track.monitor.workflow.labels).filter(key=>!!modelData.bindings?.[key])
                 readonly property string hint:Observations.stationHint(track.monitor.catalog,track.line,modelData,track.monitor.sampleAt)
-                readonly property var point:Bindings.point(track.monitor.catalog,modelData.valueKey,modelData.deviceId,"read")
-                readonly property string reading:track.monitor.liveValue(modelData.valueKey,modelData.deviceId)
+                readonly property var metrics: {
+                    const group = track.monitorPlan.byDevice.get(modelData.deviceId) || []
+                    // A single subvalue without KPIs retains its large readout.
+                    return group[0]?.kpiIndex === -1 ? [] : group.slice(0, Monitors.stationMonitorLimit)
+                }
+                readonly property string valueKey:metrics.length ? "" : modelData.valueKey || ""
+                readonly property var point:Bindings.point(track.monitor.catalog,valueKey,modelData.deviceId,"read")
+                readonly property string reading:valueKey ? track.monitor.liveValue(valueKey,modelData.deviceId) : ""
                 readonly property string detail: {
                     const valueInfo = reading !== "" ? [point?.name || point?.address, reading, point?.unit].filter(Boolean).join(" ")
-                                    : modelData.valueKey && !point ? "主显变量已失效" : ""
+                                    : valueKey && !point ? "主显变量已失效" : ""
                     return [hint, valueInfo].filter(Boolean).join(" · ")
                 }
                 readonly property var alarms:track.alarmsByStation.get(modelData.id) || []
@@ -71,7 +80,9 @@ Flickable {
                 readonly property bool alerting:operatingState==="alarm" || alarms.length>0
                 readonly property color edgeInk:alerting?(operatingState==="alarm"?track.theme.red:badge.ink):stateInk
                 objectName:"fieldStation_"+modelData.id
-                width:Math.max(234,Math.min(266,Math.round((track.width-3*track.gap)/4)));height:174;radius:10
+                width:Math.max(234,Math.min(266,Math.round((track.width-3*track.gap)/4)))
+                height:174 + track.monitorPlan.maxRows * track.metricHeight
+                radius:10
                 color:hover.hovered?track.theme.elevated:track.theme.surface
                 border.color:activeFocus?track.theme.accentInk:alerting?Qt.alpha(edgeInk,.78)
                     :hover.hovered?stateInk:track.theme.line
@@ -108,6 +119,7 @@ Flickable {
                         BenchText {
                             id:nameLabel;Layout.fillWidth:true;Layout.minimumWidth:0;theme:track.theme
                             text:card.stationName;font.bold:true;font.pixelSize:16
+                            fontSizeMode:Text.HorizontalFit;minimumPixelSize:13
                             HoverHandler{id:nameHover;blocking:false}
                             ToolTip.visible:nameLabel.visible && nameHover.hovered && truncated;ToolTip.text:text;ToolTip.delay:400
                         }
@@ -150,7 +162,8 @@ Flickable {
                 }
                 RowLayout {
                     id:readout
-                    anchors {left:parent.left;right:parent.right;top:head.bottom;bottom:footer.top;leftMargin:12;rightMargin:12}
+                    anchors {left:parent.left;right:parent.right;top:head.bottom;leftMargin:12;rightMargin:12}
+                    height:card.metrics.length ? 35 : footer.y - y
                     spacing:5
                     readonly property bool hasAlarm:card.alarms.length>0
                     readonly property bool hasValue:!hasAlarm && card.operatingState!=="offline" && card.reading!==""
@@ -164,12 +177,16 @@ Flickable {
                         text:readout.hasAlarm ? card.alarms[0].name || "活动报警"
                             : !card.device ? "未绑定设备" : card.operatingState==="offline" ? "设备未连接"
                             : readout.hasValue ? card.point?.name || card.point?.address || "实时读数"
-                            : card.hint || (card.modelData.valueKey ? (card.point?"暂未取得读数":"主显变量已失效") : "—")
+                            : card.hint || (card.metrics.length ? "监控项" : card.valueKey ? (card.point?"暂未取得读数":"主显变量已失效") : "—")
                         font.bold:readout.hasAlarm;color:readout.hasAlarm?badge.ink:track.theme.muted
                         TapHandler {enabled:readout.hasAlarm;cursorShape:Qt.PointingHandCursor;onTapped:badge.activated()}
                         HoverHandler {id:detailHover;blocking:false}
                         ToolTip.visible:readoutLabel.visible && detailHover.hovered && ToolTip.text.length>0
                         ToolTip.delay:380;ToolTip.text:[badge.details,card.detail].filter(Boolean).join("\n")
+                    }
+                    BenchText {
+                        visible:card.metrics.length>0 && !readout.hasAlarm
+                        theme:track.theme;secondary:true;text:"读数"
                     }
                     BenchText {
                         id:valueLabel;objectName:"fieldValue_"+card.modelData.id
@@ -188,6 +205,50 @@ Flickable {
                         theme:track.theme;alarms:card.alarms;animate:card.inView;interactive:true;countOnly:true
                         onActiveFocusChanged:if(activeFocus)track.reveal(card)
                         onActivated:if(alarms.length)track.monitor.showAlarm(alarms[0])
+                    }
+                }
+                Column {
+                    id:measurements
+                    anchors {left:parent.left;right:parent.right;top:readout.bottom;leftMargin:12;rightMargin:12}
+                    Repeater {
+                        model:card.metrics
+                        delegate:Item {
+                            id:metric
+                            required property var modelData
+                            required property int index
+                            readonly property string metricId:modelData.id || card.modelData.id+"_"+index
+                            readonly property var point:Bindings.point(track.monitor.catalog,modelData.variableKey,card.modelData.deviceId,"read")
+                            readonly property string title:modelData.name || point?.name || "变量已失效"
+                            readonly property string value:track.monitor.liveValue(modelData.variableKey,card.modelData.deviceId)
+                            readonly property string unit:modelData.unit ?? point?.unit ?? ""
+                            width:measurements.width;height:track.metricHeight
+                            Accessible.role:Accessible.StaticText
+                            Accessible.name:[title,value || "暂无读数",unit].filter(Boolean).join(" ")
+                            Rectangle {width:parent.width;height:1;color:Qt.alpha(track.theme.line,.58)}
+                            RowLayout {
+                                anchors.fill:parent;spacing:5
+                                BenchText {
+                                    objectName:"fieldMetricName_"+metric.metricId
+                                    Layout.fillWidth:true;Layout.minimumWidth:0
+                                    theme:track.theme;font.pixelSize:13
+                                    text:Monitors.stationMonitorLabel(metric.title,card.device?.name)
+                                }
+                                BenchText {
+                                    objectName:"fieldKpi_"+metric.metricId
+                                    Layout.maximumWidth:measurements.width*.49
+                                    theme:track.theme;code:true;font.pixelSize:15;font.bold:true
+                                    color:metric.value ? track.theme.accentInk : track.theme.muted
+                                    text:metric.value || "—"
+                                }
+                                BenchText {
+                                    visible:!!text;Layout.maximumWidth:measurements.width*.18
+                                    theme:track.theme;secondary:true;font.pixelSize:11;text:metric.unit
+                                }
+                            }
+                            HoverHandler {id:metricHover;blocking:false}
+                            ToolTip.visible:metricHover.hovered;ToolTip.delay:380
+                            ToolTip.text:[metric.title,metric.point?.address,metric.value || "—",metric.unit].filter(Boolean).join("  ")
+                        }
                     }
                 }
                 Rectangle {

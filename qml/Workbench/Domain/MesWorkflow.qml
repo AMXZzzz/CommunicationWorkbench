@@ -215,7 +215,8 @@ QtObject {
         if (!line?.stations?.length) return "当前产线尚未添加工站"
         const list = line.stations.filter(s=>s.bindings?.[command])
         const verb = labels[command] || command
-        if (!list.length) return "本线没有工站参与「" + verb + "」"
+        if (!list.length) return "未绑定「" + verb + "」点位，请在产线配置中为参与的工站选择可写变量"
+        if (command==="reset" && pendingReset(line.id,"")) return "请先确认该产线的全部报警"
         if (list.some(s => canIssue(s, command))) return ""
         const anyBound = list.some(s => !!Bindings.point(catalog, s.bindings?.[command], s.deviceId, "write"))
         if (!anyBound) return "已绑定的「" + verb + "」点位不可写或已失效，请检查产线配置"
@@ -245,6 +246,14 @@ QtObject {
         const point=Bindings.rowFor(catalog,t.key)
         const connect=!catalog.byDevice[t.owner]?.online && requestConnection ? "（先连接设备）" : ""
         return t.name+connect+" · "+point.name+" ["+point.address+"]  写入 "+t.value+(t.pulseMs?"，"+t.pulseMs+" ms 后回零":"")
+    }
+    function describeTargets(list,command,stationId){
+        const lines=list.map(t=>targetDescription(t))
+        if(command==="start"){
+            if(!stationId)lines.push("整线仅下发一次，各工站按各自的写入方式执行。")
+            else if(list.some(t=>t.wire && t.stateWire))lines.push("每 5 秒核对工站状态，偏离目标时重新下发。可撤销保持。")
+        }
+        return lines
     }
     function scopeName(line,station){
         return station ? line.name+" / "+Observations.stationName(catalog,station) : line.name+" · 整线"
@@ -312,7 +321,8 @@ QtObject {
         const next=holds.filter(h=>h.lineId!==lineId || (stationId && h.stationId!==stationId))
         for(const t of list){
             t.actor=actor;t.intent=serial;t.authorized=permit?.valid;intents.set(t.identity,serial)
-            if(command==="reset" || !t.wire || !t.stateWire)continue
+            // Line commands are one-shot. Only an individual station can request state-based retries.
+            if(!stationId || command==="reset" || !t.wire || !t.stateWire)continue
             const l=lineBy(lineId),state=Observations.stationState(catalog,l,stationBy(l,t.stationId),Date.now())
             if(command==="start" && state==="alarm")continue
             next.push(Object.assign({},t,{since:Date.now(),round:0,nextCheck:Date.now()+5000}))

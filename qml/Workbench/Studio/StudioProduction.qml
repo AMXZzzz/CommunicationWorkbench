@@ -82,9 +82,7 @@ QtObject {
         if(b.command==="stop" || parameter && !running.length)return submit(false)
         const lines=[scope]
         if(parameter)lines.push(param.name+" → "+b.value+(param.unit?" "+param.unit:"")+" · 运行中 "+running.map(st=>Observations.stationName(flow.catalog,st)).join("、"))
-        for(const target of targets)lines.push(flow.targetDescription(target))
-        if(b.command==="start" && targets.some(t=>t.wire && t.stateWire))
-            lines.push("每 5 秒核对工站状态，偏离目标时重新下发。可撤销保持。")
+        lines.push(...flow.describeTargets(targets,b.command,b.stationId))
         hub.ask(w,ticket,"确认"+title,lines.join("\n"),"field",yes=>{
             if(yes)submit(true)
             else {audit(title,scope,"用户取消");fail("用户已取消下发","Cancelled")}

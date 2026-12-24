@@ -85,6 +85,10 @@ WorkbenchPopup {
         var rate = Number(periodInput.text)
         if (!name) { errorText = "请填写变量名称"; nameInput.forceActiveFocus(); return }
         if (!raw && !address) { errorText = "请填写变量地址"; addressInput.forceActiveFocus(); return }
+        if (addressHint.invalid) { errorText = addressHint.text; addressInput.forceActiveFocus(); return }
+        if (addressHint.registerBit !== undefined && dataType.currentText !== "Bool") {
+            errorText = "保持寄存器位地址需要 Bool 类型"; dataType.forceActiveFocus(); return
+        }
         if (!raw && accessPicker.currentIndex!==2 && (!periodInput.acceptableInput || rate < 1)) {
             errorText = "请输入大于零的轮询周期"; periodInput.forceActiveFocus(); return
         }
@@ -147,7 +151,7 @@ WorkbenchPopup {
                     Caption { text: "地址" }
                     VarInput { id: addressInput; objectName: "variableAddress"; theme: editor.theme; Layout.fillWidth: true; font.family: editor.theme.mono
                         readonly property string protocol:editor.deviceChoices[editor.chosenDevice]?.protocol||""
-                        placeholderText:protocol.startsWith("modbus-")?"例如 40001 或 holding:0":protocol==="panasonic-mewtocol"?"例如 DT0 或 R100":
+                        placeholderText:protocol.startsWith("modbus-")?"例如 400001 或 400001.3":protocol==="panasonic-mewtocol"?"例如 DT0 或 R100":
                             protocol==="siemens-s7-200smart"?"例如 VW0 或 V0.0":protocol==="siemens-s7-1200"?"例如 DB1.DBW2 或 M0.0":"寄存器地址" }
                 }
             }

@@ -176,6 +176,8 @@ function lineForm(original,initialSection="stations",focusId="") {
   const build = () => {
     drawMaster();
     body.replaceChildren();
+    const monitors = stationMonitorPlan(line);
+    const points = new Map(state.config.variables.map(p=>[p.key,p]));
     for (const tab of tabs.children)
       tab.setAttribute("aria-current", String(tab.dataset.group === selected));
     const list = line[selected] || (line[selected] = []);
@@ -214,12 +216,29 @@ function lineForm(original,initialSection="stations",focusId="") {
         item.bindings ||= {};
         item.commands ||= {};
         item.paramBindings ||= {};
-        edit(
-          item,
-          "valueKey",
-          "监控卡显示点位",
-          item.deviceId ? pointOptions(item.deviceId) : [["", "未绑定"]],
-        );
+        const metrics=monitors.byDevice.get(item.deviceId)||[];
+        const editor=node("fieldset",null,"station-monitor-editor");
+        editor.append(node("legend","卡片监控 "+metrics.length+" / "+stationMonitorLimit));
+        const choices=item.deviceId ? pointOptions(item.deviceId).slice(1) : [];
+        const available=choices.filter(([key])=>!metrics.some(m=>m.variableKey===key));
+        const change=(entry,key)=>{
+          changeStationMonitor(line,item,entry,points.get(key),uid("kpi"));
+          build();
+        };
+        for(const [n,m] of metrics.entries()){
+          const options=choices.filter(([key])=>key===m.variableKey || !metrics.some(m=>m.variableKey===key));
+          if(!options.some(([key])=>key===m.variableKey))options.push([m.variableKey,"失效引用"]);
+          const [label,input]=field("监控 "+(n+1),m.variableKey,options);
+          input.oninput=()=>change(m,input.value);
+          editor.append(actions(label,button("移除监控",()=>change(m,""))));
+        }
+        if(metrics.length<stationMonitorLimit){
+          const [label,input]=field("添加监控变量","",[["",available.length?"选择变量":"无可用变量"],...available]);
+          input.disabled=!available.length;
+          input.oninput=()=>{if(input.value)change(null,input.value)};
+          editor.append(label);
+        }
+        row.append(editor);
         const rulesGroup = node("fieldset", null, "alarm-rules");
         rulesGroup.append(node("legend", "工站报警规则"), node("p", "触发变量满足设定条件时生成报警。"));
         item.rules ||= [];
@@ -311,6 +330,7 @@ function lineForm(original,initialSection="stations",focusId="") {
               : [["", "未绑定"]],
           );
       } else if (selected === "kpis") {
+        const previous={...item};
         edit(
           item,
           "source",
@@ -319,7 +339,12 @@ function lineForm(original,initialSection="stations",focusId="") {
             ["variable", "变量"],
             ["constant", "常量"],
           ],
-          () => build(),
+          () => {
+            detachMonitorValue(line,previous);
+            if(item.source==="variable" && monitors.byDevice.get(item.deviceId)?.length>=stationMonitorLimit)
+              item.deviceId=item.variableKey="";
+            build();
+          },
         );
         if (item.source === "constant") edit(item, "constant", "常量");
         else
@@ -327,11 +352,15 @@ function lineForm(original,initialSection="stations",focusId="") {
             item,
             "variableKey",
             "可读变量",
-            pointOptions(""),
-            (key) =>
-              (item.deviceId =
-                state.config.variables.find((v) => v.key === key)?.deviceId ||
-                ""),
+            pointOptions("").filter(([key])=>{
+              const owner=points.get(key)?.deviceId, group=monitors.byDevice.get(owner);
+              return !group || owner===item.deviceId || group.length<stationMonitorLimit;
+            }),
+            key=>{
+              detachMonitorValue(line,previous);
+              item.deviceId=points.get(key)?.deviceId||"";
+              build();
+            },
           );
         edit(item, "unit", "单位");
       } else if (selected === "params") {
@@ -363,6 +392,7 @@ function lineForm(original,initialSection="stations",focusId="") {
           up,
           down,
           button("移除", () => {
+            if(selected==="kpis")detachMonitorValue(line,item);
             list.splice(i, 1);
             if(selected==="params")for(const station of line.stations||[])if(station.paramBindings)delete station.paramBindings[item.id];
             build();
@@ -437,6 +467,8 @@ function lineForm(original,initialSection="stations",focusId="") {
       line.name = name.value.trim();
       line.masterDeviceId = owner.value;
       if (!line.name) throw Error("请输入产线名称");
+      const issue=stationMonitorPlan(line).problem;
+      if(issue)throw Error(issue);
       selectedItem.lines=line.id;
       return act("editLine",{...context,record:line},revision);
     },

@@ -9,12 +9,14 @@ namespace Modbus {
 QVariantMap describeAddress(const QString &address);
 constexpr quint8 ReportServerId = 0x11;
 constexpr quint8 GetCommEventCounter = 0x0b;
+constexpr quint8 MaskWriteRegister = 0x16;
 bool isRecoveryResponse(quint8 function, const QByteArray &pdu);
 struct Request : Values::Format {
     QByteArray pdu;
     QString writtenValue;
     bool write = false;
-    bool bit = false;
+    bool bit = false; // Coil or discrete input
+    quint16 registerMask = 0; // One bit of a holding register, zero for a whole value
 };
 QString prepare(const QVariantMap &row, const QString &order, bool write, const QString &input, Request &request);
 QString decode(const Request &request, const QByteArray &pdu, QString &value);

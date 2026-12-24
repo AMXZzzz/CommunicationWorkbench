@@ -123,8 +123,7 @@ Item {
             if(error)notify(error,"WRN")
             return
         }
-        const actions=preview.map(t=>controller.targetDescription(t))
-        if(command==="start" && preview.some(t=>t.stateWire && t.wire))actions.push("每 5 秒核对工站状态，偏离目标时重新下发。可撤销保持。")
+        const actions=controller.describeTargets(preview,command,stationId)
         confirmingReset=command==="reset"
         confirmTitle="确认"+(param?"下发 "+param.name:controller.labels[command])
         confirmScope=controller.scopeName(line,station)
@@ -265,7 +264,9 @@ Item {
                 ColumnLayout {
                     visible:!!monitor.selectedLine;Layout.fillWidth:true;spacing:14
                     BenchPanel {
-                        id:summary; theme:monitor.theme; Layout.fillWidth:true; implicitHeight:44
+                        id:summary; objectName:"fieldOverview"; theme:monitor.theme
+                        Layout.fillWidth:true; implicitHeight:44
+                        color:theme.surface
                         readonly property var values:[monitor.lines.length,monitor.overview.solos,
                             monitor.overview.stations+monitor.overview.solos,monitor.overview.running,monitor.overview.offline]
                         Row {

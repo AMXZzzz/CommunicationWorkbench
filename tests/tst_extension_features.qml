@@ -210,6 +210,8 @@ public sealed class Client : Extension
             try { await line.StartAsync(); throw new Exception("unexpected start"); }
             catch (WorkbenchException e) when(e.Code=="Cancelled") { }
             Check((await line.StopAsync()).Succeeded,"stop");
+            Check((await st.GetSnapshotAsync()).Holding.Length==0,"one-shot line stop");
+            Check((await st.StopAsync()).Succeeded,"station stop");
             Check((await st.GetSnapshotAsync()).Holding.Single()=="stop","hold");
             await st.CancelHoldAsync();
             Check((await line.GetSnapshotAsync()).Holding.Length==0,"cancel hold");
@@ -274,6 +276,7 @@ public sealed class Client : Extension
         compare(wire.writes.length,2)
         click("extensionAccept")
         prompt("确认启动")
+        verify(bridge.prompt.message.includes("整线仅下发一次"))
         click("extensionCancel")
         prompt("确认下发 宽度")
         verify(bridge.prompt.message.includes("138"))
@@ -281,7 +284,7 @@ public sealed class Client : Extension
         tryVerify(()=>seen("line-ok") || !bridge.actions.find(a=>a.title==="产线测试").busy)
         if(!seen("line-ok"))logs()
         verify(seen("line-ok"))
-        compare(wire.writes.join(","),"target=12,target=14,target=3,target=2,target=138")
+        compare(wire.writes.join(","),"target=12,target=14,target=3,target=2,target=2,target=138")
         compare(store.alarms.length,2)
         compare(wire.pulse,150)
         verify(seen("raised-扫码异常") && seen("ended-扫码异常"))
@@ -304,6 +307,7 @@ public sealed class Client : Extension
         compare(bridge.routes.size,0)
         act("退出清理")
         prompt("确认启动")
+        verify(bridge.prompt.message.includes("每 5 秒"))
         compare(session.workflow.holds.length,1)
         const written=wire.writes.length
         session.lineRecords=[]

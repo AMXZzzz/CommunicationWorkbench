@@ -7,23 +7,67 @@ const net = require("node:net");
 const path = require("node:path");
 const {chromium} = require("playwright");
 
-function project() {
+// Bind the two test PLCs before starting the workbench so no write can reach an existing service.
+async function mockPlc() {
+  const plc = {word:0x11, writes:[]};
+  const connections=new Set();
+  const server = net.createServer(socket=>{
+    connections.add(socket);
+    socket.once("close",()=>connections.delete(socket));
+    let data=Buffer.alloc(0);
+    socket.on("data",chunk=>{
+      data=Buffer.concat([data,chunk]);
+      while(data.length>=7 && data.length>=6+data.readUInt16BE(4)){
+        const len=6+data.readUInt16BE(4),frame=data.subarray(0,len);
+        data=data.subarray(len);
+        const pdu=frame.subarray(7);
+        if(pdu[0]===3){
+          const reply=Buffer.from([0,5,frame[6],3,2,plc.word>>8,plc.word&255]);
+          socket.write(Buffer.concat([frame.subarray(0,4),reply]));
+          continue;
+        }
+        if(pdu[0]===6)plc.word=pdu.readUInt16BE(3);
+        if(pdu[0]===22){
+          const and=pdu.readUInt16BE(3),or=pdu.readUInt16BE(5);
+          plc.word=(plc.word & and) | (or & ~and);
+        }
+        plc.writes.push([pdu.toString("hex"),plc.word]);
+        // Another task in the PLC sets bit 7 before the timed pulse clear.
+        if(pdu[0]===22 && plc.writes.length===1)plc.word|=0x80;
+        socket.write(frame);
+      }
+    });
+  });
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  return {writes:plc.writes,endpoint:"127.0.0.1:"+server.address().port,close(){
+    server.close();
+    for(const socket of connections)socket.destroy();
+  }};
+}
+
+function project(plcs) {
   return {
     format:"CommunicationWorkbench", version:1,
     devices:["a","b"].map((id,index)=>({
-      id, name:"回环设备 "+id, endpoint:"127.0.0.1:"+(1502+index), station:"1",
+      id, name:"回环设备 "+id, endpoint:plcs[index].endpoint, station:"1",
       protocol:"modbus-tcp", transport:"tcp", order:"ABCD", autoConnect:false
     })),
-    variables:[{key:"n", name:"产量", address:"40001", deviceId:"a", kind:"UInt16", access:"RW", poll:false, period:500}],
+    variables:[
+      {key:"n", name:"产量", address:"400031", deviceId:"a", kind:"UInt16", access:"RW", poll:false, period:500},
+      {key:"bit", name:"启动位", address:"400001.3", deviceId:"b", kind:"Bool", access:"RW", poll:false, period:500}
+    ],
     templates:[{id:"t", name:"测试模板", points:[["状态","UInt16",2,"只读","","40003","st",0]]}],
     lines:[{
-      id:"l", name:"测试线", mapping:["1","0","2"], kpis:[], solos:[], rules:[],
-      stations:["a","b"].map(deviceId=>({id:"s"+deviceId,name:"工站 "+deviceId,deviceId,bindings:{},rules:[]}))
+      id:"l", name:"测试线", mapping:["1","0","2"], solos:[], rules:[],
+      params:[{id:"target",name:"目标产量",unit:"件"}],
+      kpis:[{id:"count",name:"产量",source:"variable",variableKey:"n",deviceId:"a",unit:"件"}],
+      stations:["a","b"].map(deviceId=>({id:"s"+deviceId,name:"工站 "+deviceId,deviceId,
+        valueKey:deviceId==="a"?"n":"",bindings:{},rules:[]}))
     }]
   };
 }
 
-async function check(page) {
+async function check(page,plcs) {
   const errors = [];
   page.on("pageerror", e=>errors.push(e.message));
   const go = async id => {
@@ -33,9 +77,20 @@ async function check(page) {
     assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true,id);
   };
   await page.locator(".station .commands").first().waitFor();
+  assert.equal(await page.locator(".station-readings>div").count(),1);
+  assert.equal(await page.locator(".station").first().locator(".station-readings span").textContent(),"产量");
+  assert.equal(await page.locator(".line-box .metric").count(),0);
   assert.equal(await page.locator(".station .commands").filter({hasText:"仅监测"}).count(),2);
-  assert.equal(await page.locator(".commands button").count(),0);
+  const lineCommands = page.locator(".line-header .commands button");
+  assert.deepEqual(await lineCommands.allTextContents(),["一键启动","一键停止","一键复位"]);
+  assert.equal(await page.locator(".station .commands button").count(),0);
+  assert.equal(await lineCommands.evaluateAll(buttons=>buttons.every(b=>b.disabled && b.title.includes("未绑定"))),true);
+  const parameter = page.locator(".line-param");
+  assert.equal(await parameter.locator("input").count(),1);
+  assert.equal(await parameter.locator("button").count(),1);
+  assert.doesNotMatch(await parameter.innerText(),/回读/);
   await page.getByText("冻结读数",{exact:true}).click();
+  assert.doesNotMatch(await parameter.innerText(),/回读/);
   await page.getByText("恢复实时显示",{exact:true}).click();
   await page.locator("#pageHead button").filter({hasText:"报警记录"}).click();
   await page.locator("#alarms[open]").waitFor();
@@ -52,6 +107,10 @@ async function check(page) {
   const stations = page.locator(".config-station");
   await stations.first().click();
   const dialog = page.locator("#dialog[open]");
+  const editor = dialog.locator(".station-monitor-editor").first();
+  await editor.getByText("移除监控").click();
+  await editor.getByLabel("添加监控变量").selectOption("n");
+  assert.equal(await editor.locator("legend").textContent(),"卡片监控 1 / 4");
   const mapping = dialog.getByText("默认状态映射",{exact:true});
   const status = dialog.getByLabel("状态点位（可选）").first();
   assert.equal(await mapping.count(),0);
@@ -71,8 +130,9 @@ async function check(page) {
   await dialog.locator("#accept").click();
   await dialog.waitFor({state:"hidden"});
   await go("mes");
+  assert.equal(await page.locator(".station-readings>div").count(),1);
   assert.equal(await page.locator(".station .commands button[data-command=start]").count(),1);
-  assert.equal(await page.locator(".line-header .commands button").count(),1);
+  assert.deepEqual(await lineCommands.evaluateAll(buttons=>buttons.map(b=>b.disabled)),[false,true,true]);
   assert.equal(await page.locator(".station .commands").filter({hasText:"仅监测"}).count(),1);
   await go("lines");
   await stations.first().click();
@@ -92,7 +152,8 @@ async function check(page) {
   await dialog.locator("#accept").click();
   await dialog.waitFor({state:"hidden"});
   await go("mes");
-  assert.equal(await page.locator(".commands button").count(),0);
+  assert.equal(await page.locator(".station .commands button").count(),0);
+  assert.deepEqual(await lineCommands.evaluateAll(buttons=>buttons.map(b=>b.disabled)),[true,true,true]);
   await go("lines");
   await stations.first().dragTo(stations.last());
   await page.locator("#dialog[open] #accept").click();
@@ -103,11 +164,48 @@ async function check(page) {
   assert.equal(await page.locator("#dialog[open] select").first().inputValue(),"b");
   await page.click("#cancel");
   await page.locator(".route-list button").first().click();
-  await page.locator(".write-cell input").fill("55");
+  await page.locator("tr").filter({hasText:"启动位"}).getByRole("button",{name:"编辑",exact:true}).click();
+  const bitAddress=dialog.getByLabel("地址",{exact:true});
+  await bitAddress.fill("400001.16");
+  await dialog.locator("#accept").click();
+  await dialog.locator(".error").filter({hasText:"位号为 0–15"}).waitFor();
+  await bitAddress.fill("400001.3");
+  const bitType=dialog.getByLabel("类型");
+  await bitType.selectOption("UInt16");
+  await dialog.locator("#accept").click();
+  await dialog.locator(".error").filter({hasText:"需要 Bool 类型"}).waitFor();
+  await bitType.selectOption("Bool");
+  await dialog.locator("#accept").click();
+  await dialog.waitFor({state:"hidden"});
+  const quantity=page.getByLabel("写入 产量",{exact:true});
+  await quantity.fill("55");
   await page.waitForTimeout(1100); // Allow two live refresh ticks.
-  assert.equal(await page.locator(".write-cell input").inputValue(),"55");
-  assert.equal(await page.locator(".write-cell button").isDisabled(),true);
+  assert.equal(await quantity.inputValue(),"55");
+  assert.equal(await page.locator(".write-cell").filter({has:quantity}).locator("button").isDisabled(),true);
+  await go("lines");
+  await stations.first().click();
+  const rows=dialog.locator("article").filter({has:page.getByLabel("工站显示名")});
+  // The drag test above put B first. One start click must pulse B and write A once.
+  await rows.nth(0).getByLabel("启动点位（可选）").selectOption("bit");
+  await rows.nth(0).getByLabel("写入方式").selectOption("pulse");
+  await rows.nth(0).getByLabel("脉冲时长 ms").fill("300");
+  await rows.nth(1).getByLabel("启动点位（可选）").selectOption("n");
+  await rows.nth(1).getByLabel("写入方式").selectOption("hold");
+  await dialog.locator("#accept").click();
+  await dialog.waitFor({state:"hidden"});
+  await go("mes");
+  await lineCommands.first().click();
+  assert.match(await dialog.innerText(),/整线仅下发一次/);
+  assert.match(await dialog.innerText(),/\[400031\].*写入 1/);
+  assert.match(await dialog.innerText(),/\[400001\.3\].*写入 1，300 ms 后回零/);
+  assert.deepEqual(plcs.map(p=>p.writes.length),[0,0]);
+  await dialog.locator("#accept").click();
+  await dialog.waitFor({state:"hidden"});
+  for(let i=0;i<100 && (plcs[0].writes.length<1 || plcs[1].writes.length<2);i++)await page.waitForTimeout(50);
+  assert.deepEqual(plcs[0].writes,[["06001e0001",1]]);
+  assert.deepEqual(plcs[1].writes,[["160000fff70008",0x19],["160000fff70000",0x91]]);
   await page.setViewportSize({width:390,height:844});
+  assert.equal(await lineCommands.evaluateAll(buttons=>buttons.every(b=>b.getBoundingClientRect().right<=innerWidth)),true);
   await page.click("#navToggle");
   await go("lines");
   assert.deepEqual(errors,[]);
@@ -121,8 +219,9 @@ async function main() {
   const probe = net.createServer();
   await new Promise(resolve=>probe.listen(0,"127.0.0.1",resolve));
   const {port} = probe.address();
+  const plcs=await Promise.all([mockPlc(),mockPlc()]);
   await new Promise(resolve=>probe.close(resolve));
-  fs.writeFileSync(file,JSON.stringify(project()));
+  fs.writeFileSync(file,JSON.stringify(project(plcs)));
   fs.writeFileSync(file+".access.json",JSON.stringify({enabled:true,localOnly:true,bind:"127.0.0.1",port}));
   const host = spawn(exe,["--serve","--project",file],{cwd:dir,windowsHide:true,stdio:"ignore"});
   let browser;
@@ -136,9 +235,10 @@ async function main() {
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     await page.goto(url);
-    await check(page);
+    await check(page,plcs);
     console.log("Browser workbench smoke passed");
   } finally {
+    plcs.forEach(p=>p.close());
     host.kill();
     await browser?.close();
   }

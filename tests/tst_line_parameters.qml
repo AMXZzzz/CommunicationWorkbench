@@ -45,6 +45,87 @@ TestCase {
         flow.activeWorkspace=true;flow.observe(Date.now())
     }
     function cleanup(){flow.activeWorkspace=false}
+    function test_header_dispatch_by_station() {
+        const lines=clone(flow.lines)
+        const [a,b]=lines[0].stations
+        a.commands.start={value:"1",mode:"hold"}
+        b.commands.start={value:"1",mode:"pulse",pulseMs:300}
+        b.bindings.stop=""
+        a.bindings.reset=""
+        flow.lines=lines
+        flow.rows=flow.rows.map(r=>r.key==="Aa"?Object.assign({},r,{address:"400031"}):
+            r.key==="Ba"?Object.assign({},r,{address:"400001.3",kind:"Bool"}):r)
+        const win=windowType.createObject(null)
+        try {
+            win.requestActivate()
+            const field=findChild(win.contentItem,"field"),header=findChild(field,"fieldLineHeader_L")
+            const badge=findChild(header,"fieldCommandState"),dialog=findChild(field,"fieldConfirm")
+            const buttons=["start","stop","reset"].map(c=>findChild(header,"fieldLine_"+c))
+            const [start,stop,reset]=buttons
+            waitForRendering(header)
+            tryVerify(()=>buttons.every(b=>b.visible && b.enabled && b.width>=80 && b.height>=28))
+            compare(buttons.map(b=>b.text),["一键启动","一键停止","一键复位"])
+            function pos(item){return item.mapToItem(header,0,0)}
+            function checkRow(){
+                verify(pos(start).x>=0 && pos(reset).x+reset.width<=header.width)
+                verify(pos(start).x+start.width<pos(stop).x && pos(stop).x+stop.width<pos(reset).x)
+                verify(pos(start).y>=0 && pos(start).y+start.height<=header.height)
+            }
+            checkRow()
+            verify(pos(start).x>pos(badge).x+badge.width)
+            field.canOperate=false
+            verify(buttons.every(b=>!b.enabled && b.disabledReason.includes("权限")))
+            mouseClick(stop);compare(sent.length,0)
+            field.canOperate=true
+            tryCompare(start,"enabled",true)
+            mouseClick(start);tryCompare(dialog,"opened",true);compare(sent.length,0)
+            verify(field.confirmText.includes("[400031]") && field.confirmText.includes("[400001.3]"))
+            verify(field.confirmText.includes("仅下发一次") && !field.confirmText.includes("5 秒"))
+            mouseClick(findChild(dialog,"fieldConfirmAccept"));tryCompare(dialog,"visible",false)
+            compare(sent.map(s=>[s.key,s.value,s.pulse]),[["Aa","1",0],["Ba","1",300]])
+            verify(!start.enabled && stop.enabled && !reset.enabled)
+            for(const s of sent)s.receipt("")
+            compare(field.workflow.holds.length,0)
+            sent=[]
+            win.width=480
+            tryVerify(()=>pos(start).y>pos(badge).y+badge.height)
+            checkRow()
+            mouseClick(stop);compare(dialog.visible,false)
+            compare(sent.map(s=>s.key),["Ab"]);sent.shift().receipt("")
+            compare(field.workflow.holds.length,0)
+            mouseClick(reset);tryCompare(dialog,"opened",true);compare(sent.length,0)
+            mouseClick(findChild(dialog,"fieldConfirmAccept"));tryCompare(dialog,"visible",false)
+            compare(sent.map(s=>s.key),["Br"]);sent.shift().receipt("")
+            sample("Bw","1");field.workflow.observe(Date.now())
+            verify(!reset.enabled && reset.disabledReason.includes("报警"))
+        } finally {win.close();win.destroy();wait(20)}
+    }
+    function test_only_single_station_retries_when_state_does_not_follow() {
+        const lines=clone(flow.lines)
+        lines[0].stations[1].commands.start.value="7"
+        flow.lines=lines
+        flow.rows=flow.rows.map(r=>Object.assign({},r,{period:30000}))
+        for(const command of ["start","stop"]){
+            const state=command==="start"?"0":"1"
+            sample("As",state);sample("Bs",state)
+            sent=[]
+            compare(flow.execute("L","",command,true),"")
+            compare(sent.map(s=>s.value),command==="start"?["1","7"]:["1","1"])
+            for(const write of sent)write.receipt("")
+            compare(flow.holds.length,0)
+            flow.service(Date.now()+6000)
+            flow.service(Date.now()+12000)
+            compare(sent.length,2)
+            compare(flow.execute("L","A",command,true),"")
+            sent[2].receipt("")
+            compare(flow.holds.length,1)
+            flow.service(Date.now()+6000)
+            compare(sent.length,4)
+            compare(sent[3].key,sent[2].key)
+            sent[3].receipt("")
+            flow.cancelHold("L","A")
+        }
+    }
     function test_optional_commands_by_station() {
         const lines=clone(flow.lines),line=lines[0]
         line.stations[0].bindings={state:"As",start:"Aa",stop:"Ab"}
@@ -105,9 +186,9 @@ TestCase {
         flow.devices=devices
         compare(flow.execute("L","","start",true),"")
         compare(connected,["A"])
-        compare(flow.holds.map(h=>h.stationId+" "+h.command),["A start"])
+        compare(flow.holds.length,0)
         compare(flow.execute("L","","stop",false),"")
-        compare(flow.holds.map(h=>h.stationId+" "+h.command),["B stop"])
+        compare(flow.holds.length,0)
         compare(sent.length,1)
         compare(sent[0].key,"Bb")
         sent[0].receipt("")
@@ -142,23 +223,23 @@ TestCase {
             win.requestActivate()
             const grid=findChild(win.contentItem,"fieldParamGrid_L")
             const label=findChild(grid,"fieldParamLabel_L_width"),input=findChild(grid,"fieldParamInput_L_width")
-            const send=findChild(grid,"fieldSendParam_L_width"),readback=findChild(grid,"fieldParamReadback_L_width")
+            const send=findChild(grid,"fieldSendParam_L_width")
             function x(item){return item.mapToItem(grid,0,0).x}
             function y(item){return item.mapToItem(grid,0,0).y}
             waitForRendering(grid)
             verify(grid.width>1000 && input.width>=100 && input.width<=160, "editor width " + input.width)
             verify(!label.truncated && x(label)+label.width<=x(input))
-            verify(x(input)+input.width<=x(send) && x(send)+send.width<=x(readback))
-            verify(x(readback)+readback.width<=500)
+            compare(findChild(grid,"fieldParamReadback_L_width"),null)
+            verify(x(input)+input.width<=x(send) && x(send)+send.width<=368)
+            compare(grid.children[0].width-x(send)-send.width,12)
             const sendX=x(send)
             setParamInput(input,"160")
             sample("Ap","220")
-            tryVerify(()=>readback.text.includes("不一致"))
             waitForRendering(grid)
             compare(x(send),sendX)
-            win.width=400
-            tryVerify(()=>grid.width<400 && y(input)>=y(label)+label.height)
-            verify(x(label)+label.width<=x(readback) && x(readback)+readback.width<=grid.width)
+            win.width=340
+            tryVerify(()=>grid.width<308 && y(input)>=y(label)+label.height)
+            verify(x(label)+label.width<=grid.width && !label.truncated)
             verify(x(input)+input.width<=x(send) && x(send)+send.width<=grid.width)
             win.width=1480
             tryVerify(()=>grid.width>1200 && x(send)===sendX)
@@ -272,9 +353,11 @@ TestCase {
             }
         } finally {win.close();win.destroy();wait(20)}
     }
-    function test_line_parameter_button_replies_and_readback() {
+    function test_line_parameter_receipts_and_station_readings() {
         const line=clone(flow.lines[0])
         line.params[0].unit="rpm"
+        line.kpis=line.stations.map(s=>({id:s.id,source:"variable",deviceId:s.deviceId,
+            name:"转速",unit:"rpm",variableKey:s.paramBindings.speed}))
         line.stations.push({id:"C",name:"无此参数",deviceId:"C",bindings:{},paramBindings:{},rules:[]})
         flow.lines=[line]
         const win=windowType.createObject(null)
@@ -282,7 +365,8 @@ TestCase {
             win.requestActivate()
             const field=findChild(win.contentItem,"field"), key="L_speed"
             const input=findChild(field,"fieldParamInput_"+key),send=findChild(field,"fieldSendParam_"+key)
-            const readback=findChild(field,"fieldParamReadback_"+key)
+            const a=findChild(findChild(field,"fieldStation_A"),"fieldKpi_A")
+            const b=findChild(findChild(field,"fieldStation_B"),"fieldKpi_B")
             tryVerify(()=>input.width>30 && send.visible)
             verify(!send.enabled);setParamInput(input,"42");mouseClick(send)
             compare(sent.map(s=>s.key).join(","),"Ap,Bp")
@@ -293,8 +377,10 @@ TestCase {
             compare(field.workflow.lastOutcome.success,1);verify(field.workflow.lastOutcome.details.join(" ").includes("工站 B · 超时"))
             mouseClick(send);compare(sent.length,4)
             sent[2].receipt("");sent[3].receipt("");tryCompare(input,"text","")
-            compare(readback.text,"回读 0 rpm")
-            sample("Ap","42");tryVerify(()=>readback.text.includes("不一致"));sample("Bp","42");tryCompare(readback,"text","回读 42 rpm")
+            compare(a.text,"0");compare(b.text,"0")
+            sample("Ap","42");tryCompare(a,"text","42");compare(b.text,"0")
+            sample("Bp","42");tryCompare(b,"text","42")
+            compare(findChild(field,"fieldParamReadback_"+key),null)
             setParamInput(input,"54");mouseClick(send);compare(sent.length,6)
             setParamInput(input,"55");sent[4].receipt("");sent[5].receipt("");compare(input.text,"55")
         } finally {win.close();win.destroy();wait(20)}

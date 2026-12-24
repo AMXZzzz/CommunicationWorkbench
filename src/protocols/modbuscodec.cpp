@@ -22,9 +22,19 @@ int areaCode(QChar digit)
     default: return 0;
     }
 }
-bool address(QString text, int &function, int &offset)
+bool address(QString text, int &function, int &offset, int &bit)
 {
     text = text.trimmed().toLower();
+    bit = -1;
+    const auto dot = text.indexOf('.');
+    if (dot >= 0) {
+        static const QRegularExpression bitNumber("^[0-9]{1,2}$");
+        const auto suffix = text.mid(dot + 1);
+        if (!bitNumber.match(suffix).hasMatch()) return false;
+        bit = suffix.toInt();
+        if (bit > 15) return false;
+        text = text.left(dot).trimmed();
+    }
     static const QHash<QString,int> areas{{"coil",1},{"discrete",2},{"holding",3},{"input",4}};
     const int colon = text.indexOf(':');
     int base = 0;
@@ -45,7 +55,7 @@ bool address(QString text, int &function, int &offset)
     bool ok;
     text=text.trimmed();
     const uint number = text.toUInt(&ok);
-    if (!function || !ok || !digits.match(text).hasMatch() || number < uint(base) || number - base > 65535)
+    if (!function || (bit >= 0 && function != 3) || !ok || !digits.match(text).hasMatch() || number < uint(base) || number - base > 65535)
         return false;
     offset = int(number) - base;
     return true;
@@ -56,13 +66,16 @@ bool address(QString text, int &function, int &offset)
 QVariantMap describeAddress(const QString &input)
 {
     const QString raw=input.trimmed();
-    if(raw.isEmpty())return {{"text","标准编号从 1 起算，例如 400001 是第一个保持寄存器，005010 是第 5010 个线圈。"}};
-    int function=0,offset=0;
-    if(!address(raw,function,offset)) {
+    if(raw.isEmpty())return {{"text","标准编号从 1 起算。400001 是第一个保持寄存器，400001.3 指定位 3（Bool，位号 0–15），005010 是第 5010 个线圈。"}};
+    int function,offset,bit;
+    if(!address(raw,function,offset,bit)) {
+        if(raw.contains('.')) return {{"text","保持寄存器位地址应为 400001.3 或 holding:0.3，位号为 0–15。"},{"warning",true},{"invalid",true}};
         static const QRegularExpression stationPrefix(R"(^\d{1,3}:)");
         const QString reason=stationPrefix.match(raw).hasMatch() ? "站号请在设备管理填写，每个从站选择独立设备。" : "使用 0/1/3/4 区标准编号或 holding:0 等区内偏移。";
         return {{"text","地址被拒绝："+reason},{"warning",true}};
     }
+    if(bit>=0) return {{"text",QString("保持寄存器，区内偏移 %1，位 %2（Bool）。写入需设备支持 FC22 掩码写，只改变这一位。").arg(offset).arg(bit)},
+                       {"registerBit",bit}};
     static const QStringList names{"","线圈","离散输入","保持寄存器","输入寄存器"};
     QString text=QString("%1，区内偏移 %2。").arg(names[function]).arg(offset);
     const bool ambiguous=raw.size()==5 && raw.front()!='0' && function!=3 && raw.at(1).isDigit();
@@ -72,14 +85,19 @@ QVariantMap describeAddress(const QString &input)
 
 QString prepare(const QVariantMap &row, const QString &order, bool write, const QString &input, Request &r)
 {
-    int fn, offset;
-    if (!address(row.value("address").toString(), fn, offset)) return "无效的 Modbus 地址";
+    int fn, offset, bit;
+    if (!address(row.value("address").toString(), fn, offset, bit)) return "无效的 Modbus 地址";
     const QString access = row.value("access").toString().toUpper();
     if (write && (access == "RO" || fn == 2 || fn == 4)) return "此变量只读";
     if (!write && access == "WO") return "此变量只写";
+    r = Request{};
     Values::configure(r,row);
     r.order = order; r.write = write; r.bit = fn <= 2;
     if (r.bit && r.kind != "Bool") return "位区需要 Bool 类型";
+    if (bit >= 0) {
+        if (r.kind != "Bool") return "保持寄存器位地址需要 Bool 类型";
+        r.registerMask = quint16(1u << bit);
+    }
     if (r.bytes <= 0 || r.bytes > (write ? 246 : 250)) return "变量类型或字节长度无效";
     const int count = (r.bytes + 1) / 2;
     if (offset + count > 65536) return "寄存器范围越界";
@@ -91,6 +109,14 @@ QString prepare(const QVariantMap &row, const QString &order, bool write, const 
     const QString error = Values::encode(r, input, data);
     if (!error.isEmpty()) return error;
     r.writtenValue = Values::format(r, data);
+    if (r.registerMask) {
+        // FC22 preserves all other bits at the slave, including changes from other writers.
+        r.pdu.append(char(MaskWriteRegister));
+        appendWord(r.pdu, offset);
+        appendWord(r.pdu, quint16(~r.registerMask));
+        appendWord(r.pdu, r.writtenValue == "ON" ? r.registerMask : 0);
+        return {};
+    }
     r.pdu.append(char(r.bit ? 5 : count == 1 ? 6 : 16)); appendWord(r.pdu, offset);
     if (r.bit) appendWord(r.pdu, r.writtenValue == "ON" ? 0xff00 : 0);
     else {
@@ -103,16 +129,22 @@ QString decode(const Request &r, const QByteArray &pdu, QString &value)
 {
     if (pdu.isEmpty()) return "空 Modbus 响应";
     const quint8 fn = quint8(pdu[0]);
-    if (fn == (quint8(r.pdu[0]) | 0x80) && pdu.size() == 2)
+    if (fn == (quint8(r.pdu[0]) | 0x80) && pdu.size() == 2) {
+        if (quint8(r.pdu[0]) == MaskWriteRegister && pdu[1] == 1)
+            return "Modbus 异常码 01，设备不支持 FC22 掩码写，未改用整字写入";
         return QString("Modbus 异常码 %1").arg(quint8(pdu[1]), 2, 16, QChar('0'));
+    }
     if (fn != quint8(r.pdu[0])) return "响应功能码不匹配";
     if (r.write) {
-        if (pdu != r.pdu.left(5)) return "写入应答与请求不匹配";
+        if (pdu != (fn == MaskWriteRegister ? r.pdu : r.pdu.left(5))) return "写入应答与请求不匹配";
         value = r.writtenValue;
     } else {
         int bytes = r.bit ? 1 : ((r.bytes + 1) & ~1);
         if (pdu.size() != 2 + bytes || quint8(pdu[1]) != bytes) return "响应字节数错误";
-        value = r.bit ? (quint8(pdu[2]) & 1 ? "ON" : "OFF") : Values::format(r, pdu.mid(2));
+        if (r.registerMask)
+            value = (qFromBigEndian<quint16>(pdu.constData()+2) & r.registerMask) ? "ON" : "OFF";
+        else
+            value = r.bit ? (quint8(pdu[2]) & 1 ? "ON" : "OFF") : Values::format(r, pdu.mid(2));
     }
     return {};
 }
@@ -172,7 +204,7 @@ QByteArray takeSerialResponse(const QString &protocol,quint8 station,quint8 func
     while (buffer.size()>=3) {
         const quint8 fn=quint8(buffer[1]);
         if (quint8(buffer[0])!=station || (fn&0x7f)!=function) {buffer.remove(0,1);continue;}
-        const int length=fn&0x80 ? 5 : (fn<=4 || fn==ReportServerId) ? 5+quint8(buffer[2]) : 8;
+        const int length=fn&0x80 ? 5 : (fn<=4 || fn==ReportServerId) ? 5+quint8(buffer[2]) : fn==MaskWriteRegister ? 10 : 8;
         if (length>256) {buffer.remove(0,1);continue;}
         if (buffer.size()<length) return {};
         auto frame=buffer.first(length);

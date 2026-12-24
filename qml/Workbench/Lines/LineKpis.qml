@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Workbench.Primitives
 import QtQuick.Layouts
+import "../../../remote/monitors.js" as Monitors
 
 ColumnLayout {
     id: editor
@@ -19,6 +20,28 @@ ColumnLayout {
         return metric?.deviceId ? "device:" + metric.deviceId : "unbound"
     }
     function edit(index, field, value) {page.alter(line=>line.kpis[index][field]=value)}
+    function updateBinding(index, field, value) {
+        const metric=metrics[index]
+        if (metric[field]===value) return
+        const owner=field==="variableKey" ? page.schema.variableOwner(value) : metric.deviceId
+        const group=page.monitorPlan.byDevice.get(owner)
+        if (!(field==="source" && value==="constant") && group?.length>=page.monitorLimit && !group.some(k=>k.kpiIndex===index)) {
+            page.notify("该工站已配置 "+page.monitorLimit+" 项监控")
+            return
+        }
+        page.alter(line=>{
+            const item=line.kpis[index]
+            Monitors.detachMonitorValue(line,item)
+            item[field]=value
+            item.deviceId=owner
+        })
+    }
+    function removeMetric(index) {
+        page.alter(line=>{
+            Monitors.detachMonitorValue(line,line.kpis[index])
+            line.kpis.splice(index,1)
+        })
+    }
     function move(from,to) {
         if(from===to || from<0 || to<0 || to>=metrics.length)return
         page.alter(line=>line.kpis.splice(to,0,line.kpis.splice(from,1)[0]))
@@ -57,6 +80,7 @@ ColumnLayout {
             required property int index
             readonly property var metric: editor.metrics[index] || ({})
             readonly property string owner: editor.groupKey(metric)
+            readonly property var cardMetrics: metric.source!=="constant" ? editor.page.monitorPlan.byDevice.get(metric.deviceId) : null
             readonly property bool startsGroup: index === 0 || owner !== editor.groupKey(editor.metrics[index - 1])
             readonly property real rowCenter: row.y + row.height / 2
             Layout.fillWidth: true
@@ -76,11 +100,16 @@ ColumnLayout {
                 }
                 Label {
                     objectName: "kpiOwner" + group.index
-                    Layout.maximumWidth: Math.max(0, group.width - 42)
+                    Layout.minimumWidth: 0
                     text: group.owner === "constant" ? "常量" : group.owner === "unbound" ? "待绑定变量"
                           : editor.page.schema.deviceName(group.metric.deviceId)
                     color: editor.theme.accentInk
                     font.weight: Font.DemiBold
+                }
+                Label {
+                    visible: !!group.cardMetrics
+                    text: "卡片监控 "+(group.cardMetrics?.length || 0)+" / "+editor.page.monitorLimit
+                    secondary:true;color:group.cardMetrics?.length>editor.page.monitorLimit ? editor.theme.amber : editor.theme.muted
                 }
                 Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: editor.theme.line }
             }
@@ -132,16 +161,16 @@ ColumnLayout {
                         Layout.preferredWidth: 1
                         spacing: 8
                         LineChoice {objectName:"kpiSource"+group.index;Layout.preferredWidth:80;theme:editor.theme;options:[{key:"variable",label:"变量"},{key:"constant",label:"常量"}];optional:false
-                            chosen:group.metric.source||"variable";onPicked:key=>editor.edit(group.index,"source",key)}
+                            chosen:group.metric.source||"variable";onPicked:key=>editor.updateBinding(group.index,"source",key)}
                         LineChoice {objectName:"kpiPoint"+group.index;visible:group.metric.source!=="constant";Layout.fillWidth:true;Layout.minimumWidth:70;theme:editor.theme
-                            options:editor.page.schema.kpiOptions();chosen:group.metric.variableKey||""
+                            options:editor.page.schema.kpiOptions().filter(o=>{
+                                const owner=editor.page.schema.variableOwner(o.key)
+                                const card=editor.page.monitorPlan.byDevice.get(owner)
+                                return !card || owner===group.metric.deviceId || card.length<editor.page.monitorLimit
+                            });chosen:group.metric.variableKey||""
                             contextPrefix: group.metric.deviceId ? editor.page.schema.deviceName(group.metric.deviceId) + " · " : ""
                             selectionValid:!chosen || (!!group.metric.deviceId && editor.page.schema.variableOwner(chosen)===group.metric.deviceId)
-                            onPicked:key=>editor.page.alter(line=>{
-                                const kpi=line.kpis[group.index]
-                                kpi.variableKey=key
-                                kpi.deviceId=editor.page.schema.variableOwner(key)
-                            })}
+                            onPicked:key=>editor.updateBinding(group.index,"variableKey",key)}
                         Field {objectName:"kpiConstant"+group.index;visible:group.metric.source==="constant";Accessible.name:"指标常量";placeholderText:"常量";text:String(group.metric.constant??"");onTextEdited:editor.edit(group.index,"constant",text)}
                         Field {objectName:"kpiUnit"+group.index;Layout.fillWidth:false;Layout.preferredWidth:62;Accessible.name:"指标单位";placeholderText:"单位";text:group.metric.unit||"";onTextEdited:editor.edit(group.index,"unit",text)}
                     }
@@ -150,7 +179,7 @@ ColumnLayout {
                         spacing: 3
                         Btn {plain:true;objectName:"kpiUp"+group.index;text:"↑";Accessible.name:"上移 "+(group.metric.name||"");enabled:group.index>0;onClicked:editor.move(group.index,group.index-1)}
                         Btn {plain:true;objectName:"kpiDown"+group.index;text:"↓";Accessible.name:"下移 "+(group.metric.name||"");enabled:group.index+1<groups.count;onClicked:editor.move(group.index,group.index+1)}
-                        Btn {plain:true;objectName:"kpiDelete"+group.index;text:"删除";danger:true;onClicked:editor.page.alter(line=>line.kpis.splice(group.index,1))}
+                        Btn {plain:true;objectName:"kpiDelete"+group.index;text:"删除";danger:true;onClicked:editor.removeMetric(group.index)}
                     }
                 }
             }

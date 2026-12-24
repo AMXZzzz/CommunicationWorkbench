@@ -182,7 +182,6 @@ article {
 .line-param {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:6px 0}
 .line-param label {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .line-param-input {width:8em;max-width:100%}
-.line-param .mixed {color:var(--amber)}
 .alarm-rules {
   min-width: 0;
   margin: 12px 0;
@@ -565,6 +564,14 @@ dialog:has(article,textarea.json) {width:min(850px,95vw)}
 .station>.actions:first-child {justify-content:space-between}
 .station>[class=actions]:nth-child(3){justify-content:space-between}
 .station>.commands {margin-top:auto}
+.station-readings>div {display:flex;align-items:center;gap:5px;min-height:28px;border-top:1px solid var(--line)}
+.station-readings span {flex:1}
+.station-readings strong {max-width:49%;font:600 15px var(--mono);color:var(--accentInk)}
+.station-readings small {max-width:18%;color:var(--muted)}
+.station-readings>* {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.station-monitor-editor {min-width:0;border:1px solid var(--line);border-radius:var(--radius)}
+.station-monitor-editor .actions>label {flex:1;min-width:0}
+.station-monitor-editor select {width:100%;min-width:0}
 .station[data-state=run] {border-color:color-mix(in srgb,var(--green) 55%,var(--line))}
 .station[data-state=alarm] {background:var(--redSoft);border-color:var(--red)}
 .station[data-state=stop] {border-color:var(--amber)}
