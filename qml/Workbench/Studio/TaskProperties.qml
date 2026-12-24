@@ -25,7 +25,7 @@ Dialog {
     }
     contentItem:ColumnLayout {
         spacing:10
-        Ink {text:"任务属性  ·  "+dlg.project.id+".sln";font.pixelSize:16;font.bold:true}
+        Ink {text:"任务属性  ·  "+(dlg.project?.id||"")+".sln";font.pixelSize:16;font.bold:true}
         GridLayout {
             columns:2;rowSpacing:8;columnSpacing:12;Layout.fillWidth:true
             Ink {text:"任务名称"} Field {id:titleField;maximumLength:32}

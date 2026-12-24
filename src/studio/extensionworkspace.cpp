@@ -74,6 +74,25 @@ QString ExtensionWorkspace::initialize(const QString &project,bool isolated)
     return {};
 }
 
+QVariantMap ExtensionWorkspace::scan() const
+{
+    if(m_root.isEmpty())return {};
+    const QDir root(m_root);
+    // Watch handles on Windows can prevent replacing the entire directory.
+    // Inspect only immediate Workbench solutions, without descending into backups.
+    QStringList ids;
+    for(const auto &dir:root.entryInfoList(QDir::Dirs|QDir::NoDotAndDotDot|QDir::NoSymLinks,QDir::Name)){
+        if(dir.isJunction())continue;
+        const auto id=dir.fileName(), base=dir.absoluteFilePath();
+        const QFileInfo source(base+"/"+id);
+        if(!source.isDir() || source.isSymLink() || source.isJunction())continue;
+        const QFileInfo solution(base+"/"+id+".sln"), project(source.absoluteFilePath()+"/"+id+".csproj");
+        if(solution.isFile() && !solution.isSymLink() && project.isFile() && !project.isSymLink())
+            ids.append(id);
+    }
+    return {{"exists",QFileInfo::exists(m_root)},{"ids",ids}};
+}
+
 QVariantList ExtensionWorkspace::exampleSources(const QString &id, bool simulate) const
 {
     // Field documents can select a built-in example, never supply executable source or paths.
@@ -200,11 +219,9 @@ QString ExtensionWorkspace::refresh(const QStringList &ids,const QString &genera
     const QString sourceIndex="../../"+indexName, solutionIndex="../"+indexName;
     const QString current=QDir::fromNativeSeparators(settings.value("dotnet.defaultSolution").toString());
     bool managed=current.isEmpty() || current==sourceIndex || current==solutionIndex;
-    if(!showSolution) {
-        // A selection written against the former solution root is invalid after flattening.
-        for(const auto &id:ids)
-            if(current==id+"/"+id+".sln")managed=true;
-    }
+    // Discard an obsolete Workbench solution selection after flattening or replacing projects.
+    const auto selected=current.section('/',0,0);
+    if(current==selected+"/"+selected+".sln" && (!showSolution || !ids.contains(selected)))managed=true;
     if(managed) {
         QString xml="<Solution>\n";
         for(const auto &id:ids)

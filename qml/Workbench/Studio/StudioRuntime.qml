@@ -50,6 +50,7 @@ QtObject {
     function lineBinding() {return fingerprinter.fingerprint({lines:Code.lineSchema(workspace.lineRecords)})}
     function binding() {return fingerprinter.fingerprint({sdk:"3.0",lines:lineBinding(),schema:Code.schema(Code.snapshot(studio))})}
     function hashFor(index) {
+        if(!studio.projects[index])return ""
         const d=deployments[studio.projects[index].id]
         return d && d.binding===binding() ? fingerprinter.fingerprint({version:d.version,binding:d.binding}) : ""
     }
@@ -71,7 +72,7 @@ QtObject {
     function loadGenerated(index,mode,ticket=0) {
         const id=studio.projects[index].id, w=workers.get(id)
         if(!["start","restart","debug"].includes(mode) || !studio.editing || quitting || studio.loadFailed || workspace.transientPreview ||
-           !canRequest(id,mode) || !studio.prepare()) {
+           !canRequest(id,mode) || !studio.prepare() || studio.projects[index]?.id!==id) {
             reply(ticket,{error:"无法加载，请检查工程状态和权限"})
             return
         }

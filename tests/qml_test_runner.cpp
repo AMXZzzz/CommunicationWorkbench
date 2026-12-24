@@ -47,6 +47,9 @@ public:
         }
         return endpoints;
     }
+    Q_INVOKABLE bool rename(const QString &from,const QString &to) {
+        return QDir().rename(from,to);
+    }
     Q_INVOKABLE bool write(const QString &path,const QString &text) {
         QFile f(path);
         return f.open(QFile::WriteOnly|QFile::Truncate) && f.write(text.toUtf8())==text.toUtf8().size();
