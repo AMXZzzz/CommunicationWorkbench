@@ -1,6 +1,7 @@
 module Workbench.Primitives
 ActionStrip 2.0 ActionStrip.qml
 BenchList 2.0 BenchList.qml
+BenchEmptyState 2.0 BenchEmptyState.qml
 BenchPanel 2.0 BenchPanel.qml
 BenchText 2.0 BenchText.qml
 BenchToolbar 2.0 BenchToolbar.qml
@@ -22,6 +23,7 @@ ToastBanner 2.0 ToastBanner.qml
 TopologyDots 2.0 TopologyDots.qml
 VarAction 2.0 VarAction.qml
 VarInput 2.0 VarInput.qml
+VariableTooltip 2.0 VariableTooltip.qml
 WallpaperShade 2.0 WallpaperShade.qml
 WorkbenchCheckBox 2.0 WorkbenchCheckBox.qml
 WorkbenchComboBox 2.0 WorkbenchComboBox.qml

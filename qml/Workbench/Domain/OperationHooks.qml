@@ -1,4 +1,5 @@
 import QtQml
+import Workbench.Operations
 
 // One dispatcher per field project, including headless sessions. Only the
 // desktop bridge can run extensions. A saved guard must never silently vanish.
@@ -7,20 +8,16 @@ QtObject {
     required property var workspace
     property var bridge: null
     property var guards: []
-    readonly property var active: new Map()
-    readonly property var calls: new Map()
-    property int sequence: 0
-    property int timeoutMs: 10000
-    property int waiting: 0
-    readonly property var builtins: ["参数下发","整线启动","整线停止","整线复位","工站启动","工站停止","工站复位","变量写入"]
-    readonly property Timer clock: Timer {
-        interval:100;repeat:true;running:hooks.waiting>0
-        onTriggered:{
-            const now=Date.now()
-            for(const [route,r] of Array.from(hooks.calls))
-                if(r.until && now>=r.until)hooks.abort(route,"Hook 执行超时")
-        }
+    readonly property HookCoordinator coordinator: HookCoordinator {
+        id:scheduler
+        onAborted:(route,reason)=>hooks.abort(route,reason)
     }
+    property alias timeoutMs:scheduler.timeoutMs
+    readonly property int activeCount:scheduler.activeCount
+    readonly property int pendingCount:scheduler.pendingCount
+    // Only the script continuation and its application context live here.
+    readonly property var callbacks:new Map()
+    readonly property var builtins: ["参数下发","整线启动","整线停止","整线复位","工站启动","工站停止","工站复位","变量写入"]
     function rule(d){
         return {project:d.project,action:d.action,lineId:d.lineId,targetId:d.targetId,phase:d.phase,priority:d.priority}
     }
@@ -53,9 +50,13 @@ QtObject {
     }
     function failure(error,cancelled=false){return {Success:false,Error:String(error),Cancelled:cancelled,Data:"null"}}
     function complete(route,w,error,value){
-        const r=calls.get(route)
-        if(!r || r.to!==w)return false
-        calls.delete(route);waiting--
+        const r=callbacks.get(route)
+        if(!r || r.to!==w || !scheduler.complete(route,w.process))return false
+        resolve(route,r,error,value)
+        return true
+    }
+    function resolve(route,r,error,value){
+        callbacks.delete(route)
         if(!error && (!available(r.d) || r.op.user!==bridge.user))error="Hook 工程已停止、注销或授权已改变"
         let data
         if(!error){
@@ -63,36 +64,26 @@ QtObject {
             catch(e){error="Hook 返回数据无效"}
         }
         r.finish(error? r.d.project+" · "+error:"",data)
-        return true
     }
     function abort(route,error){
-        const r=calls.get(route)
+        const r=callbacks.get(route)
         if(!r)return
         if(bridge.live(r.to))r.to.process.send({op:"serviceCancel",route})
         if(bridge.prompt?.hook===route)bridge.prompt=null
-        complete(route,r.to,error,"")
+        resolve(route,r,error,"")
     }
-    function release(w){
-        for(const op of Array.from(active.values()))if(op.caller?.worker===w)cancel(op,"调用工程已停止")
-        for(const [route,r] of Array.from(calls))if(r.to===w)abort(route,"Hook 工程已停止")
-    }
-    function cancel(op,reason){
-        op.cancelled=reason
-        for(const [route,r] of Array.from(calls))if(r.op===op)abort(route,reason)
-    }
-    function cancelInvoke(w,ticket){
-        for(const op of Array.from(active.values()))
-            if(op.caller?.worker===w && op.caller.ticket===ticket)cancel(op,"调用已取消")
-    }
+    function release(w){scheduler.release(w.process)}
+    function cancelInvoke(w,ticket){scheduler.cancelInvoke(w.process,ticket)}
+    function cancelStarts(line,station){scheduler.cancelStarts(line,station||"")}
     function lease(w,route){
-        const r=calls.get(route)
-        return !!r && r.to===w && !r.op.cancelled && r.op.user===bridge.user && available(r.d) && !workspace.stopping
+        const r=callbacks.get(route)
+        return !!r && r.to===w && scheduler.leased(route,w.process) && r.op.user===bridge.user && available(r.d) && !workspace.stopping
     }
     function call(op,d,next,finish){
         if(!available(d))return finish(d.project+" · Hook 未运行或未授权")
-        const route=++bridge.sequence
-        calls.set(route,{op,to:d.worker,d,next,finish,until:Date.now()+timeoutMs})
-        waiting++
+        const route=scheduler.open(op.ctx.OperationId,d.worker.process,!!next)
+        if(!route)return finish("Hook 调用已取消")
+        callbacks.set(route,{op,to:d.worker,d,next,finish})
         d.worker.process.send({op:"service",route,hook:route,name:d.service,payload:JSON.stringify(op.ctx)})
     }
     function rpc(w,ticket,b,route){
@@ -100,13 +91,11 @@ QtObject {
         const data=JSON.parse(b.payload)
         if(!bridge.canOperate(w))return done(failure("当前账号无权操作此扩展"))
         if(b.name==="next"){
-            const r=calls.get(route)
-            if(!r || r.to!==w || !r.next || data.OperationId!==r.op.ctx.OperationId)
+            const r=callbacks.get(route)
+            if(!r || r.to!==w || !r.next || typeof data.OperationId!=="string" ||
+                    !scheduler.forward(route,w.process,data.OperationId))
                 return done(failure("仅可在 Replace 中转交一次"))
-            const next=r.next
-            r.next=null
-            r.until=0 // Nested hooks own their own deadline. Never time out a submitted wire job.
-            return next(data,result=>{r.until=Date.now()+timeoutMs;done(result)})
+            return r.next(data,result=>{scheduler.resume(route);done(result)})
         }
         if(b.name!=="execute" || !data.action?.trim() || builtins.includes(data.action) ||
                 (data.body && (!data.body.startsWith("@body/") || !bridge.router.provides(w.process,data.body))))
@@ -124,21 +113,23 @@ QtObject {
     function dispatch(ctx,original,finish,validate,caller){
         const list=handlers(ctx), expected=required(ctx)
         if(!caller && !list.length && !expected.length)return false
-        const key=JSON.stringify([ctx.Action,ctx.LineId||"",ctx.ParameterId||ctx.StationId||ctx.VariableId||""])
-        if(active.has(key)){
+        const id=scheduler.begin(ctx.Action,ctx.LineId||"",ctx.ParameterId||ctx.StationId||ctx.VariableId||"",
+                                 caller?.worker?.process||null,caller?.ticket||0)
+        if(!id){
             finish(failure(ctx.Action+" 正在执行，不能重复或递归调用",true))
             return true
         }
-        ctx.OperationId=Date.now().toString(36)+"-"+(++sequence)
+        ctx.OperationId=id
         ctx.OriginalValue=ctx.Value||""
         ctx.Data=ctx.Data||"null"
         const before=list.filter(d=>d.phase==="before"),replace=list.filter(d=>d.phase==="replace"),after=list.filter(d=>d.phase==="after")
         const gates=before.concat(replace)
         const user=bridge?.user
-        const op={ctx,caller,user,cancelled:""}
-        active.set(key,op)
+        const op={ctx,user}
+        let revoked=""
         function check(){
-            if(workspace.stopping || op.cancelled)return op.cancelled||"工作台正在退出"
+            const cancelled=revoked||scheduler.cancellation(id)
+            if(workspace.stopping || cancelled)return cancelled||"工作台正在退出"
             if(user!==bridge?.user)return "账号已改变，请重新操作"
             if(signatures(expected)!==signatures(required(ctx)))return "Hook 绑定已改变，请重新操作"
             const missing=expected.find(d=>!gates.some(g=>signatures([g])===signatures([d])))
@@ -151,10 +142,12 @@ QtObject {
         }
         op.valid=()=>!check()
         function end(result){
+            if(!scheduler.beginAfter(id))return
             ctx.Result=result
             function report(i){
                 if(i===after.length || workspace.stopping){
-                    active.delete(key)
+                    revoked=scheduler.cancellation(id)
+                    scheduler.finish(id)
                     finish(result)
                     return
                 }

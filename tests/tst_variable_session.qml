@@ -442,7 +442,8 @@ TestCase {
         const win=createTemporaryObject(fieldWindow,test,{width:1380,height:740})
         const vars=findChild(win,"vars"), item=name=>findChild(vars,name)
         findChild(win,"cards").devices=[Object.assign({},routes[0],{name:"上板机",online:false})]
-        vars.workspace.loadConfig([Object.assign(record("产量","Int32","400001"),{unit:"pcs"})])
+        const note="产量 <PLC> & 计数说明 ".repeat(50)
+        vars.workspace.loadConfig([Object.assign(record("产量","Int32","400001"),{unit:"pcs",note})])
         const count=item("variableCount"), batch=item("variableBatchRead"), apply=item("variableTemplateApply")
         const card=item("variableReadout"), reading=item("variableReading"), unit=item("variableReadingUnit")
         const baseline=text=>text.mapToItem(card,0,text.baselineOffset).y
@@ -456,6 +457,13 @@ TestCase {
         compare(unit.text,"pcs")
         verify(reading.font.pixelSize>28)
         tryVerify(aligned)
+        const list=item("variableList")
+        tryVerify(()=>!!list.itemAtIndex(0))
+        const row=list.itemAtIndex(0)
+        const tip=findChild(row,"variableRowTip_产量")
+        compare(tip.note,note.trim())
+        compare(item("variableFullNote").text,note)
+        verify(item("variableFullNote").readOnly)
         verify(!item("variableListLeadingEdge").visible && !item("variableListTrailingEdge").visible)
         win.width=965
         vars.store.update("产量",{value:"1234567890"})
@@ -463,6 +471,9 @@ TestCase {
         tryVerify(()=>aligned() && !reading.truncated && card.width<225)
         vars.store.update("产量",{value:"长错误信息".repeat(15),error:true})
         tryVerify(()=>!unit.visible && reading.truncated && right(reading)<right(card))
+        tryCompare(tip,"unitText","")
+        tryCompare(tip,"readingText","长错误信息".repeat(15))
+        compare(item("variableFullValue").text,"长错误信息".repeat(15))
         win.width=580
         tryVerify(()=>item("compactRoutePicker").visible && !item("variableToolbar").overflow)
         vars.canConfigure=false

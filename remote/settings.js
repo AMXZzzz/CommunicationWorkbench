@@ -79,9 +79,14 @@ function settingsPage() {
   const facts = node("dl");
   const online = state.devices.filter(d=>d.online).length;
   for(const [label,value] of [["工程","现场工程"],["设备",online+" / "+state.devices.length+" 在线"],
-    ["引擎","Qt "+access.qtVersion],["可用协议",state.protocols.join("、")]]){
+    ["引擎","Qt "+access.qtVersion],["可用协议",state.protocols]]){
     const item=node("div");
-    item.append(node("dt",label), node("dd",value));
+    const entry=node("dd");
+    if(Array.isArray(value)){
+      entry.className="protocol-list";
+      for(const protocol of value)entry.append(node("span",protocol));
+    }else entry.textContent=value;
+    item.append(node("dt",label),entry);
     facts.append(item);
   }
   const routes = button("查看设备", () =>

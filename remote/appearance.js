@@ -47,6 +47,7 @@
     if (palette.wallpaper) root.style.setProperty("--wallpaper", 'url("' + palette.wallpaper + '")');
     else root.style.removeProperty("--wallpaper");
     root.style.colorScheme = palette.dark ? "dark" : "light";
+    root.toggleAttribute("data-light", !palette.dark);
     for (const role of ["navInk","navMuted","navActive","navAccent","navLine"])
       root.style.removeProperty("--"+role);
     for (const [role, value] of Object.entries(palette)) {

@@ -8,4 +8,5 @@ MesLineControls 2.0 MesLineControls.qml
 MesOutcomeBar 2.0 MesOutcomeBar.qml
 MesSoloSection 2.0 MesSoloSection.qml
 MesStationFlow 2.0 MesStationFlow.qml
+MesStatusBadge 2.0 MesStatusBadge.qml
 SoloBindingDialog 2.0 SoloBindingDialog.qml

@@ -53,8 +53,11 @@ Item {
             BenchList {theme:root.theme;heading:"设置项";entries:root.sections;selectedIndex:root.selected;onPicked:index=>root.selected=index;compact:root.width<850;Layout.fillWidth:compact;Layout.preferredWidth:root.width>1000?240:185;Layout.fillHeight:!compact}
             BenchPanel {
                 theme:root.theme;Layout.fillWidth:true;Layout.fillHeight:true
+                Layout.alignment:Qt.AlignTop
+                Layout.maximumHeight:root.selected===0 || root.selected===2 ? content.implicitHeight+2 : Infinity
                 color: root.selected === 1 && root.theme.hasWallpaper ? Qt.alpha(root.theme.surface, 0.38) : root.theme.workspacePanel
                 ColumnLayout {
+                    id:content
                     anchors.fill:parent;anchors.margins:1;spacing:0
                     Rectangle {
                         Layout.fillWidth:true;implicitHeight:42;color:root.theme.elevated
@@ -71,7 +74,12 @@ Item {
                         onPasswordRequested:root.selected=5
                     }
                     FormViewport {
+                        id:informationView
                         objectName:"settingsInformation"
+                        Connections {
+                            target:root
+                            function onSelectedChanged(){informationView.contentY=0}
+                        }
                         visible:root.selected<4 && root.selected!==1
                         Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:0;spacing:0
                         Repeater {
@@ -128,6 +136,7 @@ Item {
                             }
                         }
                         RowLayout {
+                            objectName:"settingsTasks"
                             visible: root.selected === 0
                             Layout.fillWidth: true
                             Layout.margins: 16
@@ -153,13 +162,21 @@ Item {
                         theme:root.theme; danger:true; text:"隔离损坏工程并新建空工程"
                         onClicked:root.quarantineProject()
                     }
-                    Flow {visible:root.selected===0||root.selected===2;Layout.fillWidth:true;Layout.margins:10;Layout.preferredHeight:implicitHeight;spacing:6
-                        ShellButton {theme:root.theme;text:root.selected===0?"打开设备管理 →":"打开变量点表 →";onClicked:root.navigate(root.selected===0?"devices":"variables")}
-                        ShellButton {theme:root.theme;visible:root.selected===0;text:"导入工程";onClicked:root.transferProject(true)}
-                        ShellButton {theme:root.theme;visible:root.selected===0;text:"迁移 Web 工程";onClicked:root.importWeb()}
-                        ShellButton {theme:root.theme;visible:root.selected===0;text:"导出工程";onClicked:root.transferProject(false)}
-                        ShellButton {theme:root.theme;visible:root.selected===0 && root.logDirectory!=="";text:"打开日志目录";onClicked:Qt.openUrlExternally("file:///"+root.logDirectory)}
-                        ShellButton {theme:root.theme;visible:root.selected===0 && root.backupDirectory!=="";text:"打开备份目录";onClicked:Qt.openUrlExternally("file:///"+root.backupDirectory)}
+                    Rectangle {
+                        objectName:"settingsActions"
+                        visible:root.selected===0 || root.selected===2
+                        Layout.fillWidth:true;implicitHeight:actions.implicitHeight+24;color:root.theme.elevated
+                        Rectangle {width:parent.width;height:1;color:root.theme.line}
+                        Flow {
+                            id:actions
+                            x:16;y:12;width:Math.max(0,parent.width-32);spacing:8
+                            ShellButton {theme:root.theme;glyph:root.selected===0?"devices":"variables";text:root.selected===0?"打开设备管理":"打开变量点表";onClicked:root.navigate(root.selected===0?"devices":"variables")}
+                            ShellButton {theme:root.theme;visible:root.selected===0;text:"导入工程";onClicked:root.transferProject(true)}
+                            ShellButton {theme:root.theme;visible:root.selected===0;text:"迁移 Web 工程";onClicked:root.importWeb()}
+                            ShellButton {theme:root.theme;visible:root.selected===0;text:"导出工程";onClicked:root.transferProject(false)}
+                            ShellButton {theme:root.theme;visible:root.selected===0 && root.logDirectory!=="";glyph:"folder";text:"打开日志目录";onClicked:Qt.openUrlExternally("file:///"+root.logDirectory)}
+                            ShellButton {theme:root.theme;visible:root.selected===0 && root.backupDirectory!=="";glyph:"folder";text:"打开备份目录";onClicked:Qt.openUrlExternally("file:///"+root.backupDirectory)}
+                        }
                     }
                 }
             }

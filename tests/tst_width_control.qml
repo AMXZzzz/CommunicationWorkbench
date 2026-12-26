@@ -139,7 +139,7 @@ TestCase {
         checkWrites()
         verify(messages().includes("整线调宽完成"),messages())
         compare(errors,[])
-        compare(session.hooks.active.size,0)
+        compare(session.hooks.activeCount,0)
     }
     function test_03_sameTarget(){
         writes=[]

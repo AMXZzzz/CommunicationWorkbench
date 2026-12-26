@@ -118,14 +118,15 @@ function updateShell(){
   const total=state.config.devices.length;
   const alarms=state.mes?.activeAlarms?.length||0;
   const counts={mes:alarms||"",devices:online+"/"+total,lines:state.config.lines.length,
-    variables:state.config.variables.length,templates:state.config.templates.length,log:state.logs.length,settings:""};
+    variables:state.config.variables.length,templates:state.config.templates.length,log:state.logs.length||"",settings:""};
   el("mode").textContent=tabs[page];
   document.title=tabs[page]+" · 通讯调试工具";
   updateConnection();
   el("status").textContent="设备在线 "+online+" / "+total+"　·　变量 "+counts.variables+"　·　轮询 "+state.config.variables.filter(v=>v.poll).length;
-  for(const b of document.querySelectorAll("nav [data-page]")){
+  for(const b of document.querySelectorAll("#tabs [data-page], #mobileTabs [data-page]")){
     const k=b.dataset.page;
-    b.setAttribute("aria-current",String(k===page));
+    if(k===page)b.setAttribute("aria-current","true");
+    else b.removeAttribute("aria-current");
     const count=b.querySelector("small,.tab-badge");
     if(count){
       count.textContent=counts[k];
@@ -140,6 +141,93 @@ function updateShell(){
   el("pageHint").textContent=!el("searchLabel").hidden?"Ctrl + F 搜索　·　Esc 清空关键词":
     page==="mes" && panel.querySelector(".station-readings button")?"点击工站读数查看对应变量":"";
 }
+// Keep the receipt outside the scrolling panel. Polling may rebuild the panel
+// repeatedly without reopening a dismissed receipt or restarting its timer.
+const updateMesOutcome = (() => {
+  const bar=document.getElementById("mesOutcome");
+  let identity, signature, timer, dismissed=false, minimized=false, detailBody=null;
+  function collapseLater(){
+    clearTimeout(timer);
+    if(bar.hidden || minimized || bar.dataset.tone!=="success" ||
+       bar.matches(":hover,:focus-within") || document.querySelector("dialog[open]"))return;
+    timer=setTimeout(()=>{
+      minimized=true;
+      bar.classList.add("minimized");
+    },6000);
+  }
+  bar.onpointerenter=bar.onfocusin=()=>clearTimeout(timer);
+  bar.onpointerleave=bar.onfocusout=collapseLater;
+  document.getElementById("dialog").addEventListener("close",()=>{
+    detailBody=null;
+    collapseLater();
+  });
+  return outcome=>{
+    const key=outcome?.title ? JSON.stringify([outcome.generation,outcome.serial??outcome.title]) : null;
+    const fresh=identity!==key;
+    if(fresh){
+      identity=key;
+      detailBody=null;
+      minimized=dismissed=false;
+      signature=null;
+      bar.classList.remove("minimized");
+      clearTimeout(timer);
+    }
+    const hidden=page!=="mes" || !key || dismissed;
+    const wasHidden=bar.hidden;
+    bar.hidden=hidden;
+    if(hidden){
+      clearTimeout(timer);
+      if(!key)bar.replaceChildren();
+      return;
+    }
+    const next=JSON.stringify(outcome);
+    if(signature===next){
+      if(wasHidden)collapseLater();
+      return;
+    }
+    signature=next;
+    const {total,success,complete=total,cancelled,replaced}=outcome;
+    const failed=complete>success, pending=complete<total;
+    const tone=cancelled?"cancelled":failed?"failed":pending?"pending":"success";
+    const count=cancelled?"已取消":replaced?(failed?"扩展执行失败":"扩展已执行"):
+      pending?"下发中 "+complete+" / "+total:failed?(success?"部分失败 "+success+" / "+total:"下发失败"):
+      "已确认 "+success+" / "+total;
+    const caption=outcome.caption||outcome.title;
+    const summary=node("span",[outcome.firstError,caption].filter(Boolean).join(" · "));
+    summary.title=summary.textContent;
+    const result=node("strong",count);
+    result.prepend(icon(tone==="success"?"check":tone==="pending"?"state":"alarm"));
+    const fillDetails=()=>detailBody.replaceChildren(node("h3",caption),node("p",count),
+      ...(outcome.details||[]).map(info=>node("p",info)));
+    if(detailBody?.isConnected)fillDetails();
+    const details=button("明细",()=>{
+      detailBody=node("div");
+      fillDetails();
+      dialog("操作回执",[detailBody],null);
+    });
+    const close=button("×",()=>{
+      dismissed=true;
+      bar.hidden=true;
+      clearTimeout(timer);
+    });
+    close.setAttribute("aria-label","关闭操作回执");
+    const restore=button("",()=>{
+      minimized=false;
+      bar.classList.remove("minimized");
+      if(restore.matches(":focus-visible"))details.focus();
+      collapseLater();
+    });
+    restore.className="restore";
+    restore.append(icon("check"));
+    restore.title="展开操作回执 · "+count+" · "+caption;
+    restore.setAttribute("aria-label",restore.title);
+    if(tone!=="success")minimized=false;
+    bar.classList.toggle("minimized",minimized);
+    bar.dataset.tone=tone;
+    bar.replaceChildren(result,summary,details,close,restore);
+    collapseLater();
+  };
+})();
 function deviceList(routes){
   const list=node("div",null,"route-list");
   const counts=new Map();

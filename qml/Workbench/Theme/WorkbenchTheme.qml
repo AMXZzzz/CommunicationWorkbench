@@ -93,6 +93,9 @@ QtObject {
     readonly property color ink: colors.ink
     readonly property color muted: colors.muted
     readonly property color dim: colors.dim
+    readonly property color offlineInk: dark ? muted : Qt.tint(muted, Qt.alpha(ink, .36))
+    readonly property color disabledInk: Qt.tint(muted, Qt.alpha(ink, .24))
+    readonly property color disabledFill: Qt.tint(recessed, Qt.alpha(muted, .07))
     readonly property color accent: colors.accent
     readonly property color accentText: colors.onAccent
     readonly property color accentInk: colors.accentInk

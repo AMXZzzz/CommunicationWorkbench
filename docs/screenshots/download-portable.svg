@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="83" height="34" viewBox="0 0 83 34">
+  <title>Windows x64 便携版 ZIP</title>
+  <rect x=".5" y=".5" width="82" height="33" rx="7" fill="#192d4b" stroke="#3a567a"/>
+  <path transform="translate(10 9)" d="M1 3h14v3H1zM2 6v9h12V6M6 9h4" fill="none" stroke="#85d6ff" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="54.5" y="22" text-anchor="middle" fill="#fff" font-size="14" font-weight="600" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">便携版</text>
+</svg>

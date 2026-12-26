@@ -53,6 +53,18 @@ TestCase {
         verify(!!state.revision,JSON.stringify(state))
         return work.remoteRequest("action",Object.assign({owner:"test",revision:state.revision},data))
     }
+    function test_saved_guard_without_desktop(){
+        const rule={project:"Required",action:"变量写入",phase:"before",lineId:"",targetId:"a",priority:0}
+        work.applyDocument(Object.assign({},storage.saved,{operationHooks:[rule]}))
+        transport.deviceStateChanged("d","online","")
+        let issue=""
+        verify(work.variables.requestCommand("a","1",50,error=>{issue=error}))
+        verify(issue.includes("Required") && issue.includes("未运行"),issue)
+        compare(transport.calls,[])
+        compare(work.hooks.activeCount,0)
+        compare(work.hooks.pendingCount,0)
+        compare(work.document().operationHooks,[rule])
+    }
     function test_desktop_startup_preserves_saved_polling(){
         const first=storage.saved.devices[0],point=storage.saved.variables[0]
         first.autoConnect=true

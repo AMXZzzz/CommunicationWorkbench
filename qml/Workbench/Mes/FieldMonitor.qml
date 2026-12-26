@@ -86,7 +86,7 @@ Item {
     onVisibleChanged:if(!visible && alarms?.visible)alarms.close()
     function openSolo(lineId,soloId,record){if(!canConfigure)return;soloDialog.showFor(lineId,soloId,record)}
     function stateColor(state){
-        return ({offline:theme.muted,unknown:theme.muted,run:theme.okInk,stop:theme.amber,alarm:theme.red})[state]
+        return ({offline:theme.offlineInk,unknown:theme.muted,run:theme.okInk,stop:theme.amber,alarm:theme.red})[state]
     }
     component Label: BenchText {theme:monitor.theme}
     component Card: Rectangle {radius:7;color:monitor.theme.workspacePanel;border.color:monitor.theme.line}

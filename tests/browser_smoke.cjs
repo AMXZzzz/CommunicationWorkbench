@@ -233,7 +233,10 @@ async function check(page,plcs) {
   assert.equal(await page.locator("#dialog[open] select").first().inputValue(),"b");
   await page.click("#cancel");
   await page.locator(".route-list button").first().click();
-  await page.locator("tr").filter({hasText:"启动位"}).getByRole("button",{name:"编辑",exact:true}).click();
+  const bitRow=page.locator("tr").filter({hasText:"启动位"});
+  assert.equal(await bitRow.locator(".point-type small").textContent(),"1 B");
+  await bitRow.getByRole("button",{name:"编辑",exact:true}).click();
+  assert.equal(await dialog.getByLabel("字节数").inputValue(),"1");
   const bitAddress=dialog.getByLabel("地址",{exact:true});
   await bitAddress.fill("400001.16");
   await dialog.locator("#accept").click();
@@ -241,6 +244,7 @@ async function check(page,plcs) {
   await bitAddress.fill("400001.3");
   const bitType=dialog.getByLabel("类型");
   await bitType.selectOption("UInt16");
+  assert.equal(await dialog.getByLabel("字节数").inputValue(),"2");
   await dialog.locator("#accept").click();
   await dialog.locator(".error").filter({hasText:"需要 Bool 类型"}).waitFor();
   await bitType.selectOption("Bool");
@@ -278,8 +282,9 @@ async function check(page,plcs) {
   assert.deepEqual(plcs[1].writes,rmw ? [["0600000019",0x19],["0600000091",0x91]]
                                      : [["160000fff70008",0x19],["160000fff70000",0x91]]);
   await page.locator(".outcome").filter({hasText:"已确认 2 / 2"}).waitFor();
+  await page.locator("#notice").waitFor({state:"hidden"});
   assert.equal(await measureInput(),parameterY);
-  await page.locator(".outcome button").click();
+  await page.locator(".outcome").getByRole("button",{name:"明细"}).click();
   await dialog.waitFor();
   assert.match(await dialog.innerText(),/测试线.*启动/);
   assert.ok(await dialog.locator("#accept").isHidden());

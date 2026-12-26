@@ -79,7 +79,7 @@ int main(int argc, char *argv[])
     }
     QCoreApplication::setApplicationName(QStringLiteral("CommunicationWorkbench"));
     registerWorkbenchModels();
-    if (!serving) registerStudioTypes();
+    registerStudioTypes(serving);
 
     QCommandLineParser parser;
     parser.addHelpOption();

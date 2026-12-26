@@ -21,6 +21,13 @@ let incomingTemplate = new URLSearchParams(location.search).get("template");
 let variableRoute="", variableView="", deviceStatus="", logLevel="", logCategory="", frozenLog=null, frozenAt=0;
 let inspectedPoint=null, selectedVariable="";
 const mesParamDrafts = new Map(), mesParamSends = new Map();
+// Old projects can carry a default 2 even for fixed-width types.
+const fixedBytes = {Bool:1, Int16:2, UInt16:2, Int32:4, UInt32:4, Float:4, Int64:8, UInt64:8, Double:8};
+function variableBytes(point) {
+  const kind=point.kind || "Int16";
+  if(Object.hasOwn(fixedBytes,kind))return fixedBytes[kind];
+  return point.byteLength || ({String:16,Hex:16,StringFp:32})[kind] || 0;
+}
 const D = el("dialog"),
   panel = el("panel");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -49,7 +56,9 @@ function actions(...items) {
   a.append(...items);
   return a;
 }
-function say(s) {
+let noticeTicket=0;
+function say(s,ticket=0) {
+  noticeTicket=ticket;
   const notice=el("notice");
   notice.replaceChildren();
   if(s){
@@ -92,6 +101,8 @@ function auth(show) {
   el("logout").hidden = !show||localSession;
   if (el("mobileTabs")) el("mobileTabs").hidden = !show;
   if (!show) {
+    variableTooltip.hide();
+    updateMesOutcome(null);
     csrf = "";
     lastEtag = "";
     setDisconnected(false);
@@ -171,6 +182,8 @@ async function readSnapshot(force) {
     // The server only sends sections changed since this client's last applied snapshot.
     const previous = state;
     state = next.partial ? { ...state, ...next } : next;
+    // Retire only our own acceptance notice once the final receipt is available.
+    if(noticeTicket && state.receipts?.some(r=>r.ticket===noticeTicket && r.status!=="等待应答"))say("");
     const waiting=mesParamSends.size;
     for (const [key, sent] of mesParamSends) {
       if (!sent.ticket) continue;
@@ -222,7 +235,8 @@ function refreshLivePage(previous) {
     const mes=state.mes, prior=previous.mes;
     // Commands and alarms always follow the live snapshot, even with readings frozen.
     if(!mes || !prior || el("alarms").open ||
-       !["activeAlarms","history","holds","pendingGroups","lastOutcome","lines"].every(k=>same(prior[k],mes[k])))return false;
+       !["activeAlarms","history","holds","pendingGroups","lines"].every(k=>same(prior[k],mes[k])))return false;
+    if(prior.lastOutcome!==mes.lastOutcome)updateMesOutcome(mes.lastOutcome);
     if(!frozenMes){
       if(!["stations","solos","running","offline","live","period"].every(k=>prior.overview?.[k]===mes.overview?.[k]))return false;
       paintMesReadings(state);
@@ -237,12 +251,13 @@ function refreshLivePage(previous) {
       if(!same(failures(previous.readings),failures(state.readings)))return false;
     }
     for(const [key,cells] of variableCells) paintReading(cells,latest.get(key));
+    variableTooltip.update();
   }
   return true;
 }
 async function act(kind, args = {}, revision = state.revision) {
   const r = await api("action", { ...args, kind, revision });
-  say(r.message);
+  say(r.message,kind==="command"?r.ticket:0);
   lastEtag = "";
   await refresh(true);
   return r;
@@ -562,7 +577,7 @@ function recordForm(section, record) {
     add("unit", "单位", next.unit);
     add("note", "备注", next.note);
     add("decimals", "小数位", next.decimals || 0);
-    add("byteLength", "字节数", next.byteLength || 2);
+    add("byteLength", "字节数", variableBytes(next));
     add("period", "轮询周期 ms", next.period || 200);
     add("poll", "轮询", next.poll ? "1" : "0", [
       ["0", "关闭"],
@@ -586,13 +601,13 @@ function recordForm(section, record) {
         if(token===stamp)hint.textContent=ans.text||""}catch(e){if(token===stamp)hint.textContent=e.message}
     };
     const syncFields=()=>{
-      const raw=inputs.kind.value==="自由协议", fixed={Bool:1,Int16:2,UInt16:2,Int32:4,UInt32:4,Float:4,Int64:8,UInt64:8,Double:8};
+      const raw=inputs.kind.value==="自由协议";
       for(const k of ["rxStart","rxEnd","txStart","txEnd"])inputs[k].parentNode.hidden=!raw;
       for(const k of ["address","access","unit","period","decimals","byteLength","poll"])inputs[k].parentNode.hidden=raw;
-      inputs.byteLength.disabled=Object.hasOwn(fixed,inputs.kind.value);
+      inputs.byteLength.disabled=Object.hasOwn(fixedBytes,inputs.kind.value);
       inputs.poll.disabled=inputs.access.value==="WO";explain()
     };
-    inputs.kind.onchange=()=>{inputs.byteLength.value=({Bool:1,Int16:2,UInt16:2,Int32:4,UInt32:4,Float:4,Int64:8,UInt64:8,Double:8,String:16,Hex:16,StringFp:32})[inputs.kind.value]||0;inputs.decimals.value=0;syncFields()};
+    inputs.kind.onchange=()=>{inputs.byteLength.value=variableBytes({kind:inputs.kind.value});inputs.decimals.value=0;syncFields()};
     inputs.access.onchange=syncFields;inputs.address.oninput=explain;inputs.deviceId.onchange=explain;syncFields();
   }
   dialog(
@@ -781,10 +796,10 @@ function paintReading(cells,r) {
   cells.reading=r;
   const hasValue=r?.value!=null && r.value!=="";
   const status=r?.error?"异常":r?.stale?"陈旧":"";
-  const text=(status?status+" ":"")+(hasValue?r.value+(unit?" "+unit:""):"—");
+  const text=(status?status+" ":"")+(hasValue?r.value+(unit&&!r.error?" "+unit:""):"—");
   const tone=r?.error?"alarm":!online?"offline":r?.stale?"stop":"";
   const elapsed=!online?"离线":r?.error?"失败":r?.awaitingRead||!hasValue?"待读取":r?.age||"—";
-  if(value.textContent!==text)value.textContent=value.title=text;
+  if(value.textContent!==text)value.textContent=text;
   if(age.textContent!==elapsed)age.textContent=elapsed;
   if(value.dataset.tone!==tone){
     value.className="reading mono "+tone;
@@ -814,7 +829,7 @@ function variableInspector(box,v,device,cells) {
   item("连接端点",device?.endpoint);
   const raw=v.kind==="自由协议";
   if(!raw)item("地址",v.address);
-  item("数据类型",raw?v.kind:v.kind+" · "+v.byteLength+" B");
+  item("数据类型",raw?v.kind:v.kind+" · "+variableBytes(v)+" B");
   if(!raw){
     item("读写权限",({RW:"读写",RO:"只读",WO:"只写"})[v.access]||v.access);
     if(v.decimals)item("小数位",v.decimals);
@@ -969,15 +984,24 @@ function variablePage() {
           );
         const name=node("strong",v.name);
         if(inspectedPoint?.key===v.key && inspectedPoint.deviceId===v.deviceId)name.className="inspected-variable";
-        const cells={value:node("strong"),age:node("span"),online:onlineIds.has(v.deviceId),unit:v.unit};
+        const readable=v.kind!=="自由协议" && v.access!=="WO";
+        const value=readable ? button("",()=>variableTooltip.details(value)) : node("strong");
+        const cells={value,age:node("span"),online:onlineIds.has(v.deviceId),unit:v.unit};
         variableCells.set(v.key,cells);
         paintReading(cells,r);
         const source=node("div",null,"point-source");
         source.append(name,node("small",d?.name||v.deviceId));
+        if(readable){
+          const info=()=>({point:v,value:value.textContent,error:!!cells.reading?.error,
+            diagnostic:!cells.online?"设备离线":!v.poll?"未开启轮询":"",
+            action:"点击读数查看完整内容"});
+          variableTooltip.bind(value,info);
+          variableTooltip.bind(source,info);
+        }
         const kind=node("div",null,"point-type");
         kind.dataset.kind=v.kind;
         kind.append(node("span",v.kind));
-        if(v.kind!=="自由协议")kind.append(node("small",v.byteLength+" B"));
+        if(v.kind!=="自由协议")kind.append(node("small",variableBytes(v)+" B"));
         const poll=button(v.poll?v.period+" ms":"已关闭",()=>configureRows("variables",state.config.variables.map(x=>x.key===v.key?{...x,poll:!x.poll}:x),state.revision));
         poll.title=(v.poll?"关闭":"开启")+"轮询 · "+v.name+" · "+v.period+" ms";
         poll.setAttribute("aria-label",poll.title);
@@ -1129,27 +1153,36 @@ function duration(ms) {
 let frozenMes=null, allSolosOpen=true;
 const soloVisibility=new Map();
 const mesCells=[];
-function monitorValue(key,owner,tag="span",row=null){
+function monitorValue(key,owner,tag,row,metric,diagnostic=""){
   const field=node(tag);
-  mesCells.push({key,owner,field,row});
+  const cell={key,owner,field,row};
+  mesCells.push(cell);
+  variableTooltip.bind(row,()=>({
+    point:cell.point,heading:metric.name||metric.label||cell.point.name,
+    value:[field.textContent,!cell.status && (metric.unit??cell.point.unit)].filter(Boolean).join(" "),
+    diagnostic:[diagnostic,cell.status].filter(Boolean).join(" · "),error:cell.error,
+    action:row.tagName==="BUTTON"?(frozenMes?"查看变量实时详情，监控页保持冻结":"点击查看变量详情"):""
+  }));
   return field;
 }
 function paintMesReadings(snap){
   const points=new Map(snap.config.variables.map(v=>[v.key,v]));
   const online=new Set(snap.devices.filter(d=>d.online).map(d=>d.id));
   const readings=new Map(snap.readings.map(r=>[r.key,r]));
-  for(const {key,owner,field,row} of mesCells){
+  for(const cell of mesCells){
+    const {key,owner,field,row}=cell;
     const point=points.get(key),r=readings.get(key);
     const status=!point||point.deviceId!==owner||point.access==="WO"?"点位不可用":!online.has(owner)?"离线":
       r?.error?"读取失败":r?.stale?"读数陈旧":!r?.lastReadAt?"等待读取":"";
     const value=status?"—":String(r.lastReadValue??"—");
     const changed=field.textContent!==value;
     if(changed)field.textContent=value;
-    if(row && (changed || row.dataset.status!==status)){
-      row.dataset.status=status;
-      row.title=[row.dataset.point,status||value,row.tagName==="BUTTON"?"查看变量详情":""].filter(Boolean).join(" · ");
-    }
+    cell.point=point?.deviceId===owner?point:{name:"点位不可用"};
+    cell.status=status;
+    cell.error=!!r?.error;
+    if(row.dataset.status!==status)row.dataset.status=status;
   }
+  variableTooltip.update();
   const feed=el("pageHead").querySelector(".feed");
   if(feed){
     const overview=snap.mes?.overview;
@@ -1279,7 +1312,7 @@ function lineParameterRow(line, param) {
       try {
         const response = await api("action", {kind:"parameter", line:line.id, id:param.id, value, confirmed, revision});
         mesParamSends.set(key, {value, ticket:response.ticket});
-        say(response.message);
+        say(response.message,response.ticket);
       } catch (error) {
         mesParamSends.delete(key);syncButton();throw error;
       }
@@ -1358,19 +1391,6 @@ function mesPage() {
       button("撤销保持",()=>act("cancelHold",{line:line.id})));
     strip.classList.add("hold");panel.append(strip);
   }
-  const outcome=mes.lastOutcome,receipt=node("div",null,"outcome");
-  if(outcome?.title){
-    const count="已确认 "+outcome.success+" / "+outcome.total;
-    const summary=node("span",outcome.title);
-    summary.title=outcome.title;
-    const success=outcome.success===outcome.total;
-    const result=node("strong",count,success?"run":"warn");
-    result.prepend(icon(success?"check":"alarm"));
-    receipt.append(result,summary,
-      button("明细",()=>dialog("操作回执",[node("h3",outcome.title),node("p",count),
-        ...(outcome.details||[]).map(info=>node("p",info))],null)));
-  }else receipt.append(node("span","操作回执　暂无记录","muted"));
-  panel.append(receipt);
   const labels = {
     run: "运行",
     stop: "停止",
@@ -1440,7 +1460,7 @@ function mesPage() {
     const kpis = node("div", null, "grid");
     for (const k of monitors.general){
       const metric=node("div",k.name+" · ","card metric");
-      metric.append(k.source==="constant"?String(k.constant):monitorValue(k.variableKey,k.deviceId)," "+(k.unit||""));
+      metric.append(k.source==="constant"?String(k.constant):monitorValue(k.variableKey,k.deviceId,"span",metric,k)," "+(k.unit||""));
       kpis.append(metric);
     }
     if(kpis.childElementCount)a.append(kpis);
@@ -1487,8 +1507,7 @@ function mesPage() {
         const name=k.name||point?.name||"变量已失效";
         const unit=k.unit??point?.unit??"";
         const row=point && point.access!=="WO" ? button("",()=>inspectPoint(s.deviceId,k.variableKey)) : node("div");
-        row.dataset.point=[name,point?.address,unit].filter(Boolean).join("  ");
-        row.append(node("span",stationMonitorLabel(name,device?.name)),monitorValue(k.variableKey,s.deviceId,"strong",row));
+        row.append(node("span",stationMonitorLabel(name,device?.name)),monitorValue(k.variableKey,s.deviceId,"strong",row,k,single?hint:""));
         if(unit) row.append(node("small",unit));
         readings.append(row);
       }
@@ -1518,22 +1537,22 @@ function mesPage() {
     if(open)
     for (const s of line.solos || []) {
       const c = node("div", null, "card");
-      c.append(
-        node(
-          "h3",
-          s.name ||
-            state.config.devices.find((d) => d.id === s.deviceId)?.name ||
-            "未绑定设备",
-        ),
-      );
       const device=state.config.devices.find(d=>d.id===s.deviceId);
-      const online=snap.devices.some(d=>d.id===s.deviceId&&d.online);
-      const status=!online?"离线":observations?.solos?.[s.id]?.stale?"未更新":"在线";
-      c.append(node("small",device?device.protocol+" · "+device.endpoint+" · "+status:"设备已移除"),button("编辑",()=>soloMonitorForm(line,s)));
+      const head=node("div",null,"solo-title");
+      const name=node("h3",s.name||device?.name||"未绑定设备");
+      name.title=name.textContent;
+      head.append(name);
+      if(device){
+        const online=snap.devices.some(d=>d.id===s.deviceId&&d.online);
+        const stale=observations?.solos?.[s.id]?.stale;
+        head.append(!online ? badge("离线","offline") : stale ? badge("未更新","stop") : badge("在线","run"));
+      }
+      head.append(button("编辑",()=>soloMonitorForm(line,s)));
+      c.append(head,stationConnection(device,!!s.deviceId));
       for (const m of s.metrics || []) {
         const v = state.config.variables.find((v) => v.key === m.variableKey && v.deviceId===s.deviceId);
         const metric=node("div",(m.label||v?.name||"指标")+" · ");
-        metric.append(monitorValue(m.variableKey,s.deviceId)," "+(m.unit||v?.unit||""));
+        metric.append(monitorValue(m.variableKey,s.deviceId,"span",metric,m)," "+(m.unit||v?.unit||""));
         c.append(metric);
       }
       solo.append(c);
@@ -1688,6 +1707,7 @@ function render() {
   const panelTop=samePage?panel.scrollTop:0;
   const positions=samePage?[...panel.querySelectorAll(scrollables)].map(n=>[n.scrollLeft,n.scrollTop]):[];
   const toolScroll=samePage?el("pageHead").querySelector(".actions")?.scrollLeft:0;
+  variableTooltip.hide();
   variableCells.clear();
   mesCells.length=0;
   flowObserver.disconnect();
@@ -1701,6 +1721,7 @@ function render() {
   else if (page==="log") logPage(previousLog);
   else settingsPage();
   updateShell();
+  updateMesOutcome(state.mes?.lastOutcome);
   if(page==="mes")paintMesReadings(frozenMes||state);
   if(toolScroll)el("pageHead").querySelector(".actions").scrollLeft=toolScroll;
   panel.querySelectorAll(scrollables).forEach((n,i)=>{if(positions[i])n.scrollTo(...positions[i])});

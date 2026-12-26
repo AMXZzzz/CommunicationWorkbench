@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.40 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.41 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -62,7 +62,11 @@ endif()
 # ============================================================================
 # Application Executable
 # ============================================================================
+set(operation_sources
+    src/studio/hookcoordinator.h src/studio/hookcoordinator.cpp src/studio/extensionframes.h
+)
 set(studio_sources
+    ${operation_sources}
     src/studio/eventhistory.h src/studio/eventhistory.cpp
     src/platform/avatarcrop.cpp src/platform/avatarcrop.h
     src/studio/extensionprocess.h src/studio/extensionprocess.cpp
@@ -131,7 +135,7 @@ endif()
 
 set(remote_assets
     remote/index.html remote/app.css remote/app.js remote/shell.js remote/engineering.js remote/settings.js
-    remote/palettes.js remote/appearance.js remote/endpoints.js remote/monitors.js
+    remote/palettes.js remote/appearance.js remote/endpoints.js remote/monitors.js remote/variable-tooltip.js
     remote/workbench.svg remote/favicon.svg
     remote/wallpapers/blue-collage.png remote/wallpapers/sakura-station.png remote/wallpapers/comet-sky.jpg
     remote/wallpapers/street-graffiti.jpg remote/wallpapers/azure-gaze.jpg remote/wallpapers/asuka-shadow.jpg
@@ -178,6 +182,16 @@ if(WORKBENCH_BUILD_TESTS)
             set_tests_properties(workbench_studio_deployment PROPERTIES TIMEOUT 90)
         endif()
     endif()
+
+    qt_add_executable(workbench_studio_tests tests/studio_core_tests.cpp ${operation_sources})
+    target_include_directories(workbench_studio_tests PRIVATE src/studio)
+    target_link_libraries(workbench_studio_tests PRIVATE Qt6::Core Qt6::Test)
+    set_target_properties(workbench_studio_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>")
+    if(MSVC)
+        target_compile_options(workbench_studio_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME workbench_studio_core COMMAND workbench_studio_tests -o "${test_reports}/workbench_studio_core.junit.xml,junitxml")
+    set_tests_properties(workbench_studio_core PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${test_qt_bin}")
 
     # 1. C++ Model + 4000-pt Performance Gate Tests
     qt_add_executable(workbench_model_tests tests/model_tests.cpp)

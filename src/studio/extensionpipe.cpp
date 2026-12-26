@@ -12,7 +12,7 @@ QByteArray json(const QVariantMap &value)
 {
     return QJsonDocument::fromVariant(value).toJson(QJsonDocument::Compact);
 }
-constexpr int bufferLimit = 16 * 1024 * 1024;
+constexpr auto bufferLimit = ExtensionFrames::limit;
 constexpr int protocolVersion = 2;
 }
 
@@ -100,10 +100,20 @@ void ExtensionPipe::write(const QByteArray &bytes)
 
 void ExtensionPipe::drain()
 {
-    if (!m_error.isEmpty()) return;
+    if (!m_error.isEmpty() || (m_scheduled && !m_done)) return;
     int count = 0;
-    while (m_child.canReadLine()) {
-        const auto line = m_child.readLine(bufferLimit);
+    for (;;) {
+        QByteArray line;
+        const auto frame = m_frames.read(m_child, line);
+        if (frame == ExtensionFrames::Oversize)
+            return fail("扩展单条输出超过 16 MiB，已停止该工程");
+        if (frame == ExtensionFrames::Waiting) {
+            if (m_done && m_frames.buffered() && !m_stopping)
+                fail("扩展输出不完整，宿主在消息结束前退出");
+            break;
+        }
+        if (line.size() + received.load() > bufferLimit)
+            return fail("扩展输出超过队列限制");
         const auto data = QJsonDocument::fromJson(line);
         const auto message = data.toVariant().toMap();
         const bool hello = message.value("op")=="hello";
@@ -114,18 +124,18 @@ void ExtensionPipe::drain()
         }
         if (hello) m_ready = true;
         else {
-            if ((received+=line.size())>bufferLimit) {
-                fail("扩展输出超过队列限制");
-                return;
-            }
+            received += line.size();
             emit decoded(message,line.size());
         }
         if (++count >= 128 && m_child.state()!=QProcess::NotRunning) {
-            QTimer::singleShot(0, this, &ExtensionPipe::drain);
+            if (m_frames.buffered() || m_child.bytesAvailable()) {
+                m_scheduled = true;
+                QTimer::singleShot(0, this, [this] { m_scheduled = false; drain(); });
+            }
             break;
         }
     }
-    if (m_child.bytesAvailable() > bufferLimit) {
+    if (m_child.bytesAvailable() + m_frames.buffered() > bufferLimit) {
         fail("扩展输出超过队列限制");
     }
 }

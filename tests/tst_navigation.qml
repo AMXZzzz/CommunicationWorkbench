@@ -27,6 +27,24 @@ TestCase {
         wait(150)
     }
     function cleanupTestCase(){if(ui){ui.engine.shutdown();ui.close()}}
+    function test_00_quiet_badges(){
+        const mes=findChild(field.contentItem,"navigation_mes")
+        const log=findChild(field.contentItem,"navigation_log")
+        session.logs.clear()
+        compare(mes.count,"")
+        compare(log.count,"")
+        session.logs.record("测试","INF","通讯")
+        compare(log.count,"")
+        session.logs.record("测试告警","WRN","通讯")
+        compare(log.count,"1")
+        session.workflow.raiseExtensionAlarm("Test",{lineId:"L2",stationId:"S2",name:"测试报警",severity:"WRN"})
+        compare(mes.count,"1")
+        session.workflow.clearExtensionAlarms("Test","解除")
+        session.logs.clear()
+        compare(mes.count,"")
+        compare(log.count,"")
+        compare(field.countFor("devices"),"0/2")
+    }
     function test_05_read_older_output_without_jumping() {
         const output=findChild(ui.contentItem,"studioOutput")
         const follow=findChild(ui.contentItem,"followStudioOutput")

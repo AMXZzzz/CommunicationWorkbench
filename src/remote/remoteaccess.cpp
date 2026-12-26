@@ -641,7 +641,7 @@ Response RemoteAccess::handle(const QHttpServerRequest &r)
     }
     if (r.method() == Method::Get &&
         (path == "/" || path == "/app.js" || path == "/app.css" || path == "/shell.js" || path == "/engineering.js" || path=="/settings.js" ||
-         path=="/palettes.js" || path=="/appearance.js" || path=="/endpoints.js" || path=="/monitors.js" ||
+         path=="/palettes.js" || path=="/appearance.js" || path=="/endpoints.js" || path=="/monitors.js" || path=="/variable-tooltip.js" ||
          path=="/workbench.svg" || path=="/favicon.svg" ||
          path=="/wallpapers/blue-collage.png" || path=="/wallpapers/sakura-station.png" || path=="/wallpapers/comet-sky.jpg" ||
          path=="/wallpapers/street-graffiti.jpg" || path=="/wallpapers/azure-gaze.jpg" || path=="/wallpapers/asuka-shadow.jpg" ||

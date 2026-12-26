@@ -37,7 +37,7 @@ jobs:
       - name: Build App & Tests
         shell: pwsh
         run: |
-          cmake --build build --config Release --target CommunicationWorkbench workbench_model_tests workbench_runtime_tests workbench_project_tests workbench_qml_tests workbench_remote_tests -- /m /v:minimal
+          cmake --build build --config Release --target CommunicationWorkbench workbench_model_tests workbench_runtime_tests workbench_project_tests workbench_qml_tests workbench_remote_tests workbench_studio_tests -- /m /v:minimal
 
       - name: Run CTest Suite
         shell: pwsh

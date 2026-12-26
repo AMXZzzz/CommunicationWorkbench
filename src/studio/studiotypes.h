@@ -1,2 +1,2 @@
 #pragma once
-void registerStudioTypes();
+void registerStudioTypes(bool serving = false);

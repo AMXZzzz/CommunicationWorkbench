@@ -309,12 +309,7 @@ QtObject {
         const list=targets(lineId,stationId,command)
         if(!list.length)return "没有可下发的工站"
         if(!permit && hooks && intercept(lineId,stationId,command,null,"",list,confirmed,alarmScope,actor,onComplete))return ""
-        if(command==="stop" && hooks){
-            for(const op of Array.from(hooks.active.values()))
-                if(op.ctx.LineId===lineId && (!stationId || !op.ctx.StationId || op.ctx.StationId===stationId)
-                    && ["整线启动","工站启动"].includes(op.ctx.Action) && !op.ctx.Result)
-                    hooks.cancel(op,"启动已被停止指令撤销")
-        }
+        if(command==="stop" && hooks)hooks.cancelStarts(lineId,stationId)
         // Supersede pending commands across the original scope even for start-only stations on a line stop.
         const serial=++sequence
         const scope=(lineBy(lineId).stations||[]).filter(s=>!stationId || s.id===stationId)

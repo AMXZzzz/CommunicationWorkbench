@@ -7,13 +7,12 @@ var workbenchPalettes = [
         accent: "#286acf", onAccent: "#ffffff", accentInk: "#79c0ff", accentSoft: "#19273c",
         green: "#1ea653", okInk: "#46cf7c", greenSoft: "#152b20", amber: "#f2ae49", amberSoft: "#2c2417", red: "#ff7b7b", redSoft: "#341f25"
     }, {
-        id: "light", name: "强光车间", description: "亮白底 · 深蓝导航", dark: false,
-        base: "#edf0f4", surface: "#ffffff", elevated: "#f5f7fa", recessed: "#f2f5f8", sidebar: "#122136", titlebar: "#ffffff",
+        id: "light", name: "强光车间", description: "亮白底 · 浅蓝导航", dark: false,
+        base: "#edf0f4", surface: "#ffffff", elevated: "#f5f7fa", recessed: "#f2f5f8", sidebar: "#f8faff", titlebar: "#ffffff",
         line: "#d3dce6", borderStrong: "#abb9cb", ink: "#19283b", muted: "#56667a", dim: "#56667b",
         accent: "#245bd6", onAccent: "#ffffff", accentInk: "#2054c2", accentSoft: "#eaf1ff",
         green: "#21865e", okInk: "#116e54", greenSoft: "#e4f3eb", amber: "#815719", amberSoft: "#fff4dd", red: "#ad3546", redSoft: "#ffeaed",
-        navInk: "#d5e0ed", navMuted: "#a2b4ca", navActive: "#253d61", navAccent: "#abceff",
-        navLine: "#32435a", navAlert: "#ff9ba4", navAlertSoft: "#392029", navWarn: "#efbd77"
+        navInk: "#263950", navMuted: "#52657b", navActive: "#e0ebff", navAccent: "#164aad"
     }, {
         id: "frost", name: "极夜冰蓝", description: "蓝灰底 · 冰青选中", dark: true,
         base: "#252d3c", surface: "#303b4c", elevated: "#3b485b", recessed: "#263040", sidebar: "#273344", titlebar: "#242e3d",

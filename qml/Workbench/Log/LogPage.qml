@@ -295,7 +295,17 @@ Item {
                             }
                         }
                     }
-                    BenchText { theme: root.theme; visible: stream.count === 0; anchors.centerIn: parent; secondary: true; text: root.filtered ? "没有匹配的日志" : "暂无通讯日志" }
+                    BenchEmptyState {
+                        objectName: "logEmptyState"
+                        visible: stream.count === 0
+                        anchors.centerIn: parent
+                        width: Math.max(0, Math.min(420, stream.width - 32))
+                        theme: root.theme; compact: stream.height < 164
+                        glyph: root.filtered ? "search" : root.frozen ? "clock" : "log"
+                        title: root.filtered ? "没有匹配的日志" : root.frozen ? "日志显示已暂停" : "暂无通讯日志"
+                        hint: root.filtered ? "试试其他关键词，或清除筛选查看全部日志。"
+                            : root.frozen ? "点击「恢复显示」查看最新记录。" : "设备连接、读写和异常记录会显示在这里。"
+                    }
                 }
                 Rectangle {
                     color: root.theme.elevated; Layout.fillWidth: true; implicitHeight: 40

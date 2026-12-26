@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="97" height="34" viewBox="0 0 97 34">
+  <title>Workbench 1.6.1 插件 VSIX</title>
+  <rect x=".5" y=".5" width="96" height="33" rx="7" fill="#192d4b" stroke="#3a567a"/>
+  <path transform="translate(10 9)" d="M5 4 1 8l4 4m6-8 4 4-4 4m-2-10-2 12" fill="none" stroke="#85d6ff" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="61.5" y="22" text-anchor="middle" fill="#fff" font-size="13" font-weight="600" font-family="'Segoe UI','Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">VSIX 插件</text>
+</svg>

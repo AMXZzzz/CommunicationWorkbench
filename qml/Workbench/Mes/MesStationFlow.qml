@@ -35,34 +35,6 @@ Flickable {
         }
         return endpoint
     }
-    // Bind the visible text directly so the tooltip follows the same reading as the card.
-    component VariableTip: ToolTip {
-        id: tip
-        required property string summary
-        required property var point
-        property bool inspect: true
-        readonly property string note: String(point?.note ?? "").trim()
-        readonly property string action: inspect && point
-            ? (track.monitor.frozen ? "查看变量实时详情，监控页保持冻结" : "查看变量详情") : ""
-        text: [summary, note ? "备注　" + note : "", action].filter(Boolean).join("\n")
-        delay: 380
-        padding: 8
-        width: Math.min(implicitWidth, 360)
-        x: parent ? Math.round((parent.width - width) / 2) : 0
-        contentItem: Text {
-            text: tip.text
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            lineHeight: 1.16
-            font: tip.font
-            color: track.theme.ink
-        }
-        background: Rectangle {
-            color: track.theme.elevated
-            radius: track.theme.buttonRadius
-            border.color: track.theme.borderStrong
-        }
-    }
     readonly property bool overflows:contentWidth>width
     readonly property bool animateFlow:visible && theme.motionEnabled && !monitor.frozen
         && states.some((s,i)=>s==="run" && states[i+1]==="run")
@@ -156,19 +128,9 @@ Flickable {
                             HoverHandler{id:nameHover;blocking:false}
                             ToolTip.visible:nameLabel.visible && nameHover.hovered && truncated;ToolTip.text:text;ToolTip.delay:400
                         }
-                        Rectangle {
-                            implicitWidth:statusLabel.implicitWidth+28;implicitHeight:25;radius:6
-                            color:Qt.alpha(card.stateInk,.09);border.color:Qt.alpha(card.stateInk,.4)
-                            Rectangle {
-                                anchors.left:parent.left;anchors.leftMargin:9;anchors.verticalCenter:parent.verticalCenter
-                                width:6;height:6;radius:3;color:card.stateInk
-                                Rectangle {visible:card.operatingState==="run";anchors.centerIn:parent;width:12;height:12;radius:6;color:Qt.alpha(card.stateInk,.14)}
-                            }
-                            BenchText {
-                                id:statusLabel;objectName:"fieldState_"+card.modelData.id
-                                anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter
-                                theme:track.theme;text:card.code;color:card.stateInk;font.bold:true;font.pixelSize:12
-                            }
+                        MesStatusBadge {
+                            theme:track.theme;labelName:"fieldState_"+card.modelData.id
+                            text:card.code;ink:card.stateInk;running:card.operatingState==="run"
                         }
                     }
                     RowLayout {
@@ -214,12 +176,17 @@ Flickable {
                         font.bold:readout.hasAlarm;color:readout.hasAlarm?badge.ink:track.theme.muted
                         TapHandler {enabled:readout.hasAlarm;cursorShape:Qt.PointingHandCursor;onTapped:badge.activated()}
                         HoverHandler {id:detailHover;blocking:false}
-                        VariableTip {
+                        VariableTooltip {
+                            theme:track.theme;frozen:!!track.monitor.frozen
+                            diagnostic:card.hint
                             objectName:readoutLabel.objectName+"Tip"
                             parent:readoutLabel
                             visible:readoutLabel.visible && detailHover.hovered && text.length>0
                             summary:[badge.details,card.detail].filter(Boolean).join("\n")
                             point:readout.hasValue ? card.point : null
+                            heading:readout.hasValue ? (card.point?.name || card.point?.address || "") : ""
+                            readingText:readout.hasValue ? card.reading : ""
+                            unitText:readout.hasValue ? (card.point?.unit || "") : ""
                             inspect:false
                         }
                     }
@@ -237,12 +204,15 @@ Flickable {
                         }
                         HoverHandler {id:valueHover;blocking:false}
                         font.underline: valueHover.hovered && !!card.point
-                        VariableTip {
+                        VariableTooltip {
+                            theme:track.theme;frozen:!!track.monitor.frozen
+                            diagnostic:card.hint
                             objectName:valueLabel.objectName+"Tip"
                             parent:valueLabel
                             visible:valueLabel.visible && valueHover.hovered
                             summary:card.detail
                             point:card.point
+                            readingText:readout.hasValue ? card.reading : ""
                         }
                     }
                     BenchText {
@@ -305,13 +275,16 @@ Flickable {
                                 }
                             }
                             HoverHandler {blocking:false;cursorShape:Qt.PointingHandCursor}
-                            VariableTip {
+                            VariableTooltip {
                                 id:metricTip
+                                theme:track.theme;frozen:!!track.monitor.frozen
                                 objectName:metric.objectName+"Tip"
                                 parent:metric
                                 visible:metric.visible && metric.hovered
-                                summary:[metric.title,metric.point?.address,metric.value || "—",metric.unit].filter(Boolean).join("  ")
                                 point:metric.point
+                                heading:metric.title
+                                readingText:metric.value || "—"
+                                unitText:metric.unit
                             }
                         }
                     }

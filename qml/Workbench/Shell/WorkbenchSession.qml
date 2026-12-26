@@ -66,7 +66,7 @@ QtObject {
         notice(message,level||"INF",source||"",receiptSerial||0)
     }
     function transitionProblem() {
-        return variables.live.transitionProblem() || (workflow.pendingGroups || hooks.active.size?"现场操作尚未完成，请等待回执":"")
+        return variables.live.transitionProblem() || (workflow.pendingGroups || hooks.activeCount?"现场操作尚未完成，请等待回执":"")
     }
     function beginShutdown(){
         variables.live.stopping=true

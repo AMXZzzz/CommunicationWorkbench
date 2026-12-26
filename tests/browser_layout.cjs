@@ -103,6 +103,8 @@ async function run(browser) {
     await loading(page,snapshot,go,push);
     await productionLines(page,go,push);
     await wideWorkspace(page,go,push);
+    await variableFeedback(page,go,push,dir);
+    await soloCards(page,go,push,dir);
     await page.evaluate(()=>auth(false));
     for (const [width,height] of [[1440,864],[390,844],[320,640],[690,350]]){
       await page.setViewportSize({width,height});
@@ -119,6 +121,159 @@ async function run(browser) {
   console.log("Browser layout checks passed");
 }
 
+async function variableFeedback(page,go,push,dir){
+  const data=fixture(), {mes,config,readings}=data;
+  const note="0=待机 1=手动 2=自动 3=报警 4=老化 <PLC> ".repeat(24);
+  const message="通讯超时，等待设备应答。".repeat(24);
+  for(const p of config.variables)delete p.byteLength;
+  Object.assign(config.variables[1],{note,byteLength:2});
+  Object.assign(config.variables[6],{kind:"Double"});
+  Object.assign(config.variables[7],{kind:"String",byteLength:37});
+  Object.assign(readings[1],{error:true,value:message});
+  data.protocols=["modbus-tcp","modbus-rtu","siemens-s7-1200","panasonic-mewtocol","raw-tcp","raw-serial"];
+  mes.lastOutcome=null;
+  await push({...data,revision:11});
+  await go("variables");
+  await page.locator(".route-list button").first().click();
+  const row=page.locator(".variable-table tr:has(td)").nth(1);
+  const value=row.locator(".reading");
+  const tip=page.locator("#variableTooltip");
+  await page.setViewportSize({width:1920,height:760});
+  assert.deepEqual(await page.locator(".point-type small").allTextContents().then(a=>a.slice(0,8)),
+    ["2 B","4 B","4 B","4 B","1 B","1 B","8 B","37 B"]);
+  await row.locator(".point-source").click();
+  assert.match(await page.locator(".point-detail").innerText(),/Int32 · 4 B/);
+  for(const width of [1920,390,320]){
+    await page.setViewportSize({width,height:740});
+    assert.equal(await value.textContent(),"异常 "+message);
+    assert.ok(await value.evaluate(n=>getComputedStyle(n).textOverflow==="ellipsis" &&
+      n.clientWidth<n.scrollWidth && n.clientHeight>=n.scrollHeight-1));
+    await checkLayout(page,"long error",width);
+    await value.hover();
+    await tip.waitFor();
+    assert.equal(await tip.locator(".tip-value").textContent(),"异常 "+message);
+    assert.equal(await tip.locator(".tip-note").textContent(),note);
+    assert.ok(await tip.evaluate(n=>{const r=n.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight}));
+    if(dir && width===390)await page.screenshot({path:path.join(dir,"variable-error-390.png")});
+    await value.click();
+    assert.equal(await page.locator("#dialog .tip-value").textContent(),"异常 "+message);
+    assert.equal(await page.locator("#dialog .tip-note").textContent(),note);
+    await page.locator("#cancel").click();
+  }
+  Object.assign(readings[1],{error:false,value:0,lastReadValue:0});
+  await push({readings});
+  assert.equal(await value.textContent(),"0 mm");
+  await go("mes");
+  await page.mouse.move(1,1);
+  const bar=page.locator("#mesOutcome");
+  const input=page.locator(".line-param input").first();
+  const y=(await input.boundingBox()).y;
+  await input.evaluate(n=>window.receiptInput=n);
+  assert.ok(await bar.isHidden());
+  mes.lastOutcome={serial:1,title:"调宽",caption:"调宽 · 产线",total:2,success:0,complete:0,details:[]};
+  await push({mes});
+  assert.equal(await bar.getAttribute("data-tone"),"pending");
+  assert.ok(await input.evaluate(n=>window.receiptInput===n));
+  assert.equal((await input.boundingBox()).y,y);
+  assert.ok(await bar.evaluate(n=>n.getBoundingClientRect().bottom<=document.querySelector("#mobileTabs").getBoundingClientRect().top));
+  await bar.getByRole("button",{name:"明细"}).click();
+  assert.match(await page.locator("#dialog").innerText(),/下发中/);
+  Object.assign(mes.lastOutcome,{success:1,complete:2,firstError:"设备超时",details:["超时"]});
+  await push({mes});
+  assert.equal(await bar.getAttribute("data-tone"),"failed");
+  assert.match(await page.locator("#dialog").innerText(),/部分失败[\s\S]*超时/);
+  await page.locator("#cancel").click();
+  await bar.getByRole("button",{name:"关闭操作回执"}).click();
+  await go("lines");
+  for(const id of ["lines","templates","settings"]){
+    await go(id);
+    assert.equal(await page.locator("#mobileTabs [aria-current]").count(),id==="settings"?1:0);
+    assert.equal(await page.locator("#tabs [aria-current=true]").getAttribute("data-page"),id);
+    assert.ok(await bar.isHidden());
+  }
+  assert.deepEqual(await page.locator(".protocol-list span").allTextContents(),data.protocols);
+  assert.ok(await page.locator(".protocol-list span").evaluateAll(items=>items.every(n=>
+    n.offsetHeight<parseFloat(getComputedStyle(n).lineHeight)+4 && n.getBoundingClientRect().right<=innerWidth)));
+  await go("mes");
+  assert.ok(await bar.isHidden());
+  await page.mouse.move(1,1);
+  Object.assign(mes.lastOutcome,{serial:2,success:2,firstError:"",details:["完成"]});
+  await push({mes});
+  assert.equal(await bar.getAttribute("data-tone"),"success");
+  await page.locator(".station-readings button").first().hover();
+  await tip.waitFor();
+  assert.equal(await tip.locator(".tip-note").textContent(),note);
+  assert.equal(await tip.locator(".tip-value").textContent(),"0 mm");
+  await page.keyboard.press("Escape");
+  assert.ok(await tip.isHidden());
+  await bar.locator(".restore").waitFor({timeout:8000});
+  await bar.locator(".restore").click();
+  assert.ok(await bar.getByRole("button",{name:"明细"}).isVisible());
+  assert.equal((await input.boundingBox()).y,y);
+}
+
+async function soloCards(page,go,push,dir) {
+  const data=fixture(), line=data.config.lines[0];
+  data.mes.lastOutcome=null;
+  Object.assign(data.mes.overview,{solos:2,offline:2});
+  const aux=[
+    {id:"compressor",name:"空压机变频器",protocol:"panasonic-mewtocol",endpoint:"192.168.0.90:9094"},
+    {id:"lift",name:"升降台伺服",protocol:"modbus-tcp",endpoint:"192.168.0.91:502"}
+  ];
+  for(const d of aux){
+    data.config.devices.push(d);
+    data.devices.push({id:d.id,online:false,status:"离线"});
+    const metrics=["当前位置","实时转速"].map((label,i)=>{
+      const key=d.id+"-"+i,unit=i?"rpm":"pls";
+      data.config.variables.push({deviceId:d.id,key,name:label,unit,kind:"Int16",address:String(400001+i),access:"RO",poll:true,period:200});
+      return {label,variableKey:key,unit};
+    });
+    line.solos.push({id:d.id,deviceId:d.id,metrics});
+  }
+  await push({...data,revision:12});
+  await go("mes");
+  const grid=page.locator(".solo-grid");
+  assert.deepEqual(await grid.locator(".badge.offline").allTextContents(),["离线","离线"]);
+  assert.match(await grid.locator(".station-link").first().getAttribute("title"),/panasonic-mewtocol/);
+  for(const width of [1024,680,390,320]){
+    await page.setViewportSize({width,height:820});
+    await checkLayout(page,"solo",width);
+    const boxes=await grid.locator(".card").evaluateAll(cards=>cards.map(c=>{
+      const card=c.getBoundingClientRect(),get=sel=>c.querySelector(sel);
+      const badge=get(".badge").getBoundingClientRect(),edit=get("button").getBoundingClientRect();
+      const link=get(".station-link"),endpoint=link.lastElementChild;
+      return {top:card.top,height:card.height,metric:c.lastElementChild.getBoundingClientRect().top-card.top,
+        aligned:Math.abs(badge.top+badge.height/2-edit.top-edit.height/2)<1 && badge.right<=edit.left,
+        address:endpoint.textContent,full:endpoint.scrollWidth<=endpoint.clientWidth+1};
+    }));
+    assert.equal(boxes[0].top===boxes[1].top,width>=680);
+    assert.equal(boxes[0].height,boxes[1].height);
+    assert.equal(boxes[0].metric,boxes[1].metric);
+    boxes.forEach((box,i)=>{
+      assert.ok(box.aligned && box.full,"solo card at "+width+"px "+JSON.stringify(box));
+      assert.equal(box.address,aux[i].endpoint);
+    });
+    if(dir && [680,390].includes(width))await grid.screenshot({path:path.join(dir,"solo-"+width+".png")});
+  }
+  for(const d of data.devices)Object.assign(d,{online:true,status:"在线"});
+  data.mes.lines.line.solos={lift:{stale:true}};
+  data.mes.overview.offline=0;
+  await push({devices:data.devices,mes:data.mes});
+  assert.equal(await grid.locator(".badge.run").textContent(),"在线");
+  assert.equal(await grid.locator(".badge.stop").textContent(),"未更新");
+  line.solos[1].name="二号升降台伺服驱动器（下板侧辅助设备）";
+  await push({config:data.config,revision:13});
+  await checkLayout(page,"solo long name",320);
+  assert.equal(await grid.locator("h3").last().getAttribute("title"),line.solos[1].name);
+  await grid.getByRole("button",{name:"编辑"}).last().click();
+  assert.equal(await page.locator("#dialog select").first().inputValue(),"lift");
+  await page.locator("#cancel").click();
+  data.config.devices.pop();
+  await push({config:data.config,revision:14});
+  assert.equal(await grid.locator(".card").last().locator(".badge").count(),0);
+  assert.equal(await grid.locator(".station-link").last().textContent(),"设备已移除");
+}
+
 async function checkLayout(page,id,width) {
   const issues=await page.evaluate(()=>{
     const problems=[];
@@ -128,6 +283,7 @@ async function checkLayout(page,id,width) {
       ".variable-table",".registers",".log-viewport",".topology",".station-top",".station-link",
       ".line-section",".metric-owner",".line-header",".point-bindings",".engine-overview",
       ".station-title",".station-readings",".station-head",".station .commands",".station-face",".flow-heading",".line-general",
+      ".solo-grid .card",".solo-title",
       "#dialog[open]",".line-editor",".command-settings"];
     for(const node of document.querySelectorAll(surfaces.join(","))){
       if(node.clientWidth && node.scrollWidth>node.clientWidth+1)
@@ -435,6 +591,13 @@ async function loading(page,snapshot,go,push){
   for(const theme of ["light","blue-collage"]){
     await page.selectOption("#themePicker",theme);
     await go("mes");
+    assert.equal(await page.locator("html").evaluate(el=>el.hasAttribute("data-light")),theme==="light");
+    if(theme==="light"){
+      const send=page.locator(".line-param button").first();
+      await page.locator(".line-param input").first().fill("");
+      assert.ok(await send.isDisabled());
+      assert.equal(await send.evaluate(el=>getComputedStyle(el).opacity),"1");
+    }
     await checkLayout(page,theme,320);
     await go("variables");
     await checkLayout(page,theme,320);

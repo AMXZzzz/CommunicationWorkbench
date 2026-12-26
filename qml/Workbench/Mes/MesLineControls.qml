@@ -6,6 +6,7 @@ import Workbench.Models
 import QtQuick.Controls
 import QtQuick.Layouts
 import "../Domain/MesObservations.js" as Observations
+import "../Domain/BindingCatalog.js" as Bindings
 
 ColumnLayout {
     id:strip
@@ -27,6 +28,7 @@ ColumnLayout {
             model:strip.metrics
             delegate:Item {
                 id:kpi;required property var modelData
+                readonly property var point:modelData.source==="constant"?null:Bindings.point(strip.monitor.catalog,modelData.variableKey,modelData.deviceId,"read")
                 readonly property string value:modelData.source==="constant"?String(modelData.constant??"—"):(strip.monitor.liveValue(modelData.variableKey,modelData.deviceId)||"—")
                 width:Math.min(220,summary.width,Math.min(kpiName.implicitWidth,100)+Math.min(kpiValue.implicitWidth,90)
                     +Math.min(kpiUnit.implicitWidth,42)+(kpiUnit.visible?8:4));height:28
@@ -39,7 +41,15 @@ ColumnLayout {
                     BenchText {id:kpiUnit;visible:!!text;Layout.maximumWidth:42;theme:strip.theme;secondary:true;font.pixelSize:10;text:kpi.modelData.unit||""}
                 }
                 HoverHandler{id:kpiHover;blocking:false}
-                ToolTip.visible:kpiHover.hovered;ToolTip.delay:450;ToolTip.text:kpi.modelData.name+" · "+kpi.value+" "+(kpi.modelData.unit||"")
+                TapHandler {
+                    enabled:!!kpi.point;cursorShape:Qt.PointingHandCursor
+                    onTapped:strip.monitor.inspectVariable(kpi.modelData.deviceId,kpi.modelData.variableKey)
+                }
+                VariableTooltip {
+                    parent:kpi;visible:kpi.visible && kpiHover.hovered
+                    theme:strip.theme;frozen:!!strip.monitor.frozen
+                    point:kpi.point;heading:kpiName.text;readingText:kpi.value;unitText:kpiUnit.text
+                }
             }
         }
     }

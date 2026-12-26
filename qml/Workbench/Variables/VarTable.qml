@@ -165,6 +165,7 @@ Rectangle {
                             required property string deviceId
                             required property string name
                             required property string address
+                            required property string note
                             required property string kind
                             required property string unit
                             required property int period
@@ -211,6 +212,17 @@ Rectangle {
                             Rectangle { width: parent.width; height: 1; anchors.bottom: parent.bottom; color: table.theme.line; opacity: .64 }
                             Rectangle { visible: row.chosen; width: 3; height: parent.height; color: table.theme.accent }
                             MouseArea { id: tap; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: table.selectRow(row.key) }
+                            VariableTooltip {
+                                objectName: "variableRowTip_" + row.key
+                                parent: row; theme: table.theme; point: row
+                                visible: row.visible && tap.containsMouse && !tap.pressed && !list.moving
+                                         && tap.mouseX < row.width - sheet.widths[5] - 12
+                                readingText: row.value || "—"
+                                unitText: row.error ? "" : row.unit
+                                diagnostic: row.access === "WO" ? "只写变量" : !row.online ? "设备离线"
+                                    : row.error ? "读取异常" : row.waiting ? row.freshness
+                                    : row.stale ? "读数陈旧" : !row.poll && !row.raw ? "未开启轮询" : ""
+                            }
                             Row {
                                 x: 12; height: parent.height
                                 Column {
@@ -248,10 +260,6 @@ Rectangle {
                                             text: row.value || "—"; width: Math.min(implicitWidth, Math.max(16, sheet.widths[3] - unitText.width - 18))
                                             font.family: table.theme.mono; font.pixelSize: row.raw || row.error ? 11 : 13; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter
                                             color: row.error ? table.theme.red : !row.online || row.stale || row.waiting ? table.theme.muted : row.kind === "Bool" && row.value === "ON" ? table.theme.okInk : table.theme.ink
-                                            HoverHandler { id: valueHover; blocking: false }
-                                            ToolTip.visible: valueHover.hovered && truncated
-                                            ToolTip.delay: 400
-                                            ToolTip.text: text
                                         }
                                         SmallText { id: unitText; text: row.error ? "" : row.unit; width: Math.min(implicitWidth,sheet.widths[3]*.28); visible: text !== ""; font.pixelSize: 10; anchors.verticalCenter: parent.verticalCenter }
                                     }

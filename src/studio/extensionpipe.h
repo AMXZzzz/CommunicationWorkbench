@@ -1,6 +1,7 @@
 #pragma once
 
 #include "extensionprocess.h"
+#include "extensionframes.h"
 #include <QProcess>
 #include <atomic>
 
@@ -25,6 +26,8 @@ private:
     void write(const QByteArray &bytes);
     void drain();
     QProcess m_child{this};
+    ExtensionFrames m_frames;
+    bool m_scheduled = false;
     bool m_ready = false;
     bool m_stopping = false;
     bool m_inspect = false;

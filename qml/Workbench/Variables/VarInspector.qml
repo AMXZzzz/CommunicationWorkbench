@@ -74,7 +74,7 @@ Rectangle {
                 id:form;x:16;y:14;width:details.width-32;spacing:9
                 ColumnLayout {
                     Layout.fillWidth:true;spacing:3
-                    Text {text:panel.entry?panel.entry.name:"";textFormat:Text.PlainText;color:panel.theme.ink;font.family:panel.theme.font;font.pixelSize:18;font.weight:Font.DemiBold;elide:Text.ElideRight;Layout.fillWidth:true}
+                    Text {text:panel.entry?panel.entry.name:"";textFormat:Text.PlainText;color:panel.theme.ink;font.family:panel.theme.font;font.pixelSize:18;font.weight:Font.DemiBold;wrapMode:Text.Wrap;Layout.minimumWidth:0;Layout.fillWidth:true}
                     Caption {text:panel.deviceName+(panel.entry&&panel.entry.templateName?" · 模板「"+panel.entry.templateName+"」":"");font.pixelSize:11;Layout.fillWidth:true;elide:Text.ElideRight}
                 }
                 Rectangle {
@@ -90,6 +90,7 @@ Rectangle {
                             Caption {text:panel.readStatus; font.pixelSize:11}
                         }
                         Item {
+                            id:sample
                             Layout.fillWidth:true;implicitHeight:42
                             Text {
                                 id:reading;objectName:"variableReading"
@@ -100,9 +101,6 @@ Rectangle {
                                 font.family:panel.theme.mono;font.pixelSize:panel.isRaw||panel.entry?.error?15:34;font.weight:Font.Bold
                                 fontSizeMode:Text.HorizontalFit;minimumPixelSize:15;maximumLineCount:1
                                 color:!panel.entry?panel.theme.ink:panel.entry.error?panel.theme.red:panel.entry.stale?panel.theme.amber:panel.theme.accentInk
-                                HoverHandler {id:readingHover}
-                                ToolTip.visible:readingHover.hovered && truncated
-                                ToolTip.text:text;ToolTip.delay:350
                             }
                             Caption{
                                 id:unitLabel;objectName:"variableReadingUnit"
@@ -110,9 +108,12 @@ Rectangle {
                                 anchors.left:reading.right;anchors.leftMargin:6;anchors.baseline:reading.baseline
                                 width:Math.min(Math.ceil(implicitWidth),Math.floor(parent.width*.28))
                                 elide:Text.ElideRight;font.pixelSize:13;font.weight:Font.DemiBold
-                                HoverHandler {id:unitHover}
-                                ToolTip.visible:unitHover.hovered && truncated
-                                ToolTip.text:text;ToolTip.delay:350
+                            }
+                            HoverHandler {id:sampleHover;blocking:false}
+                            VariableTooltip {
+                                parent:sample;theme:panel.theme;point:panel.entry;inspect:false
+                                visible:sample.visible && sampleHover.hovered && (reading.truncated || unitLabel.truncated)
+                                readingText:reading.text;unitText:unitLabel.text;diagnostic:panel.readStatus
                             }
                         }
                     }
@@ -145,6 +146,23 @@ Rectangle {
                 Caption {visible:!!panel.entry&&!panel.isRaw&&!panel.canOperate;Layout.fillWidth:true;wrapMode:Text.Wrap;text:"当前为只读模式，请登录有操作权限的账号。"}
                 VarAction {text:panel.isRaw?"打开自由协议收发终端":"读取当前值";Layout.topMargin:5;Layout.fillWidth:true;theme:panel.theme;enabled:panel.isRaw?panel.canConfigure:panel.canOperate&&panel.online&&!!panel.entry&&panel.entry.access!=="WO";onClicked:if(panel.isRaw)panel.rawRequested();else panel.readRequested()}
                 VarAction {visible:panel.canConfigure;text:panel.entry&&(panel.entry.templateName||panel.entry.templateId)?"删除变量（模板锁定）":"删除变量";theme:panel.theme;danger:true;plain:true;pad:2;enabled:!!panel.entry&&!panel.entry.templateName&&!panel.entry.templateId;onClicked:panel.removeRequested()}
+                Caption {visible:fullValue.visible;text:panel.entry?.error?"完整错误信息":"完整读数";font.bold:true}
+                TextEdit {
+                    id:fullValue;objectName:"variableFullValue"
+                    Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1
+                    visible:reading.truncated || unitLabel.truncated
+                    text:visible ? [reading.text,unitLabel.text].filter(Boolean).join(" ") : ""
+                    textFormat:TextEdit.PlainText;wrapMode:TextEdit.Wrap;readOnly:true;selectByMouse:true
+                    color:panel.entry?.error?panel.theme.red:panel.theme.ink;font.family:panel.theme.mono;font.pixelSize:13
+                }
+                Caption {visible:fullNote.visible;text:"备注";font.bold:true}
+                TextEdit {
+                    id:fullNote;objectName:"variableFullNote"
+                    Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1
+                    text:panel.entry?.note || "";visible:!!text.trim()
+                    textFormat:TextEdit.PlainText;wrapMode:TextEdit.Wrap;readOnly:true;selectByMouse:true
+                    color:panel.theme.ink;font.family:panel.theme.font;font.pixelSize:13
+                }
             }
         }
     }

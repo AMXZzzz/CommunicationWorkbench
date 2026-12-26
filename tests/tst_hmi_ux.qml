@@ -8,6 +8,8 @@ import Workbench.Mes
 import Workbench.Lines
 import Workbench.Variables
 import Workbench.Log
+import Workbench.Settings
+import Workbench.Templates
 import Workbench.Shell
 import "../qml/Workbench/Domain/MesObservations.js" as Observations
 
@@ -102,6 +104,11 @@ Item {
         visible: false
         theme: theme
     }
+
+    Component { id:settingsView; SettingsPage {logDirectory:"logs"; backupDirectory:"backups"} }
+    Component { id:templatesView; TemplatePage {} }
+    Component { id:primaryButton; ShellButton {text:"下发"; primary:true; enabled:false} }
+    Component { id:writeButton; VarAction {text:"写入"; primary:true; enabled:false} }
 
     // Existing StringFp points can be edited through the generic variable form.
     VarEditor {
@@ -208,6 +215,107 @@ Item {
         } finally {theme.themeId=original}
     }
 
+    function test_solo_offline_matches_station() {
+        const oldTheme=theme.themeId, oldLines=monitor.lines, oldDevices=monitor.devices
+        const aux={id:"aux",name:"空压机变频器",online:false,protocol:"panasonic-mewtocol",endpoint:"192.168.0.90:9094"}
+        try {
+            monitor.devices=oldDevices.concat([aux])
+            monitor.lines=[Object.assign({},oldLines[0],{solos:[{id:"solo",deviceId:"aux",metrics:[]}]})]
+            monitor.visible=true
+            tryVerify(()=>!!findChild(monitor,"fieldSoloPeriod0")?.visible)
+            const solo=findChild(monitor,"fieldSoloPeriod0"),station=findChild(monitor,"fieldState_s1")
+            for(const id of ["light","dark"]){
+                theme.themeId=id
+                waitForRendering(solo)
+                compare(solo.text,"离线")
+                compare(station.text,solo.text)
+                compare(solo.color,station.color)
+                compare(solo.font.pixelSize,station.font.pixelSize)
+                compare(solo.font.bold,station.font.bold)
+                compare(solo.parent.border.color,station.parent.border.color)
+                compare(solo.parent.color,station.parent.color)
+                compare(solo.parent.height,station.parent.height)
+                verify(!solo.truncated)
+            }
+            monitor.devices=oldDevices.concat([Object.assign({},aux,{online:true})])
+            tryCompare(findChild(monitor,"fieldSoloPeriod0"),"text","无指标")
+            monitor.devices=oldDevices
+            tryCompare(findChild(monitor,"fieldSoloPeriod0"),"text","绑定失效")
+        } finally {
+            monitor.visible=false
+            monitor.lines=oldLines
+            wait(0) // Allow the old line delegates to be released before restoring the shared device list.
+            monitor.devices=oldDevices
+            theme.themeId=oldTheme
+        }
+    }
+
+    function test_light_navigation_and_disabled_controls() {
+        const original=theme.themeId
+        const button=createTemporaryObject(primaryButton,root,{theme:theme})
+        const write=createTemporaryObject(writeButton,root,{theme:theme})
+        try {
+            theme.themeId="light"
+            verify(theme.sidebar.r>.9 && theme.sidebar.g>.9 && theme.sidebar.b>.9)
+            verify(theme.navInk.r<.3 && theme.navAccent.r<.3)
+            compare(monitor.stateColor("offline"),theme.offlineInk)
+            compare(monitor.stateColor("alarm"),theme.red)
+            compare(write.contentItem.color.toString(),theme.disabledInk.toString())
+            compare(write.background.color.toString(),theme.disabledFill.toString())
+            compare(button.background.color.toString(),theme.disabledFill.toString())
+            compare(button.opacity,1)
+            button.enabled=true
+            compare(button.background.color,theme.accent)
+            theme.themeId="dark"
+            button.enabled=false
+            verify(button.opacity<1)
+            compare(monitor.stateColor("offline"),theme.muted)
+        } finally {theme.themeId=original}
+    }
+
+    function test_settings_actions_follow_form() {
+        const view=createTemporaryObject(settingsView,root,{theme:theme,width:1240,height:800})
+        const info=findChild(view,"settingsInformation")
+        const tasks=findChild(view,"settingsTasks")
+        const actions=findChild(view,"settingsActions")
+        tryVerify(()=>tasks.width>0 && actions.height>0)
+        tryVerify(()=>Math.abs(tasks.mapToItem(actions,0,tasks.height).y+16)<2)
+        view.width=800;view.height=360
+        tryVerify(()=>info.contentHeight>info.height && info.height>0)
+        verify(actions.mapToItem(view,0,actions.height).y<=view.height)
+        info.contentY=info.contentHeight-info.height
+        view.selected=2
+        tryCompare(info,"contentY",0)
+        view.selected=0
+        tryVerify(()=>info.contentHeight>info.height && info.height>0)
+    }
+
+    function test_empty_states_reflect_filters() {
+        const view=createTemporaryObject(templatesView,root,{theme:theme,width:930,height:480})
+        const empty=findChild(view,"templateEmptyState")
+        verify(empty.visible && empty.glyph==="templates")
+        verify(findChild(view,"createFirstTemplate").visible)
+        const state=findChild(logPage,"logEmptyState")
+        logPage.visible=true
+        logPage.reset([])
+        try {
+            tryCompare(state,"visible",true)
+            compare(state.glyph,"log")
+            logPage.toggleFreeze()
+            compare(state.glyph,"clock")
+            logPage.toggleFreeze()
+            logPage.searchText="没有这条记录"
+            compare(state.glyph,"search")
+            logPage.resetFilters()
+            logPage.record("日志","INF","通讯")
+            tryCompare(state,"visible",false)
+        } finally {
+            if(logPage.frozen)logPage.toggleFreeze()
+            logPage.reset([])
+            logPage.visible=false
+        }
+    }
+
     function test_disabled_reason_transparency() {
         const st1 = monitor.lines[0].stations[0]
         const st2 = monitor.lines[0].stations[1]
@@ -280,6 +388,54 @@ Item {
             monitor.visible = false
             monitor.rows = originalRows
             monitor.lines = originalLines
+        }
+    }
+
+    function test_variable_tooltip_wrapping_and_diagnostics() {
+        const oldRows=monitor.rows, oldLines=monitor.lines
+        const title="AM600进口轨道控制器第一段输送宽度实际反馈值（靠出口）"
+        const barcode="LOT-A2455-123456-ABCDEFGHIJ-20261226-00012345"
+        const note="0=不可调，1=就绪，2=调宽中，3=完成，4=拒收。".repeat(28)
+        const point={deviceId:"d2",key:"value",name:title,address:"400051",kind:"String",
+            access:"RO",poll:true,period:2000,lastReadAt:Date.now(),lastReadValue:barcode,note}
+        const station={id:"s",name:"检测站",deviceId:"d2",bindings:{state:"r_ro"},valueKey:"value",rules:[]}
+        try {
+            monitor.rows=[Object.assign({},oldRows[0],{poll:false}),point]
+            monitor.lines=[Object.assign({},oldLines[0],{stations:[station],kpis:[],
+                solos:[{id:"solo",deviceId:"d2",metrics:[{variableKey:"value",label:"条码"}]}]})]
+            monitor.visible=true
+            const label=findChild(monitor,"fieldValue_s")
+            tryVerify(()=>label?.visible && label.width>0)
+            waitForRendering(label)
+            mouseMove(label,label.width/2,label.height/2)
+            const tip=findChild(label,"fieldValue_sTip")
+            tryVerify(()=>tip.visible)
+            const part=id=>findChild(tip.contentItem,"variableTip"+id)
+            const name=part("Heading"), reading=part("Reading"), diagnostic=part("Diagnostic")
+            tryVerify(()=>name.lineCount>1 && reading.lineCount>1 && diagnostic.visible)
+            compare(name.text,title)
+            compare(reading.text,barcode)
+            compare(diagnostic.text,"状态点位未开轮询")
+            for(const text of [name,reading,diagnostic,part("Footer")]){
+                verify(text.visible && !text.truncated && text.paintedWidth<=text.width+1)
+                const pos=text.mapToItem(tip.contentItem,0,0)
+                verify(pos.y>=0 && pos.y+text.height<=tip.contentItem.height+1)
+            }
+            verify(reading.y>=name.height && part("Note").truncated)
+            verify(tip.contentItem.truncated && tip.height<=360)
+            verify(part("Footer").text.includes("完整详情"))
+            const solo=findChild(monitor,"fieldSoloMetric_value")
+            verify(!!solo)
+            const soloTip=findChild(solo,solo.objectName+"Tip")
+            compare(soloTip.note,note)
+            compare(soloTip.readingText,barcode)
+            compare(soloTip.heading,"条码")
+            mouseMove(monitor,1,1)
+            tryVerify(()=>!tip.visible)
+        } finally {
+            monitor.visible=false
+            monitor.rows=oldRows
+            monitor.lines=oldLines
         }
     }
 

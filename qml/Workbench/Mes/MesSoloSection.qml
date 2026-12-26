@@ -68,15 +68,15 @@ ColumnLayout {
                         anchors.fill:parent;anchors.margins:9;spacing:3
                         RowLayout {
                             Layout.fillWidth:true;spacing:5
-                            Rectangle {implicitWidth:7;implicitHeight:7;radius:4;color:!card.device?.online?section.theme.dim:card.stale?section.theme.amber:section.theme.okInk}
                             BenchText {objectName:"fieldSoloName"+card.index;Layout.fillWidth:true;Layout.minimumWidth:0
                                 theme:section.theme;text:card.title;font.bold:true
                                 HoverHandler{id:nameHover;blocking:false}
                                 ToolTip.visible:nameHover.hovered && truncated;ToolTip.delay:350;ToolTip.text:text}
-                            Rectangle {
-                                implicitWidth:period.implicitWidth+12; implicitHeight:19; radius:9; color:section.theme.recessed; border.color:section.theme.line
-                                BenchText {id:period;objectName:"fieldSoloPeriod"+card.index;anchors.centerIn:parent;theme:section.theme
-                                    code:true;font.pixelSize:10;text:card.periodLabel;color:section.theme.muted}
+                            MesStatusBadge {
+                                theme:section.theme;labelName:"fieldSoloPeriod"+card.index
+                                text:card.periodLabel;compact:!card.device || !!card.device.online
+                                ink:card.device?.online ? section.theme.muted : section.theme.offlineInk
+                                dotInk:!card.device?.online ? ink : card.stale ? section.theme.amber : section.theme.okInk
                             }
                             ShellButton {objectName:"fieldEditSolo"+card.index;implicitHeight:25;theme:section.theme;text:"编辑"
                                 visible:section.monitor.canConfigure;onClicked:section.monitor.openSolo(section.line.id,card.modelData.id || ("legacy-solo:"+section.line.id+":"+card.index),card.modelData)}
@@ -114,9 +114,18 @@ ColumnLayout {
                                                 Item {Layout.fillWidth:true}
                                             }
                                         }
+                                        objectName:"fieldSoloMetric_"+modelData.variableKey
                                         HoverHandler{id:metricHover;blocking:false}
-                                        ToolTip.visible:metricHover.hovered && (keyLabel.truncated || valLabel.truncated || unitLabel.truncated);ToolTip.delay:380
-                                        ToolTip.text:keyLabel.text+" · "+valLabel.text+" "+unitLabel.text
+                                        TapHandler {
+                                            enabled:!!metric.point;cursorShape:Qt.PointingHandCursor
+                                            onTapped:section.monitor.inspectVariable(card.modelData.deviceId,metric.modelData.variableKey)
+                                        }
+                                        VariableTooltip {
+                                            objectName:metric.objectName+"Tip";parent:metric
+                                            theme:section.theme;frozen:!!section.monitor.frozen
+                                            point:metric.point;heading:keyLabel.text;readingText:valLabel.text;unitText:metric.unit
+                                            visible:metric.visible && metricHover.hovered && !view.moving
+                                        }
                                     }
                                 }
                             }

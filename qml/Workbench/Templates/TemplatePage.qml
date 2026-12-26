@@ -174,14 +174,16 @@ Item {
             Item{Layout.fillWidth:true}Label{secondary:true;text:root.count+" 套模板"}
         }
         BenchPanel {
+            id:emptyPanel
             objectName:"templateEmpty";visible:!root.count;theme:root.theme
             Layout.fillWidth:true;Layout.fillHeight:true;Layout.margins:14
             ColumnLayout {
                 anchors.centerIn:parent;spacing:12;width:Math.min(440,parent.width-32)
-                Label {Layout.alignment:Qt.AlignHCenter;font.bold:true;font.pixelSize:18;text:"还没有寄存器模板"}
-                Label {
-                    Layout.fillWidth:true;secondary:true;horizontalAlignment:Text.AlignHCenter
-                    wrapMode:Text.Wrap;text:"把同型号设备的变量名称、地址和类型保存为模板，添加新设备时就能复用。"
+                BenchEmptyState {
+                    objectName:"templateEmptyState"
+                    Layout.fillWidth:true;theme:root.theme;glyph:"templates";compact:emptyPanel.height<235
+                    title:"还没有寄存器模板"
+                    hint:"保存变量名称、地址和类型，添加同型号设备时即可复用。"
                 }
                 RowLayout {
                     Layout.alignment:Qt.AlignHCenter;spacing:10

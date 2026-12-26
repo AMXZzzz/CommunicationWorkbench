@@ -193,7 +193,8 @@ public sealed class Client : Extension
         waitFor("业务返回-PCBABC")
         waitFor("SDK返回-2")
         compare(wire.writes,["one=51","one=23","two=23"])
-        compare(hooks.calls.size,0)
+        compare(hooks.pendingCount,0)
+        compare(hooks.callbacks.size,0)
     }
     function test_05_timeout(){
         hooks.timeoutMs=350
@@ -231,8 +232,9 @@ public sealed class Client : Extension
         session.applyDocument(document)
         verify(parameter(10).group.details[0].includes("未运行"))
         compare(wire.writes,[])
-        compare(hooks.calls.size,0)
-        compare(hooks.active.size,0)
+        compare(hooks.pendingCount,0)
+        compare(hooks.callbacks.size,0)
+        compare(hooks.activeCount,0)
     }
     function cleanupTestCase(){ui.engine.shutdown();tryVerify(()=>!ui.engine.workers.size)}
 }

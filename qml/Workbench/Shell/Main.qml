@@ -434,12 +434,12 @@ ApplicationWindow {
     }
     function countFor(key) {
         switch (key) {
-        case "mes": return String(fieldMonitor.alarmCount)
+        case "mes": return fieldMonitor.alarmCount > 0 ? String(fieldMonitor.alarmCount) : ""
         case "lines": return String(secondary.lineCount)
         case "devices": return onlineCount + "/" + devicesData.length
         case "variables": return String(vars.rowCount)
         case "templates": return String(secondary.templateCount)
-        case "log": return String(secondary.issueCount)
+        case "log": return secondary.issueCount > 0 ? String(secondary.issueCount) : ""
         default: return ""
         }
     }

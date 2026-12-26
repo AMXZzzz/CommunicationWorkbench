@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="236" viewBox="0 0 1200 236" role="img" aria-labelledby="title description">
+  <title id="title">通讯调试工具 · CommunicationWorkbench</title>
+  <desc id="description">蓝色的工作台图标，右侧是带输入和输出模块的 PLC 和通讯信号线。</desc>
+  <defs>
+    <linearGradient id="surface" x2="1" y2=".4">
+      <stop stop-color="#0c1429"/><stop offset=".65" stop-color="#14284a"/><stop offset="1" stop-color="#0c1a32"/>
+    </linearGradient>
+    <linearGradient id="steel" x2=".2" y2="1">
+      <stop stop-color="#294970"/><stop offset="1" stop-color="#162946"/>
+    </linearGradient>
+    <linearGradient id="signal" x2="1" y2="0">
+      <stop stop-color="#65afff" stop-opacity="0"/><stop offset=".42" stop-color="#65afff"/><stop offset="1" stop-color="#5eead4"/>
+    </linearGradient>
+    <pattern id="grid" width="48" height="24" patternUnits="userSpaceOnUse">
+      <path d="M0 0 48 24M0 24 48 0" stroke="#98cfff" stroke-width=".8" opacity=".12"/>
+    </pattern>
+    <linearGradient id="fade"><stop offset=".36"/><stop offset=".76" stop-color="#fff"/></linearGradient>
+    <mask id="right"><rect width="1200" height="236" fill="url(#fade)"/></mask>
+    <clipPath id="frame"><rect width="1200" height="236" rx="18"/></clipPath>
+    <g id="pins" fill="#0b1528" stroke="#5579a7" stroke-width=".8">
+      <rect width="8" height="8" rx="1"/><rect x="11" width="8" height="8" rx="1"/><rect x="22" width="8" height="8" rx="1"/>
+      <path d="M2 4h4m7 0h4m7 0h4" stroke="#a0bbd5"/>
+    </g>
+    <g id="module" stroke="#85b5dd" stroke-linejoin="round">
+      <path d="M0 0 34 -19H80L46 0Z" fill="#41658c"/>
+      <path d="M46 0 80 -19V109L46 128Z" fill="#0b1b34"/>
+      <rect width="46" height="128" rx="2" fill="url(#steel)"/>
+      <path d="m9 -3 22 -12m-14 12 22 -12m-14 12 22 -12m-14 12 22 -12" stroke="#122849" stroke-width="3"/>
+      <use href="#pins" x="8" y="9"/><use href="#pins" x="8" y="110"/>
+      <path d="M0 25H46M0 101H46" stroke="#6d91b3"/>
+      <rect x="7" y="33" width="32" height="60" rx="2" fill="#0d1d35" stroke="#466790"/>
+      <path d="M14 44h6m6 0h6M14 54h6m6 0h6M14 64h6m6 0h6M14 74h6m6 0h6M14 84h6m6 0h6" stroke="#304968" stroke-width="4"/>
+    </g>
+    <g id="pad"><circle r="7" fill="#61e5ce" fill-opacity=".15"/><circle r="3" fill="#86ffe0"/></g>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="236" fill="url(#surface)"/>
+    <rect width="1200" height="236" fill="url(#grid)" mask="url(#right)"/>
+    <g fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M536 131H626L661 111H807M987 113H1060L1104 88H1210M590 151H657L698 127H787M1020 131H1066L1140 174H1210" stroke="#325989" stroke-width="1.6"/>
+      <path d="M564 95H619V65H655V95H698V65H734V95H839" stroke="url(#signal)" stroke-width="3"/>
+      <path d="M621 196H679L770 144H846M992 96H1058L1134 52H1210M1025 144H1090L1168 189H1210" stroke="#53a5fc" stroke-width="2.5"/>
+      <path d="M751 226H797L888 174M1031 119H1099L1140 95H1210" stroke="#62e6cd" stroke-width="2.5"/>
+      <path d="M717 182H761L795 162M1040 161H1068L1146 206H1210" stroke="#7296c7" stroke-dasharray="5 6"/>
+    </g>
+    <use href="#pad" x="698" y="95"/><use href="#pad" x="1099" y="119"/>
+    <g fill="#8acaff"><circle cx="621" cy="196" r="4"/><circle cx="1058" cy="96" r="4"/><circle cx="1168" cy="189" r="4"/></g>
+    <g transform="translate(778 60) skewY(6)">
+      <path d="M-5 132 66 93H285L208 143H5Z" fill="#030e20" opacity=".6"/>
+      <g stroke="#98c8ef" stroke-linejoin="round">
+        <path d="M0 0 34 -19H132L98 0Z" fill="#50749a"/>
+        <rect width="98" height="128" rx="3" fill="url(#steel)"/>
+        <path d="m10 -3 22 -12m-13 12 22 -12m-13 12 22 -12m-13 12 22 -12m-13 12 22 -12m-13 12 22 -12m-13 12 22 -12m-13 12 22 -12m-13 12 22 -12" stroke="#122849" stroke-width="3"/>
+        <rect x="8" y="9" width="82" height="20" rx="2" fill="#12223e" stroke="#547697"/>
+        <path d="M15 19h8m6 0h8" stroke="#6af4cc" stroke-width="5"/>
+        <path d="M43 19h8" stroke="#ffcb75" stroke-width="5"/>
+        <path d="M0 38H98M0 100H98" stroke="#7298bd"/>
+        <rect x="10" y="48" width="78" height="42" rx="2" fill="#142a48" stroke="#537293"/>
+        <path d="M53 59H78V77H71V81H60V77H53Z" fill="#071225" stroke="#80abd4"/>
+        <path d="M58 62v5m4 -5v5m4 -5v5m4 -5v5m4 -5v5" stroke="#fabe71"/>
+      </g>
+      <text x="17" y="74" font-family="Consolas,monospace" font-size="15" font-weight="bold" fill="#c9e6ff">PLC</text>
+      <use href="#pins" x="11" y="110"/><use href="#pins" x="57" y="110"/>
+      <use href="#module" x="101"/><use href="#module" x="150"/><use href="#module" x="199"/>
+      <path d="M115 44h6m6 0h6M115 64h6m6 10h6M164 54h6m6 0h6M176 84h6M213 44h6M225 74h6" stroke="#61efd4" stroke-width="4"/>
+      <path d="M127 54h6M164 74h6M225 64h6M213 84h6" stroke="#72baff" stroke-width="4"/>
+      <path d="m253 16 18 -10m-18 18 18 -10m-18 18 18 -10m-18 18 18 -10m-18 18 18 -10m-18 18 18 -10" stroke="#385273" stroke-width="3"/>
+    </g>
+    <g transform="translate(60 62)">
+      <rect width="67" height="11" rx="3" fill="#65bdff"/>
+      <rect y="24" width="43" height="11" rx="3" fill="#388aff"/>
+      <rect y="48" width="59" height="11" rx="3" fill="#60ebd6"/>
+    </g>
+    <text x="151" y="116" fill="#f4f9ff" font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif" font-size="65" font-weight="bold" letter-spacing="3">通讯调试工具</text>
+    <text x="60" y="174" fill="#b7d8ff" font-family="'Segoe UI',Arial,sans-serif" font-size="32" letter-spacing="1.6" font-weight="500">CommunicationWorkbench</text>
+  </g>
+</svg>

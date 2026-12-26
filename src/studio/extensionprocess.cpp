@@ -3,7 +3,7 @@
 #include <utility>
 
 namespace {
-constexpr qsizetype mailboxLimit = 16 * 1024 * 1024;
+constexpr qsizetype mailboxLimit = ExtensionFrames::limit;
 }
 
 ExtensionProcess::ExtensionProcess(QObject *parent) : QObject(parent), m_pipe(new ExtensionPipe)
