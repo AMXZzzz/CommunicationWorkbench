@@ -9,7 +9,7 @@ on:
       version:
         description: '发布版本号（不带 v，例如 1.0.1）'
         required: true
-        default: '1.0.39'
+        default: '1.0.40'
       notes:
         description: '本次更新说明（将显示在 Release 与软件在线更新弹窗中）'
         required: false

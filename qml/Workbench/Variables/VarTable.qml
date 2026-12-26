@@ -156,7 +156,8 @@ Rectangle {
                         id: list; objectName: "variableList"
                         width: parent.width; height: parent.height - 36
                         model: proxyModel; clip: true; reuseItems: true; boundsBehavior: Flickable.StopAtBounds
-                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        ScrollBar.vertical: ScrollBar { z: 2; policy: size < 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+                        ScrollEdgeHints { viewport: list; shade: table.theme.surface }
                         delegate: Item {
                             id: row
                             required property string key

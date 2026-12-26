@@ -15,8 +15,10 @@ QtObject {
     property var states: ({})
     property var plans: ({})
     property bool quitting:false
-    readonly property Component factory: Component { ExtensionProcess {} }
-    readonly property ExtensionProcess fingerprinter: ExtensionProcess {}
+    readonly property StudioRouter router: StudioRouter {
+        source: engine.live
+        onMaintenance: message => engine.report("版本管理",message,"WRN")
+    }
     signal plansChangedByUser()
     property var deployments: ({})
     readonly property var checks: new Map()
@@ -47,12 +49,12 @@ QtObject {
         plansChangedByUser()
     }
     // Saving a draft must not change a running deployment or authorize a new one.
-    function lineBinding() {return fingerprinter.fingerprint({lines:Code.lineSchema(workspace.lineRecords)})}
-    function binding() {return fingerprinter.fingerprint({sdk:"3.0",lines:lineBinding(),schema:Code.schema(Code.snapshot(studio))})}
+    function lineBinding() {return router.fingerprint({lines:Code.lineSchema(workspace.lineRecords)})}
+    function binding() {return router.fingerprint({sdk:"3.0",lines:lineBinding(),schema:Code.schema(Code.snapshot(studio))})}
     function hashFor(index) {
         if(!studio.projects[index])return ""
         const d=deployments[studio.projects[index].id]
-        return d && d.binding===binding() ? fingerprinter.fingerprint({version:d.version,binding:d.binding}) : ""
+        return d ? router.authorization(d,binding()) : ""
     }
     function commitVersion(index,deployment) {
         const id=studio.projects[index].id
@@ -63,11 +65,7 @@ QtObject {
         setPlan(id,"")
     }
     function canRequest(id,action) {
-        const w=workers.get(id)
-        if(action==="stop")return !!w && !w.stopped
-        if(checks.has(id))return false
-        if(action==="restart")return !!w?.since && !w.stopped && !w.debug
-        return !w && ["start","debug"].includes(action)
+        return !workers.get(id)?.stopped && router.canRequest(id,action)
     }
     function loadGenerated(index,mode,ticket=0) {
         const id=studio.projects[index].id, w=workers.get(id)
@@ -77,7 +75,8 @@ QtObject {
             return
         }
         const stamp=binding(), owner=studio.access?.user||""
-        const process=factory.createObject(engine)
+        const process=router.reserve(id,true)
+        if(!process)return reply(ticket,{error:"工程正在校验"})
         checks.set(id,process)
         busyIds=Array.from(checks.keys())
         if(!w)setStatus(id,"校验中")
@@ -91,7 +90,6 @@ QtObject {
         process.exited.connect(error=>{
             checks.delete(id)
             busyIds=Array.from(checks.keys())
-            process.destroy()
             if(quitting)return
             if(!studio.editing || owner!==(studio.access?.user||"") || stamp!==binding())failure="账号或现场配置已变化，请重新检查工程"
             if(w && (w.stopped || workers.get(id)!==w))failure="工程已停止，操作已取消"
@@ -117,7 +115,7 @@ QtObject {
             commitVersion(index,deployment)
             start(index,"",(ticket?"VS Code":"开发者启动")+" · "+owner,null,ticket)
         })
-        process.launch(true,{id,source:studio.disk.root()+"/"+id,runtime:studio.disk.runtime()})
+        router.inspect(process,studio.disk.root()+"/"+id,studio.disk.runtime())
     }
     function operatorToggle(index){
         if(quitting || workspace.transientPreview || studio.loadFailed || (studio.access && !studio.access.canOperate))return
@@ -153,7 +151,8 @@ QtObject {
             reply(ticket,{error:"请先检查绑定并在 VS 重新生成"})
             return
         }
-        const process=factory.createObject(engine)
+        const process=router.reserve(id,false)
+        if(!process)return reply(ticket,{error:"工程已在运行"})
         const w={id,process,hash,schema,lines:lineBinding(),ticket,debug:!!debugBuild,stopped:false,actor:actor||(expected?"自动启动":"开发者启动")}
         audit(id,"启动",w.actor+" · "+deployment.version.slice(0,12))
         workers.set(id,w)
@@ -176,7 +175,6 @@ QtObject {
                 report(id,error||"已停止",error?"ERR":"INF")
                 broadcast({op:"running",ids:running()})
             }
-            process.destroy()
             if(w.restart){
                 const {ticket,owner,deployment}=w.restart
                 if(error || quitting || !studio.editing || (studio.access?.user||"")!==owner || deployment.binding!==binding())
@@ -187,7 +185,7 @@ QtObject {
                 }
             }
         })
-        process.launch(false,{id,version:deployment.version,runtime:studio.disk.runtime(),debug:w.debug,devices,running:running(),directory:studio.path.replace(/[\\/][^\\/]+$/,"")})
+        router.start(process,{runtime:studio.disk.runtime(),debug:w.debug,devices,running:running(),directory:studio.path.replace(/[\\/][^\\/]+$/,"")},deployment,binding(),expected,studio.editing)
     }
     function restart(index,ticket=0) { loadGenerated(index,"restart",ticket) }
     function stop(id,reason="开发者停止") {
@@ -222,6 +220,7 @@ QtObject {
         } else if(p.op==="started"){
             try { workspace.hooks.sync(w) }
             catch(e) { report(w.id,String(e),"ERR");stop(w.id,"Hook 注册失败");return }
+            router.started(w.process)
             w.since=Qt.formatDateTime(new Date(),"MM-dd HH:mm:ss")
             setStatus(w.id,"运行中")
             audit(w.id,"启动",w.actor+" · 已运行")
@@ -298,6 +297,7 @@ QtObject {
     }
     function release(w) {
         history.release(w.id)
+        router.release(w.process)
         bridge.release(w)
         for(const channel of Array.from(live.rawChannels.values()))
             if(channel.client?.owner===w)live.endRaw(channel)
@@ -332,9 +332,9 @@ QtObject {
                 stop(w.id,"绑定已改变，自动停止")
             } else {
                 w.schema=schema
-                w.process.send({op:"devices",devices})
             }
         })
+        router.updateDevices(devices)
     }
     readonly property Connections sessionEvents:Connections {
         target:engine.workspace
@@ -354,13 +354,10 @@ QtObject {
     }
     readonly property Connections fieldEvents:Connections {
         target:engine.live
-        function onReadingApplied(key,value,error,sampledAt,polling){
-            if(engine.workers.size)engine.broadcast({op:"reading",key,value:error?null:value,error,timestamp:sampledAt,polling})
-        }
         function onChannelFrame(channel,text,hex){
             const row=engine.vars.rowFor(channel.key)
             if(channel.client)engine.audit(channel.client.owner.id,"接收报文",row.name+" · "+text)
-            engine.broadcast({op:"frame",key:channel.key,text,hex,value:row.value,timestamp:Date.now()})
+            engine.router.frame(channel.key,text,hex,row.value)
         }
         function onChannelState(channel,active,error){
             const client=channel.client

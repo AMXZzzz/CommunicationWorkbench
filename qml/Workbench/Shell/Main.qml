@@ -57,7 +57,7 @@ ApplicationWindow {
     required property var workspace
     Connections {
         target:win.workspace
-        function onNotice(message,level,source){win.displayNotice(message,level,source)}
+        function onNotice(message,level,source,receiptSerial){win.displayNotice(message,level,source,receiptSerial)}
         function onReloaded(){
             win.selectedDevice=-1
             fieldMonitor.resetView()
@@ -215,9 +215,10 @@ ApplicationWindow {
     function showNotice(message, level, source) {
         workspace.showNotice(message,level,source)
     }
-    function displayNotice(message,level,source) {
+    function displayNotice(message,level,source,receiptSerial) {
         feedback = message
         noticeTimer.restart()
+        if (receiptSerial && receiptSerial === fieldMonitor.visibleReceiptSerial) return
         if (!transientPreview && toastBanner) toastBanner.show(message, level || "INF", source || "")
     }
     function openVariablesFromContext(deviceId, fromPage, label) {
@@ -747,7 +748,7 @@ ApplicationWindow {
         objectName: "toastBanner"
         theme: t
         z: 30
-        anchors { right: parent.right; bottom: foot.top; rightMargin: 18; bottomMargin: 14 }
+        anchors { right: parent.right; bottom: foot.top; rightMargin: 18; bottomMargin: 14 + fieldMonitor.receiptClearance }
         onOpenLogs: win.showPage("log")
     }
     // Global desktop keyboard shortcuts

@@ -13,11 +13,14 @@ internal static partial class Program
         samples=Overrides(nameof(Extension.OnSample),typeof(Sample));
         changes=Overrides(nameof(Extension.OnValueChanged),typeof(Sample));
         frames=Overrides(nameof(Extension.OnFrameReceived),typeof(RawFrame));
+        Session.AllReadings=samples||changes;
+        Session.AllFrames=frames||changes;
+        Send(new {op="observe",samples,changes,frames,errors=Overrides(nameof(Extension.OnError),typeof(Error))});
     }
 
     // Never run user code on the pipe reader. Even a synchronous SDK call needs it to deliver replies.
-    private static void Notify(Action<Extension> action) => dispatcher.InvokeAsync(() => {
-        if (extension!=null && stopping==0) Session.Callback(()=>action(extension));
+    private static void Notify(Action<Extension> action) => Enqueue(() => {
+        if (extension!=null && stopping==0) action(extension);
     });
 
     private static DateTimeOffset Time(JsonElement packet) =>
@@ -38,10 +41,13 @@ internal static partial class Program
 
     private static void Completed(Extension e, CommunicationResult result)
     {
-        Session.Callback(()=>e.OnCommunicationCompleted(result));
-        if (result.Operation=="write") Session.Callback(()=>e.OnWriteCompleted(result));
-        if (result.Error!=null) Session.Callback(()=>e.OnError(result.Error));
+        Session.Callback(()=>e.OnCommunicationCompleted(result),nameof(Extension.OnCommunicationCompleted));
+        if (result.Operation=="write") Session.Callback(()=>e.OnWriteCompleted(result),nameof(Extension.OnWriteCompleted));
+        if (result.Error!=null) Session.Callback(()=>e.OnError(result.Error),nameof(Extension.OnError));
     }
+
+    private static void Failed(Extension e,Error error) =>
+        Session.Callback(()=>e.OnError(error),nameof(Extension.OnError));
 
     private static void UpdateDevices(JsonElement items)
     {
@@ -52,24 +58,32 @@ internal static partial class Program
             if (!before.TryGetValue(device.Id,out var old)) continue;
             var online=device.IsConnected;
             if (online!=old.IsConnected)
-                Notify(e=>{ if (online) e.OnDeviceConnected(device); else e.OnDeviceDisconnected(device); });
+                Notify(e=>{
+                    if (online) Session.Callback(()=>e.OnDeviceConnected(device),nameof(Extension.OnDeviceConnected));
+                    else
+                    {
+                        // Reapply the invalidation in sample order as well as immediately
+                        // on the receiver, so older queued readings cannot revive it.
+                        foreach (var point in device.Variables) point.Invalidate();
+                        Session.Callback(()=>e.OnDeviceDisconnected(device),nameof(Extension.OnDeviceDisconnected));
+                    }
+                });
             var reason=device.LastError;
             if (reason.Length>0 && reason!=old.LastError)
             {
                 var error=new Error("Connection",reason,"link",device.Id,"","",DateTimeOffset.Now);
-                Notify(e=>e.OnError(error));
+                Notify(e=>Failed(e,error));
             }
         }
     }
 
-    private static void Reading(Extension e, JsonElement packet)
+    private static void Reading(Extension e, JsonElement packet,string op)
     {
         var point=Variables.GetById(packet.Text("key"));
-        var op=packet.Text("op");
         var time=Time(packet);
         if (op=="channelError")
         {
-            e.OnError(new Error("ChannelClosed",packet.Text("error"),"raw",point.DeviceId,point.Id,point.Address,time));
+            Failed(e,new Error("ChannelClosed",packet.Text("error"),"raw",point.DeviceId,point.Id,point.Address,time));
             return;
         }
         var text=packet.GetProperty("value").GetString();
@@ -79,28 +93,28 @@ internal static partial class Program
         catch (Exception ex) when (ex is FormatException or OverflowException or InvalidCastException)
         {
             point.Invalidate();
-            e.OnError(new Error("Decode",ex.Message,op,point.DeviceId,point.Id,point.Address,time));
+            Failed(e,new Error("Decode",ex.Message,op,point.DeviceId,point.Id,point.Address,time));
             return;
         }
         if (text==null)
         {
             // Direct read failures already have a request-specific reply.
             if (packet.GetProperty("polling").GetBoolean())
-                e.OnError(new Error("PollFailed",packet.Text("error"),"poll",point.DeviceId,point.Id,point.Address,time));
+                Failed(e,new Error("PollFailed",packet.Text("error"),"poll",point.DeviceId,point.Id,point.Address,time));
             return;
         }
         if ((point.HasSubscribers || samples && op=="reading" || changes && changed) && value!=null)
         {
             var sample=new Sample(point,value,time);
             point.Deliver(sample,changed);
-            if (samples && op=="reading") Session.Callback(()=>e.OnSample(sample));
-            if (changes && changed) Session.Callback(()=>e.OnValueChanged(sample));
+            if (samples && op=="reading") Session.Callback(()=>e.OnSample(sample),nameof(Extension.OnSample));
+            if (changes && changed) Session.Callback(()=>e.OnValueChanged(sample),nameof(Extension.OnValueChanged));
         }
         if (point is RawChannel channel && op=="frame")
         {
             var body=packet.Text("text");
-            Session.Callback(()=>channel.Frame(body));
-            if (frames) e.OnFrameReceived(new RawFrame(channel,body,packet.Text("hex"),time));
+            Session.Callback(()=>channel.Frame(body),nameof(RawChannel.FrameReceived));
+            if (frames) Session.Callback(()=>e.OnFrameReceived(new RawFrame(channel,body,packet.Text("hex"),time)),nameof(Extension.OnFrameReceived));
         }
     }
 }

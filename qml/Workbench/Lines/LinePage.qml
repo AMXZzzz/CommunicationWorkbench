@@ -389,7 +389,8 @@ Item {
                     Sep{}
                     Flickable{
                         id:inspector;objectName:"lineProperties";Layout.fillWidth:true;Layout.fillHeight:true;clip:true;contentWidth:width;contentHeight:panels.implicitHeight+24;boundsBehavior:Flickable.StopAtBounds
-                        ScrollBar.vertical:ScrollBar{}
+                        ScrollBar.vertical:ScrollBar{z:2;policy:size<1?ScrollBar.AlwaysOn:ScrollBar.AlwaysOff}
+                        ScrollEdgeHints{viewport:inspector;shade:page.theme.surface}
                         FocusReveal{viewport:inspector}
                         LineRules { id: rules; objectName: "lineAlarmPane"; page: page }
                         GridLayout {

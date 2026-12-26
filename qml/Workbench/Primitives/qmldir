@@ -14,6 +14,7 @@ Glyph 2.0 Glyph.qml
 InteractionTint 2.0 InteractionTint.qml
 LineChoice 2.0 LineChoice.qml
 PopupMotion 2.0 PopupMotion.qml
+ScrollEdgeHints 2.0 ScrollEdgeHints.qml
 ShellButton 2.0 ShellButton.qml
 StationAlarmBadge 2.0 StationAlarmBadge.qml
 StationConnector 2.0 StationConnector.qml

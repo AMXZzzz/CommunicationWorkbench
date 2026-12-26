@@ -19,7 +19,8 @@ QtObject {
     property var requestConnection: null
     signal alarmRaised(var alarm)
     signal alarmEnded(var alarm)
-    signal notify(string message,string level)
+    // Only dispatch results carry a serial. Holds and alarms remain independent notices.
+    signal notify(string message,string level,int receiptSerial)
     readonly property var catalog: Bindings.create(devices,rows,rowPositions)
     property var activeAlarms: []
     property var history: []
@@ -49,7 +50,7 @@ QtObject {
     function saveHistory(){
         if(!historyDirty || !historyStore)return
         const error=historyStore.saveAlarmHistory(history)
-        if(error && historyError!==error)notify("报警记录保存失败 · "+error,"ERR")
+        if(error && historyError!==error)notify("报警记录保存失败 · "+error,"ERR",0)
         historyError=error||"";historyDirty=!!error
         if(error)historyRetryAt=Date.now()+5000
     }
@@ -79,7 +80,7 @@ QtObject {
             const line=lineBy(h.lineId),station=stationBy(line,h.stationId)
             if(!station || !sameTarget(h))return false
             if(h.command==="start" && Observations.stationState(catalog,line,station,now)==="alarm"){
-                notify(line.name+" · "+Observations.stationName(catalog,station)+" 报警，已退出启动保持","WRN");return false
+                notify(line.name+" · "+Observations.stationName(catalog,station)+" 报警，已退出启动保持","WRN",0);return false
             }
             return true
         })
@@ -148,7 +149,7 @@ QtObject {
         const removed=holds.filter(h=>h.lineId===lineId && (!stationId || h.stationId===stationId))
         for(const h of removed)intents.delete(h.identity)
         holds=holds.filter(h=>!removed.includes(h))
-        if(removed.length)notify((lineBy(lineId)?.name||lineId)+" · 已撤销保持","INF")
+        if(removed.length)notify((lineBy(lineId)?.name||lineId)+" · 已撤销保持","INF",0)
     }
     function signature(device,row){return Bindings.signalSignature(device,row)}
     function stationIdentity(lineId,stationId){return JSON.stringify([lineId,stationId])}
@@ -294,7 +295,7 @@ QtObject {
                 success:result.Success?1:0,details:[text],replaced:!!result.Replaced,cancelled:!!result.Cancelled}
             const caption=param?group.title+" · "+line.name:scopeName(line,station)+" · "+labels[command]
             lastOutcome=Object.assign({},group,{caption,firstError:result.Success?"":text})
-            notify(group.title+" · "+text,result.Success?"INF":"WRN")
+            notify(group.title+" · "+text,result.Success?"INF":"WRN",group.serial)
             onComplete?.(group,[])
         },valid)
     }
@@ -366,7 +367,7 @@ QtObject {
                 if(group.serial===lastOutcome.serial)lastOutcome=outcomeSnapshot()
                 if(group.complete===group.total){
                     pendingGroups--
-                    notify(title+" · "+group.success+"/"+group.total+" 已确认，"+group.details.join("；"),group.success===group.total?"INF":"WRN")
+                    notify(title+" · "+group.success+"/"+group.total+" 已确认，"+group.details.join("；"),group.success===group.total?"INF":"WRN",group.serial)
                     if(onComplete)onComplete(group,items)
                 }
             }
@@ -419,7 +420,7 @@ QtObject {
             if(inFlight.has(h.identity) || !retryDue(h,now))continue
             h.round++
             send(h,error=>{
-                if(!error || h.lastError!==error)notify(h.name+" · 保持"+labels[h.command]+(error?"未确认："+error:"已补发"),error?"WRN":"INF")
+                if(!error || h.lastError!==error)notify(h.name+" · 保持"+labels[h.command]+(error?"未确认："+error:"已补发"),error?"WRN":"INF",0)
                 h.lastError=error
             },true)
         }

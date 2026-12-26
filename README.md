@@ -35,9 +35,9 @@
 
 | Windows x64 | 适用场景 |
 | --- | --- |
-| [下载安装版 v1.0.39](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.39/CommunicationWorkbench-Setup-1.0.39.exe) | 长期部署，可选开机启动和托盘运行 |
-| [下载便携版 v1.0.39](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.39/CommunicationWorkbench-Windows-x64-1.0.39.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
-| [下载 VS Code 插件 1.6.1](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.39/Workbench.vsix) | 在 VS Code 的「扩展 → 从 VSIX 安装」中选择文件，重新加载窗口 |
+| [下载安装版 v1.0.40](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.40/CommunicationWorkbench-Setup-1.0.40.exe) | 长期部署，可选开机启动和托盘运行 |
+| [下载便携版 v1.0.40](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.40/CommunicationWorkbench-Windows-x64-1.0.40.zip) | 临时调试，完整解压后运行 `CommunicationWorkbench.exe` |
+| [下载 VS Code 插件 1.6.1](https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.40/Workbench.vsix) | 在 VS Code 的「扩展 → 从 VSIX 安装」中选择文件，重新加载窗口 |
 | [查看所有版本](https://github.com/AMXZzzz/CommunicationWorkbench/releases) | 查看变更说明、历史安装包和在线更新清单 |
 
 已有客户端可在 **系统设置 → 关于与更新 → 立即检查更新** 中升级。默认更新源为 `github:AMXZzzz/CommunicationWorkbench`。工厂内网可托管安装包和 `latest.json`，将清单中的 `url` 指向同一安装包的内网地址，保留对应的 SHA-256 和文件大小。
@@ -80,7 +80,7 @@
 
 扩展开发使用原生 VS Code 编辑和调试 C#。Qt 负责设备通讯、工程启停、授权与日志。一个现场工程可以同时运行多个独立的扩展解决方案，每个解决方案可包含多个文件夹和 `.cs` 文件。
 
-1. 开发机安装 Windows x64 .NET SDK 10 或 11、桌面版 VS Code 和微软 C# 扩展 `ms-dotnettools.csharp`。运行已编译扩展的电脑需安装与 `extensions/Workbench.Host.runtimeconfig.json` 匹配的 .NET Desktop Runtime。
+1. 开发机安装 Windows x64 .NET SDK 10 或 11、桌面版 VS Code 和微软 C# 扩展 `ms-dotnettools.csharp`。宿主固定编译为 `net10.0-windows`，运行机推荐安装 x64 .NET 10 Desktop Runtime。升级前请查看[扩展回调线程和版本管理说明](docs/CSharp-Extensions.md#现有扩展升级)。
 2. 在 Qt 以工程师或管理员登录，点击 **头像 → 扩展开发** 或按 `Ctrl+Alt+D`。点击「安装 VS Code 插件」，再点「在 VS Code 中打开」。插件也可从安装目录的 `extensions/Workbench.vsix` 离线安装。
 3. 在工作区的 C# 文件中输入 `Devices.` 查看当前设备和强类型变量。右键设备或变量选择「在 Qt 中定位」。Qt 会重新生成 `Workbench.g.cs` 及其注释，业务代码请写在自己的源文件中。
 4. 保存后在 VS Code 右键工程目录并点 **生成**，或在 Visual Studio 中生成独立解决方案。生成成功后回到工作台点 **启动**，更新运行中的工程时点 **重启**。从 VS Code 发起操作时，回到 Qt 确认请求。只运行可信代码，扩展能读写实际设备。
@@ -94,7 +94,7 @@
 
 正式工程启动成功后，工作台下次打开会自动恢复该版本。操作员只能在运行中心启动工程师已授权的版本。仅保存源文件不会改变现场运行版本，切换运行版本或更改设备、产线绑定后需要重新审核。
 
-**v1.0.39 沿用 SDK 3.0。** 每次启动调用一次 `OnInitialize()` 或 `OnInitializeAsync()`，初始化完成后工程继续运行、接收事件。正常停止时调用 `OnShutdown()` 或 `OnShutdownAsync()` 清理资源。使用 SDK 2.x 的工程请按[生命周期方法对照表](docs/CSharp-Extensions.md#工程生命周期)更新方法名，重新生成并按需授权。
+**v1.0.40 沿用 SDK 3.0，业务回调改在后台执行。** 在回调中更新 WPF 界面时，请先查看[升级说明](docs/CSharp-Extensions.md#现有扩展升级)。 每次启动调用一次 `OnInitialize()` 或 `OnInitializeAsync()`，初始化完成后工程继续运行、接收事件。正常停止时调用 `OnShutdown()` 或 `OnShutdownAsync()` 清理资源。使用 SDK 2.x 的工程请按[生命周期方法对照表](docs/CSharp-Extensions.md#工程生命周期)更新方法名，重新生成并按需授权。
 
 Workbench 插件已更新至 1.6.1，内置事件分析器同步使用 SDK 3.0。在 [VS Code 资源管理器](docs/CSharp-Extensions.md#源码编译与运行)里右键 `Collector` 等工程目录即可操作选中的工程，`.csproj` 仍默认隐藏。
 
@@ -263,6 +263,7 @@ CommunicationWorkbench.exe --page mes --theme starry-town    # 启动直达指�
 - [C# 扩展开发与调试](docs/CSharp-Extensions.md)
 - [Qt 串口仿真对比](docs/Qt串口仿真对比.md)
 - [WebMaster 与 Qt 性能实测及原始数据](docs/WebMaster与Qt性能实测.md)
+- [v1.0.40 更新说明](docs/releases/1.0.40.txt)
 - [v1.0.39 更新说明](docs/releases/1.0.39.txt)
 - [v1.0.38 更新说明](docs/releases/1.0.38.txt)
 - [v1.0.37 更新说明](docs/releases/1.0.37.txt)

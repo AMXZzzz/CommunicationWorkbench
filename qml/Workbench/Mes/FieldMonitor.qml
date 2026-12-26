@@ -35,6 +35,8 @@ Item {
         onNotify:(message,level)=>monitor.notify(message,level)
     }
     readonly property var controller:workflow
+    readonly property int visibleReceiptSerial: receipt.visible ? receipt.serial : 0
+    readonly property real receiptClearance: receipt.visible ? receipt.height + receipt.anchors.bottomMargin + receipt.detailHeight : 0
     signal navigate(string page)
     signal configureLine(string lineId)
     signal configureVariables(string deviceId)
@@ -248,12 +250,6 @@ Item {
                 ShellButton {theme:monitor.theme;enabled:monitor.canOperate;text:"撤销保持";onClicked:controller.cancelHold(modelData.id)}
             }
         }
-        MesOutcomeBar {
-            theme:monitor.theme;outcome:controller.lastOutcome
-            visible:monitor.lines.length>0 || hasOutcome
-            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.minimumHeight:implicitHeight
-            Layout.leftMargin:16;Layout.rightMargin:16;Layout.topMargin:8
-        }
         Flickable {
             id:scroll;Layout.fillWidth:true;Layout.fillHeight:true;clip:true;contentWidth:width;contentHeight:body.implicitHeight+32
             ScrollBar.vertical:ScrollBar{}
@@ -332,5 +328,12 @@ Item {
                 }
             }
         }
+    }
+    MesOutcomeBar {
+        id:receipt
+        theme:monitor.theme;outcome:monitor.controller.lastOutcome
+        anchors { horizontalCenter:parent.horizontalCenter; bottom:parent.bottom; bottomMargin:14 }
+        width:Math.min(implicitWidth, Math.max(0, monitor.width-32))
+        z:50
     }
 }

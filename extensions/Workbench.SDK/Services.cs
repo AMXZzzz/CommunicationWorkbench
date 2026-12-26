@@ -24,8 +24,8 @@ public sealed record ServiceInfo(string Project, string Name);
 public static class Services
 {
     private static readonly Dictionary<string,Func<string,CancellationToken,Task<string>>> Handlers=new();
-    // Inbound requests and cancellations run on the host dispatcher.
     private static readonly Dictionary<int,CancellationTokenSource> Active=new();
+    private static TaskCompletionSource? idle;
 
     /// <summary>列出当前运行工程提供的服务。</summary>
     public static Task<ServiceInfo[]> GetAllAsync() => Workspace.Query<ServiceInfo[]>(new {op="services"});
@@ -43,7 +43,7 @@ public static class Services
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(handler);
         async Task<string> Invoke(string payload,CancellationToken token) =>
-            JsonSerializer.Serialize(await handler(JsonSerializer.Deserialize<TRequest>(payload)!,token));
+            JsonSerializer.Serialize(await handler(JsonSerializer.Deserialize<TRequest>(payload)!,token).ConfigureAwait(false));
         lock (Handlers)
         {
             Handlers.Add(name,Invoke);
@@ -77,20 +77,33 @@ public static class Services
 
     internal static void Cancel(int route)
     {
-        if (Active.TryGetValue(route,out var source)) _=source.CancelAsync();
+        lock (Active) if (Active.TryGetValue(route,out var source)) _=source.CancelAsync();
+    }
+
+    internal static Task DrainAsync()
+    {
+        lock (Active) return Active.Count==0 ? Task.CompletedTask :
+            (idle ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
     }
 
     internal static async Task HandleAsync(JsonElement packet)
     {
         var route=packet.GetProperty("route").GetInt32();
         using var source=CancellationTokenSource.CreateLinkedTokenSource(Session.Stop.Token);
-        Active.Add(route,source);
+        // Register on the input thread so even an immediately following cancel
+        // finds the request. Never call a handler or wait for its lock there.
+        lock (Active) Active.Add(route,source);
+        await Task.Yield();
         try
         {
+            source.Token.ThrowIfCancellationRequested();
             Func<string,CancellationToken,Task<string>>? handler;
             lock (Handlers) handler=Handlers.GetValueOrDefault(packet.Text("name"));
             if (handler==null) throw new InvalidOperationException("服务已注销");
-            var value=await handler(packet.Text("payload"),source.Token);
+            Task<string> work;
+            using (new Session.Timing("服务 "+packet.Text("name")))
+                work=handler(packet.Text("payload"),source.Token);
+            var value=await work.ConfigureAwait(false);
             Session.Send(new {op="serviceResult",route,value,error=""});
         }
         catch (Exception e)
@@ -98,6 +111,13 @@ public static class Services
             var reason=e.GetBaseException();
             Session.Send(new {op="serviceResult",route,value="",error=reason.Message.Length>0?reason.Message:reason.GetType().Name});
         }
-        finally { Active.Remove(route); }
+        finally
+        {
+            lock (Active)
+            {
+                Active.Remove(route);
+                if (Active.Count==0) { idle?.TrySetResult(); idle=null; }
+            }
+        }
     }
 }

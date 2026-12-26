@@ -9,7 +9,7 @@ QtObject {
     readonly property var flow:workspace.workflow
     readonly property var hooks:workspace.hooks
     readonly property StudioProduction production:StudioProduction {hub:bridge}
-    readonly property var routes:new Map()
+    readonly property var router:runtime.router
     property int sequence:0
     property var actions:[]
     property var prompt:null
@@ -26,9 +26,9 @@ QtObject {
     }
     function canOperate(w){
         if(!live(w))return false
-        if(studio.access?studio.access.canConfigure:studio.editing)return true
         const index=studio.projects.findIndex(p=>p.id===w.id)
-        return !!studio.access?.canOperate && !w.debug && index>=0 && !!w.hash && studio.info(index).approved===w.hash
+        return index>=0 && router.canOperate(w.process,studio.access?studio.access.canConfigure:studio.editing,
+                                            !!studio.access?.canOperate,studio.info(index).approved||"")
     }
     function reply(w,ticket,code="",error="",value="null"){
         if(live(w))w.process.send({op:"return",ticket,code,error,value})
@@ -60,46 +60,18 @@ QtObject {
         w.process.send({op:"uiAction",id:action.id})
         return true
     }
-    function providers(){
-        const all=[]
-        runtime.workers.forEach(w=>{
-            if(live(w) && w.since && w.services)
-                for(const name of w.services)if(!hooks.privateService(name))all.push({project:w.id,name})
-        })
-        return all
-    }
-    function cancel(route,r){
-        routes.delete(route)
-        if(live(r.to))r.to.process.send({op:"serviceCancel",route})
-    }
     function release(w){
         hooks.release(w)
         if(prompt?.worker===w)prompt=null
         actions=actions.filter(a=>a.worker!==w)
-        routes.forEach((r,route)=>{
-            if(r.from===w)cancel(route,r)
-            else if(r.to===w){
-                routes.delete(route)
-                reply(r.from,r.ticket,"ServiceUnavailable","服务工程已停止")
-            }
-        })
         if(w.owner?.active)flow.releaseExtension(w.owner)
     }
     function invoke(w,ticket,b,routeId){
         if(routeId && !hooks.lease(w,routeId))return reply(w,ticket,"Rejected","Hook 调用已结束")
         switch(b.op){
-        case "services":return reply(w,ticket,"","",JSON.stringify(providers()))
-        case "call":{
+        case "services":case "call":
             if(b.project==="@workbench")return hooks.rpc(w,ticket,b,routeId)
-            if(hooks.privateService(b.name))return reply(w,ticket,"AccessDenied","不能直接调用内部 Hook 服务")
-            const to=runtime.workers.get(b.project)
-            if(!to?.since || !live(to) || !to.services?.has(b.name))
-                return reply(w,ticket,"ServiceUnavailable","服务未运行或未注册 · "+b.project+" / "+b.name)
-            const route=++sequence
-            routes.set(route,{from:w,to,ticket})
-            to.process.send({op:"service",route,name:b.name,payload:b.payload})
-            return
-        }
+            return router.call(w.process,ticket,b)
         case "message":case "confirm":
             return ask(w,ticket,b.title,b.message,b.op,yes=>reply(w,ticket,"","",JSON.stringify(yes)))
         default:return production.invoke(w,ticket,b,routeId)
@@ -116,28 +88,15 @@ QtObject {
             break
         case "cancelInvoke":
             hooks.cancelInvoke(w,p.ticket)
-            routes.forEach((r,route)=>{if(r.from===w && r.ticket===p.ticket)cancel(route,r)})
             if(prompt?.worker===w && prompt.ticket===p.ticket)prompt=null
             break
-        case "serviceRegister":
-            if(!w.services)w.services=new Set()
-            w.services.add(p.name)
-            try { hooks.register(w,p.name,true) }
+        case "hookChanged":
+            try { if(w.since)hooks.sync(w) }
             catch(e){runtime.report(w.id,String(e),"ERR");runtime.stop(w.id,"Hook 注册失败")}
             break
-        case "serviceRemove":
-            w.services?.delete(p.name)
-            try { hooks.register(w,p.name,false) }
-            catch(e){runtime.report(w.id,String(e),"ERR");runtime.stop(w.id,"Hook 注销失败")}
+        case "serviceResult":
+            hooks.complete(p.route,w,p.error,p.value)
             break
-        case "serviceResult":{
-            if(hooks.complete(p.route,w,p.error,p.value))break
-            const r=routes.get(p.route)
-            if(r?.to!==w)break
-            routes.delete(p.route)
-            reply(r.from,r.ticket,p.error?"ServiceError":"",p.error,p.value)
-            break
-        }
         case "uiRegister":
             actions=actions.concat([{key:++sequence,worker:w,id:p.id,title:p.title,group:p.group,busy:false}])
             break

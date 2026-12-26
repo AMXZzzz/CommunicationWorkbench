@@ -142,6 +142,60 @@ Item {
         compare(alarmBadge.visible, false)
     }
 
+    function test_flow_summary_separates_state_and_connection_counts() {
+        const width=monitor.width
+        try {
+            monitor.visible=true
+            const connections=findChild(monitor,"fieldConnections_L1")
+            const stopped=findChild(monitor,"fieldCount_stop")
+            tryVerify(()=>stopped.visible && connections.text.startsWith("·  "))
+            verify(connections.text.includes("在线  ·  "))
+            monitor.width=510
+            tryVerify(()=>!stopped.visible && !connections.text.startsWith("·"))
+        } finally {
+            monitor.visible=false
+            monitor.width=width
+        }
+    }
+
+    function test_line_scroll_hints_follow_content_edges() {
+        const width=linePage.width
+        const height=linePage.height
+        const item=name=>findChild(linePage,name)
+        const topo=item("lineTopoViewport"), form=item("lineProperties")
+        const edges=(view,before,after)=>tryVerify(()=>
+            item(view.objectName+"LeadingEdge").visible===before &&
+            item(view.objectName+"TrailingEdge").visible===after, 2000, view.objectName)
+        try {
+            linePage.width=900
+            linePage.height=660
+            linePage.visible=true
+            tryVerify(()=>topo.contentWidth>topo.width && form.contentHeight>form.height)
+            topo.contentX=0
+            form.contentY=0
+            edges(topo,false,true)
+            edges(form,false,true)
+            topo.contentX=(topo.contentWidth-topo.width)/2
+            form.contentY=(form.contentHeight-form.height)/2
+            edges(topo,true,true)
+            edges(form,true,true)
+            topo.contentX=topo.contentWidth-topo.width
+            form.contentY=form.contentHeight-form.height
+            edges(topo,true,false)
+            edges(form,true,false)
+            linePage.width=1440
+            linePage.height=1600
+            edges(topo,false,false)
+            edges(form,false,false)
+        } finally {
+            topo.contentX=0
+            form.contentY=0
+            linePage.visible=false
+            linePage.width=width
+            linePage.height=height
+        }
+    }
+
     function test_overview_uses_solid_theme_surface() {
         const original=theme.themeId
         const summary=findChild(monitor,"fieldOverview")
@@ -199,7 +253,7 @@ Item {
         const originalRows = monitor.rows
         const originalLines = monitor.lines
         try {
-            monitor.rows = [Object.assign({},originalRows[0],{name:"班次产量",unit:"pcs",lastReadAt:Date.now(),lastReadValue:0})]
+            monitor.rows = [Object.assign({},originalRows[0],{name:"班次产量",unit:"pcs",note:"本班合格数",lastReadAt:Date.now(),lastReadValue:0})]
             const station = Object.assign({},originalLines[0].stations[1],{valueKey:"r_ro",bindings:{state:"r_ro"}})
             monitor.lines = [Object.assign({},originalLines[0],{stations:[station]})]
             monitor.visible = true
@@ -207,12 +261,17 @@ Item {
             const flow = findChild(monitor,"fieldStationFlow_L1")
             compare(flow.endpointLabel({endpoint:"COM4 · 9600 8N1",station:"3",protocol:"modbus-rtu"}),"COM4 · 站 3")
             compare(findChild(flow,"fieldState_s2").text, "已停止")
-            compare(findChild(flow,"fieldValue_s2").text, "0")
-            compare(findChild(flow,"fieldReadout_s2").text, "班次产量")
+            const valueLabel=findChild(flow,"fieldValue_s2"), readout=findChild(flow,"fieldReadout_s2")
+            compare(valueLabel.text, "0")
+            compare(readout.text, "班次产量")
+            const readoutTip=findChild(readout,"fieldReadout_s2Tip")
+            verify(findChild(valueLabel,"fieldValue_s2Tip").text.endsWith("\n备注　本班合格数\n查看变量详情"))
+            verify(readoutTip.text.endsWith("\n备注　本班合格数"))
             const alarms = [{name:"低料位",severity:"warning",lineId:"L1",stationId:"s2"},
                             {name:"飞达缺料",severity:"alarm",lineId:"L1",stationId:"s2"}]
             flow.alarmsByStation = Observations.stationAlarms(alarms,"L1")
-            compare(findChild(flow,"fieldReadout_s2").text, "飞达缺料")
+            compare(readout.text, "飞达缺料")
+            verify(!readoutTip.text.includes("本班合格数"))
             compare(findChild(flow,"fieldStationAlarms_s2").alarms.length, 2)
             compare(findChild(flow,"fieldValue_s2").visible, false)
             flow.alarmsByStation = new Map()
@@ -236,6 +295,7 @@ Item {
                 const key=s.deviceId+"-"+i, unit=i<2?"mm":""
                 const value=i===2 ? 0 : n*10+i
                 rows.push({key,deviceId:s.deviceId,name:names[i],unit,access:"RO",kind:"Int32",
+                           address:String(432481+i*2),note:i===2 ? "  "+models[n]+" 调宽状态说明  " : "  ",
                            lastReadAt:Date.now(),lastReadValue:value,poll:true,period:1000})
                 line.kpis.push({id:key,deviceId:s.deviceId,source:"variable",name:models[n]+names[i],variableKey:key,unit})
                 if (!i) s.valueKey=key
@@ -273,10 +333,27 @@ Item {
                 }
                 verify(bottom<=card(n).height-54)
             }
+            const status=findChild(card(2),"fieldInspect_d2-2")
+            const tip=findChild(status,"fieldInspect_d2-2Tip")
+            const widthRow=findChild(card(1),"fieldInspect_d1-0")
+            compare(findChild(widthRow,"fieldInspect_d1-0Tip").text,"SC2当前宽度  432481  0  mm\n查看变量详情")
+            waitForRendering(status)
+            mouseMove(status,status.width/2,status.height/2)
+            tryVerify(()=>status.hovered && tip.visible)
+            compare(tip.contentItem.text,"AM600调宽状态  432485  0\n备注　AM600 调宽状态说明\n查看变量详情")
             monitor.toggleFreeze()
-            monitor.rows=rows.map(r=>Object.assign({},r,{lastReadValue:99,stale:r.key==="d2-0"}))
+            monitor.rows=rows.map(r=>Object.assign({},r,{note:"新备注",lastReadValue:99,stale:r.key==="d2-0"}))
+            compare(tip.contentItem.text,"AM600调宽状态  432485  0\n备注　AM600 调宽状态说明\n查看变量实时详情，监控页保持冻结")
             compare(value(card(2),"d2-0").text,"10")
             monitor.toggleFreeze()
+            compare(tip.contentItem.text,"AM600调宽状态  432485  99\n备注　新备注\n查看变量详情")
+            verify(tip.visible)
+            const longNote="1=可触发调宽，2=调宽中，3=调宽完成，4=拒收。".repeat(3)
+            monitor.rows=monitor.rows.map(r=>Object.assign({},r,{note:longNote}))
+            tryVerify(()=>tip.contentItem.lineCount>3 && tip.width<=360 && !tip.contentItem.truncated)
+            verify(tip.contentItem.text.includes(longNote))
+            mouseMove(monitor,1,1)
+            tryVerify(()=>!tip.visible)
             compare(value(card(2),"d2-0").text,"—")
             compare(value(card(1),"d1-0").text,"99")
             monitor.devices=originalDevices

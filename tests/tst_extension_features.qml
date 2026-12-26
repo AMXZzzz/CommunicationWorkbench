@@ -261,7 +261,7 @@ public sealed class Client : Extension
         compare(wire.writes.join(","),"target=12,target=14")
         verify(seen("rpc-ok"))
         tryVerify(()=>seen("cancel-user") && seen("cancel-timeout"))
-        compare(bridge.routes.size,0)
+        compare(bridge.router.routeCount(),0)
         compare(bridge.actions.length,5)
     }
     function test_02_controls(){
@@ -325,7 +325,7 @@ public sealed class Client : Extension
         ui.engine.stop("Traceability")
         phase("Traceability","已停止")
         tryVerify(()=>seen("provider-ServiceUnavailable"))
-        compare(bridge.routes.size,0)
+        compare(bridge.router.routeCount(),0)
         act("退出清理")
         prompt("确认启动")
         verify(bridge.prompt.message.includes("每 5 秒"))

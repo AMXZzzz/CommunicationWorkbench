@@ -332,7 +332,10 @@ ApplicationWindow {
             const error=files.initialize(path,!persistent)
             if(error)throw Error(error)
             const raw=persistent?storage.value("workspaceV3","null"):"null"
-            restoreWorkspace(JSON.parse(raw))
+            const saved=JSON.parse(raw)
+            restoreWorkspace(saved)
+            if(persistent && saved?.deployments && !workspace.transientPreview && workspace.readableProject)
+                engine.router.prune(files.runtime(),saved.deployments)
             initialized=true
             if(visible && editing)prepare()
             if(!workspace.transientPreview && workspace.readableProject)

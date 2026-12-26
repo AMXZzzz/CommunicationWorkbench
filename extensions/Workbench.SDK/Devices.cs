@@ -111,20 +111,59 @@ public abstract class Variable
     public string Unit { get; }
     /// <summary>变量的访问方式，例如 RO、WO、RW 或 RAW。</summary>
     public string Access { get; }
-    /// <summary>读取缓存值，不发起通信。设备离线或没有有效读数时返回 null。</summary>
-    public object? Value => DeviceCatalog.GetById(DeviceId).IsConnected ? cached : null;
+    /// <summary>读取缓存值。首次使用按需同步工作台缓存，不发起设备通信。离线或没有有效读数时返回 null。</summary>
+    public object? Value
+    {
+        get
+        {
+            if (!DeviceCatalog.GetById(DeviceId).IsConnected) return null;
+            lock (gate)
+            {
+                if (!observed && !Global && !Session.Stop.IsCancellationRequested)
+                {
+                    Seed(Session.OpenCache(Id));
+                    observed=pinned=true;
+                }
+                return cached;
+            }
+        }
+    }
+    private readonly object gate = new();
+    private bool observed, pinned;
+    private bool Global => this is RawChannel ? Session.AllFrames : Session.AllReadings;
     private volatile object? cached;
-    internal event Action<Sample,bool>? Sampled;
-    internal bool HasSubscribers => Sampled!=null;
-    internal void Deliver(Sample sample,bool changed) => Sampled?.Invoke(sample,changed);
+    private Action<Sample,bool>? sampled;
+    private Action<object?>? changed;
+    internal event Action<Sample,bool>? Sampled
+    {
+        add => Change(ref sampled,value,true);
+        remove => Change(ref sampled,value,false);
+    }
+    internal bool HasSubscribers => sampled!=null;
+    internal void Deliver(Sample sample,bool changed) => sampled?.Invoke(sample,changed);
+    private protected virtual bool HasHandlers => sampled!=null || changed!=null;
+    private protected void Change<THandler>(ref THandler? field,THandler? handler,bool add) where THandler : Delegate
+    {
+        lock (gate)
+        {
+            field=(THandler?)(add ? Delegate.Combine(field,handler) : Delegate.Remove(field,handler));
+            if (Global || pinned || observed==HasHandlers || Session.Stop.IsCancellationRequested) return;
+            observed=HasHandlers;
+            Session.Send(new {op="watch",key=Id,enabled=observed});
+        }
+    }
     /// <summary>当前是否有有效缓存值。读取 Value 前可先检查此属性。</summary>
     public bool HasValue => Value != null;
     /// <summary>缓存值发生变化时触发，参数为新的缓存值，可能为 null。工程停止时自动解除订阅。</summary>
-    public event Action<object?>? Changed;
+    public event Action<object?>? Changed
+    {
+        add => Change(ref changed,value,true);
+        remove => Change(ref changed,value,false);
+    }
     internal virtual void ClearHandlers()
     {
-        Sampled = null;
-        Changed = null;
+        sampled = null;
+        changed = null;
     }
     internal Variable(string device, JsonElement item)
     {
@@ -141,16 +180,22 @@ public abstract class Variable
         value=value is byte[] b ? Convert.ToHexString(b) : Convert.ToString(value, CultureInfo.InvariantCulture) });
     internal abstract object Parse(string text);
     internal void Invalidate() => cached=null;
+    internal void Seed(string? value) => cached=value==null ? null : Parse(value);
+    internal virtual void NotifyChanged(object? value)
+    {
+        if (changed is {} handler) Session.Callback(()=>handler(value),nameof(Changed));
+    }
     internal bool Update(string? value, out object? next)
     {
         next = value == null ? null : Parse(value);
-        if (Equals(cached,next) || (cached is byte[] a && next is byte[] b && a.AsSpan().SequenceEqual(b))) return false;
-        cached = next;
-        if (Changed is {} handler)
+        // A sample arriving just after the cache reply must be applied after
+        // its baseline. Do not hold this lock while invoking user handlers.
+        lock (gate)
         {
-            var snapshot=next;
-            Session.Callback(()=>handler(snapshot));
+            if (Equals(cached,next) || (cached is byte[] a && next is byte[] b && a.AsSpan().SequenceEqual(b))) return false;
+            cached = next;
         }
+        NotifyChanged(next);
         return true;
     }
     internal static Variable Create(string device, JsonElement item)
@@ -165,7 +210,7 @@ public abstract class Variable
             "Bool" => new Variable<bool>(device,item), "Hex" => new Variable<byte[]>(device,item),
             "自由协议" => new RawChannel(device,item), _ => new Variable<string>(device,item)
         };
-        point.Update(item.GetProperty("value").GetString(),out _);
+        point.Seed(item.GetProperty("value").GetString());
         return point;
     }
 }
@@ -173,19 +218,25 @@ public abstract class Variable
 /// <summary>提供强类型读写和数值变化通知的设备变量。</summary>
 public class Variable<T> : Variable
 {
-    internal Variable(string id, JsonElement item) : base(id,item) { Observe(); }
-    /// <summary>读取当前缓存值，不发起通信。HasValue 为 false 时抛出 InvalidOperationException。</summary>
+    internal Variable(string id, JsonElement item) : base(id,item) { }
+    /// <summary>读取当前缓存值，不发起设备通信。HasValue 为 false 时抛出 InvalidOperationException。</summary>
     public new T Value => base.Value is T v ? v : throw new InvalidOperationException(Name+" 没有有效读数，请先读取");
     /// <summary>向设备读取普通变量并返回指定类型的值。自由协议通道请订阅 FrameReceived。</summary>
     public new async Task<T> ReadAsync() => (T)await base.ReadAsync().ConfigureAwait(false);
     /// <summary>向设备写入指定类型的值。自由协议通道请使用 SendAsync。</summary>
     public Task<CommunicationResult> WriteAsync(T value) => base.WriteAsync(value!);
     /// <summary>收到与缓存不同的有效值时触发，回调参数为新值。工程停止时自动解除订阅。</summary>
-    public event Action<T>? ValueChanged;
+    public event Action<T>? ValueChanged
+    {
+        add => Change(ref valueChanged,value,true);
+        remove => Change(ref valueChanged,value,false);
+    }
+    private Action<T>? valueChanged;
+    private protected override bool HasHandlers => valueChanged!=null || base.HasHandlers;
     internal override void ClearHandlers()
     {
         base.ClearHandlers();
-        ValueChanged = null;
+        valueChanged = null;
     }
     internal override object Parse(string text)
     {
@@ -195,7 +246,12 @@ public class Variable<T> : Variable
         if (typeof(T)==typeof(byte[])) return Convert.FromHexString(text.Replace(" ",""));
         return Convert.ChangeType(text,typeof(T),CultureInfo.InvariantCulture);
     }
-    internal void Observe() => Changed += v => { if (v is T data) ValueChanged?.Invoke(data); };
+    internal override void NotifyChanged(object? value)
+    {
+        base.NotifyChanged(value);
+        if (value is T data && valueChanged is {} handler)
+            Session.Callback(()=>handler(data),nameof(ValueChanged));
+    }
 }
 
 /// <summary>自由协议收发通道。先订阅 FrameReceived，再调用 StartAsync 打开通道。</summary>
@@ -203,12 +259,18 @@ public sealed class RawChannel : Variable<string>
 {
     internal RawChannel(string id, JsonElement item) : base(id,item) { }
     /// <summary>每帧触发一次，参数为完整报文文本。连续相同报文也会触发。工程停止时自动解除订阅并释放通道。</summary>
-    public event Action<string>? FrameReceived;
-    internal void Frame(string text) => FrameReceived?.Invoke(text);
+    public event Action<string>? FrameReceived
+    {
+        add => Change(ref frameReceived,value,true);
+        remove => Change(ref frameReceived,value,false);
+    }
+    private Action<string>? frameReceived;
+    private protected override bool HasHandlers => frameReceived!=null || base.HasHandlers;
+    internal void Frame(string text) => frameReceived?.Invoke(text);
     internal override void ClearHandlers()
     {
         base.ClearHandlers();
-        FrameReceived = null;
+        frameReceived = null;
     }
     /// <summary>打开自由协议通道并开始接收报文。请先连接设备并订阅 FrameReceived。</summary>
     public Task<CommunicationResult> StartAsync() => Session.Request(new { op="rawStart", key=Id });

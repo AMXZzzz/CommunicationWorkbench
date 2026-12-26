@@ -10,7 +10,7 @@ namespace Workbench.Host;
 
 // One worker per deployment. Resolve package assemblies beside the generated DLL,
 // sharing the SDK identity and session with the host.
-internal sealed class Deployment(string assembly) : AssemblyLoadContext
+internal sealed partial class Deployment(string assembly) : AssemblyLoadContext
 {
     private readonly AssemblyDependencyResolver resolver = new(assembly);
     protected override Assembly? Load(AssemblyName name)
@@ -162,6 +162,7 @@ internal sealed class Deployment(string assembly) : AssemblyLoadContext
                 throw new InvalidDataException("工程正在重新生成，请在完成后重试。");
             var version=Digest(staging);
             var dest=Path.Combine(root,version);
+            using var lease=Hold(root,version);
             if (!Directory.Exists(dest)) Directory.Move(staging,dest);
             // Validate the frozen copy, its SDK and entry type before a restart
             // is allowed to stop the running process.

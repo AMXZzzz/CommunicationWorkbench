@@ -52,7 +52,15 @@ public static class UI
     internal static async Task RunAsync(int id)
     {
         string error="";
-        try { if (Actions.TryGetValue(id,out var action)) await action(); }
+        try
+        {
+            if (Actions.TryGetValue(id,out var action))
+            {
+                Task work;
+                using (new Session.Timing(nameof(UI))) work=action();
+                await work;
+            }
+        }
         catch (Exception e) { error=e.Message; Log.Error(e.ToString()); }
         finally { Session.Send(new {op="uiDone",id,error}); }
     }

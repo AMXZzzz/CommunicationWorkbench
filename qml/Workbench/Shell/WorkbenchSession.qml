@@ -20,7 +20,7 @@ QtObject {
     property var lineRecords:[]
     property var templateRecords:[]
     property var stagedImport:null
-    signal notice(string message,string level,string source)
+    signal notice(string message,string level,string source,int receiptSerial)
     signal reloaded()
     signal removed(int index)
 
@@ -50,7 +50,7 @@ QtObject {
         historyStore:session.transientPreview?null:session.projectStore
         submitWrite:(key,value,pulseMs,receipt,actor)=>session.variables.requestCommand(key,value,pulseMs,receipt,actor?.id?{id:actor.id,name:actor.name}:{name:actor?"MES · "+actor:"MES 控制"},true)
         requestConnection:id=>session.connection(session.devicesData.findIndex(d=>d.id===id),true)
-        onNotify:(message,level)=>session.showNotice(message,level,"MES 控制")
+        onNotify:(message,level,receiptSerial)=>session.showNotice(message,level,"MES 控制",receiptSerial)
     }
     readonly property RemoteBridge bridge:RemoteBridge {workspace:session;variables:session.variables}
     function remoteRequest(action,args){return bridge.dispatch(action,args)}
@@ -61,9 +61,9 @@ QtObject {
         logs.record(message,level||"INF",source||"现场工程")
         if(projectStore && !transientPreview)projectStore.appendLog(level||"INF",source||"现场工程",message)
     }
-    function showNotice(message,level,source) {
+    function showNotice(message,level,source,receiptSerial) {
         logOnly(message,level,source)
-        notice(message,level||"INF",source||"")
+        notice(message,level||"INF",source||"",receiptSerial||0)
     }
     function transitionProblem() {
         return variables.live.transitionProblem() || (workflow.pendingGroups || hooks.active.size?"现场操作尚未完成，请等待回执":"")

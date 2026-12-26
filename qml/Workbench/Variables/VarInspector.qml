@@ -78,29 +78,42 @@ Rectangle {
                     Caption {text:panel.deviceName+(panel.entry&&panel.entry.templateName?" · 模板「"+panel.entry.templateName+"」":"");font.pixelSize:11;Layout.fillWidth:true;elide:Text.ElideRight}
                 }
                 Rectangle {
+                    objectName:"variableReadout"
                     Layout.topMargin:5;Layout.fillWidth:true;Layout.preferredHeight:82;radius:7
                     property color tone: !panel.entry ? panel.theme.accentInk : panel.entry.error ? panel.theme.red : panel.entry.stale ? panel.theme.amber : panel.theme.accentInk
                     border.color: Qt.alpha(tone,.42);color:panel.entry&&panel.entry.error?panel.theme.redSoft:panel.entry&&panel.entry.stale?Qt.alpha(tone,.12):panel.theme.accentSoft
                     ColumnLayout {
-                        anchors.fill:parent;anchors.leftMargin:13;anchors.rightMargin:13;anchors.topMargin:9;anchors.bottomMargin:8;spacing:2
+                        anchors.left:parent.left;anchors.right:parent.right;anchors.margins:13;anchors.verticalCenter:parent.verticalCenter;spacing:2
                         RowLayout {
                             Layout.fillWidth:true
-                            Caption {Layout.fillWidth:true;text:panel.isRaw?"最近报文":panel.entry?.error?"错误信息":!panel.online || panel.waiting || panel.entry?.stale?"最近值":"当前值"}
+                            Caption {Layout.fillWidth:true;elide:Text.ElideRight;text:panel.isRaw?"最近报文":panel.entry?.error?"错误信息":!panel.online || panel.waiting || panel.entry?.stale?"最近值":"当前值"}
                             Caption {text:panel.readStatus; font.pixelSize:11}
                         }
-                        RowLayout {
-                            Layout.fillWidth:true;spacing:4
+                        Item {
+                            Layout.fillWidth:true;implicitHeight:42
                             Text {
-                                text:panel.entry&&panel.entry.value!==""?panel.entry.value:"—"; textFormat:Text.PlainText; elide:Text.ElideRight
-                                Layout.maximumWidth:Math.max(35,form.width-unitLabel.implicitWidth-38)
-                                font.family:panel.theme.mono;font.pixelSize:panel.isRaw||panel.entry&&panel.entry.error?15:28;font.weight:Font.Bold
+                                id:reading;objectName:"variableReading"
+                                text:panel.entry?.value==null||panel.entry.value===""?"—":panel.entry.value
+                                textFormat:Text.PlainText;elide:Text.ElideRight
+                                anchors.verticalCenter:parent.verticalCenter
+                                width:Math.min(Math.ceil(implicitWidth),Math.max(0,parent.width-(unitLabel.visible?unitLabel.width+6:0)))
+                                font.family:panel.theme.mono;font.pixelSize:panel.isRaw||panel.entry?.error?15:34;font.weight:Font.Bold
+                                fontSizeMode:Text.HorizontalFit;minimumPixelSize:15;maximumLineCount:1
                                 color:!panel.entry?panel.theme.ink:panel.entry.error?panel.theme.red:panel.entry.stale?panel.theme.amber:panel.theme.accentInk
                                 HoverHandler {id:readingHover}
                                 ToolTip.visible:readingHover.hovered && truncated
                                 ToolTip.text:text;ToolTip.delay:350
                             }
-                            Caption{id:unitLabel;text:panel.entry&&!panel.entry.error?panel.entry.unit:"";font.pixelSize:11}
-                            Item{Layout.fillWidth:true}
+                            Caption{
+                                id:unitLabel;objectName:"variableReadingUnit"
+                                text:panel.entry?.error?"":panel.entry?.unit||"";visible:text!==""
+                                anchors.left:reading.right;anchors.leftMargin:6;anchors.baseline:reading.baseline
+                                width:Math.min(Math.ceil(implicitWidth),Math.floor(parent.width*.28))
+                                elide:Text.ElideRight;font.pixelSize:13;font.weight:Font.DemiBold
+                                HoverHandler {id:unitHover}
+                                ToolTip.visible:unitHover.hovered && truncated
+                                ToolTip.text:text;ToolTip.delay:350
+                            }
                         }
                     }
                 }

@@ -169,6 +169,8 @@ ColumnLayout {
         ColumnLayout {
             id:flowArea;x:panel.pad;y:10;width:Math.max(1,parent.width-2*panel.pad);spacing:20
             RowLayout {
+                id:flowSummary
+                readonly property bool showStates:flowArea.width>480
                 Layout.fillWidth:true;Layout.preferredHeight:23;spacing:8
                 Glyph{name:"topology";size:17;color:monitor.theme.accentInk}
                 Label{text:"工艺流";font.bold:true;font.pixelSize:15}
@@ -180,13 +182,16 @@ ColumnLayout {
                     delegate:RowLayout {
                         id:counter;required property string modelData
                         readonly property int count:modelData==="alarm"?panel.alarmStations:panel.states.filter(s=>s===modelData).length
-                        visible:flowArea.width>480 && (modelData!=="alarm" || count>0);spacing:4
+                        visible:flowSummary.showStates && (modelData!=="alarm" || count>0);spacing:4
                         Rectangle {implicitWidth:6;implicitHeight:6;radius:3;color:monitor.stateColor(counter.modelData)}
                         Label {objectName:"fieldCount_"+counter.modelData;text:({run:"运行",stop:"停机",alarm:"报警"})[counter.modelData]+" "+counter.count
                             font.pixelSize:11;color:counter.modelData==="alarm"?monitor.theme.red:monitor.theme.muted}
                     }
                 }
-                Label {secondary:true;text:(panel.stations.length-panel.offlineCount)+" 在线  ·  "+panel.offlineCount+" 离线"}
+                Label {
+                    objectName:"fieldConnections_"+panel.line.id;secondary:true
+                    text:(flowSummary.showStates?"·  ":"")+(panel.stations.length-panel.offlineCount)+" 在线  ·  "+panel.offlineCount+" 离线"
+                }
             }
             MesStationFlow {
                 monitor:panel.monitor;line:panel.line;states:panel.states;alarmsByStation:panel.alarmsByStation

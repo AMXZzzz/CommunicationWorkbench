@@ -35,6 +35,34 @@ Flickable {
         }
         return endpoint
     }
+    // Bind the visible text directly so the tooltip follows the same reading as the card.
+    component VariableTip: ToolTip {
+        id: tip
+        required property string summary
+        required property var point
+        property bool inspect: true
+        readonly property string note: String(point?.note ?? "").trim()
+        readonly property string action: inspect && point
+            ? (track.monitor.frozen ? "查看变量实时详情，监控页保持冻结" : "查看变量详情") : ""
+        text: [summary, note ? "备注　" + note : "", action].filter(Boolean).join("\n")
+        delay: 380
+        padding: 8
+        width: Math.min(implicitWidth, 360)
+        x: parent ? Math.round((parent.width - width) / 2) : 0
+        contentItem: Text {
+            text: tip.text
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            lineHeight: 1.16
+            font: tip.font
+            color: track.theme.ink
+        }
+        background: Rectangle {
+            color: track.theme.elevated
+            radius: track.theme.buttonRadius
+            border.color: track.theme.borderStrong
+        }
+    }
     readonly property bool overflows:contentWidth>width
     readonly property bool animateFlow:visible && theme.motionEnabled && !monitor.frozen
         && states.some((s,i)=>s==="run" && states[i+1]==="run")
@@ -186,8 +214,14 @@ Flickable {
                         font.bold:readout.hasAlarm;color:readout.hasAlarm?badge.ink:track.theme.muted
                         TapHandler {enabled:readout.hasAlarm;cursorShape:Qt.PointingHandCursor;onTapped:badge.activated()}
                         HoverHandler {id:detailHover;blocking:false}
-                        ToolTip.visible:readoutLabel.visible && detailHover.hovered && ToolTip.text.length>0
-                        ToolTip.delay:380;ToolTip.text:[badge.details,card.detail].filter(Boolean).join("\n")
+                        VariableTip {
+                            objectName:readoutLabel.objectName+"Tip"
+                            parent:readoutLabel
+                            visible:readoutLabel.visible && detailHover.hovered && text.length>0
+                            summary:[badge.details,card.detail].filter(Boolean).join("\n")
+                            point:readout.hasValue ? card.point : null
+                            inspect:false
+                        }
                     }
                     BenchText {
                         visible:card.metrics.length>0 && !readout.hasAlarm
@@ -203,8 +237,13 @@ Flickable {
                         }
                         HoverHandler {id:valueHover;blocking:false}
                         font.underline: valueHover.hovered && !!card.point
-                        ToolTip.visible:valueLabel.visible && valueHover.hovered
-                        ToolTip.text:card.detail + (card.point ? "\n查看变量详情" : "");ToolTip.delay:380
+                        VariableTip {
+                            objectName:valueLabel.objectName+"Tip"
+                            parent:valueLabel
+                            visible:valueLabel.visible && valueHover.hovered
+                            summary:card.detail
+                            point:card.point
+                        }
                     }
                     BenchText {
                         id:unitLabel;visible:readout.hasValue && text!=="";Layout.maximumWidth:readout.width*.18
@@ -236,6 +275,7 @@ Flickable {
                             enabled:!!point
                             hoverEnabled:true
                             Accessible.name:[card.stationName,title,value || "暂无读数",unit,"查看变量详情"].filter(Boolean).join(" ")
+                            Accessible.description:metricTip.note
                             onActiveFocusChanged:if(activeFocus)track.reveal(card)
                             onClicked:track.monitor.inspectVariable(card.modelData.deviceId,modelData.variableKey)
                             background:Rectangle {
@@ -265,9 +305,14 @@ Flickable {
                                 }
                             }
                             HoverHandler {blocking:false;cursorShape:Qt.PointingHandCursor}
-                            ToolTip.visible:metric.hovered;ToolTip.delay:380
-                            ToolTip.text:[metric.title,metric.point?.address,metric.value || "—",metric.unit].filter(Boolean).join("  ")
-                                + (track.monitor.frozen ? "\n查看变量实时详情，监控页保持冻结" : "\n查看变量详情")
+                            VariableTip {
+                                id:metricTip
+                                objectName:metric.objectName+"Tip"
+                                parent:metric
+                                visible:metric.visible && metric.hovered
+                                summary:[metric.title,metric.point?.address,metric.value || "—",metric.unit].filter(Boolean).join("  ")
+                                point:metric.point
+                            }
                         }
                     }
                 }

@@ -158,7 +158,7 @@ Item {
         id:view;objectName:"lineTopoViewport";anchors.fill:parent;clip:true
         contentWidth:strip.width;contentHeight:height;boundsBehavior:Flickable.StopAtBounds;flickableDirection:Flickable.HorizontalFlick
         ScrollBar.horizontal: ScrollBar {
-            id: scroll
+            id: scroll;z:2
             policy:view.contentWidth>view.width?ScrollBar.AlwaysOn:ScrollBar.AlwaysOff
             hoverEnabled:true;padding:1
             background:Rectangle {implicitHeight:6;radius:3;color:Qt.alpha(topology.theme.line,.65)}
@@ -167,6 +167,7 @@ Item {
                 color:scroll.pressed || scroll.hovered ? topology.theme.accentInk : topology.theme.borderStrong
             }
         }
+        ScrollEdgeHints {viewport:view;horizontal:true;shade:topology.theme.recessed}
         Item {
             id:strip; y:7; height:topology.cardHeight; width:addStation.x+addStation.width
             Repeater {

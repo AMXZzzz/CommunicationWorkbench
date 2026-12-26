@@ -38,7 +38,7 @@ public static partial class Variables
         var selected=points.Distinct().ToArray();
         void Deliver(Sample sample,bool changed)
         {
-            if (!changesOnly || changed) Session.Callback(()=>handler(sample));
+            if (!changesOnly || changed) Session.Callback(()=>handler(sample),nameof(Subscribe));
         }
         foreach (var p in selected) p.Sampled+=Deliver;
         return new Registration(()=>{ foreach (var p in selected) p.Sampled-=Deliver; });

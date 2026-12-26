@@ -438,6 +438,40 @@ TestCase {
         acknowledge(1,"55")
         compare(points.lookup("speed").value,"10");compare(points.lookup("speed").observedAt,observed)
     }
+    function test_toolbar_order_and_readout_geometry() {
+        const win=createTemporaryObject(fieldWindow,test,{width:1380,height:740})
+        const vars=findChild(win,"vars"), item=name=>findChild(vars,name)
+        findChild(win,"cards").devices=[Object.assign({},routes[0],{name:"上板机",online:false})]
+        vars.workspace.loadConfig([Object.assign(record("产量","Int32","400001"),{unit:"pcs"})])
+        const count=item("variableCount"), batch=item("variableBatchRead"), apply=item("variableTemplateApply")
+        const card=item("variableReadout"), reading=item("variableReading"), unit=item("variableReadingUnit")
+        const baseline=text=>text.mapToItem(card,0,text.baselineOffset).y
+        const right=control=>control.mapToItem(vars,control.width,0).x
+        const aligned=()=>Math.abs(baseline(unit)-baseline(reading))<1 && !unit.truncated
+            && right(unit)<right(card) && right(reading)<right(unit)-unit.width
+        tryCompare(count,"text","1 个变量")
+        tryVerify(()=>right(count)<160 && right(batch)>win.width/2 && Math.abs(right(apply)-(win.width-15))<2)
+        verify(!batch.primary)
+        compare(reading.text,"—")
+        compare(unit.text,"pcs")
+        verify(reading.font.pixelSize>28)
+        tryVerify(aligned)
+        verify(!item("variableListLeadingEdge").visible && !item("variableListTrailingEdge").visible)
+        win.width=965
+        vars.store.update("产量",{value:"1234567890"})
+        tryCompare(reading,"text","1234567890")
+        tryVerify(()=>aligned() && !reading.truncated && card.width<225)
+        vars.store.update("产量",{value:"长错误信息".repeat(15),error:true})
+        tryVerify(()=>!unit.visible && reading.truncated && right(reading)<right(card))
+        win.width=580
+        tryVerify(()=>item("compactRoutePicker").visible && !item("variableToolbar").overflow)
+        vars.canConfigure=false
+        vars.canOperate=false
+        tryVerify(()=>!apply.visible && !batch.enabled && Math.abs(right(batch)-(win.width-15))<2)
+        item("variableSearch").text="无匹配"
+        tryCompare(count,"text","0 个变量")
+    }
+
     function test_status_filters_and_compact_table() {
         const win=createTemporaryObject(fieldWindow,test,{width:1060,height:700})
         const cards=findChild(win,"cards"), vars=findChild(win,"vars")
@@ -496,10 +530,13 @@ TestCase {
         search.text="点位"
         tryCompare(list,"count",1000)
         waitForRendering(list)
+        const above=findChild(list,"variableListLeadingEdge"), below=findChild(list,"variableListTrailingEdge")
+        tryVerify(()=>!above.visible && below.visible)
         vars.selectRow("点位749")
         list.positionViewAtIndex(750,ListView.Center)
         list.contentY+=9
         tryVerify(()=>!!list.itemAtIndex(750))
+        tryVerify(()=>above.visible && below.visible)
         const offset=list.contentY-list.originY
         verify(offset>list.height)
         for (const enabled of [true,false,true]) {
@@ -529,6 +566,7 @@ TestCase {
         vars.selectRow("点位999")
         list.positionViewAtEnd()
         tryVerify(()=>!!list.itemAtIndex(998))
+        tryVerify(()=>above.visible && !below.visible)
         const lastButton=findChild(list.itemAtIndex(998),"variablePollButton")
         vars.workspace.commitConfig=()=>"保存失败"
         mouseClick(lastButton)

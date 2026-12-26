@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 
 namespace Workbench.SDK;
@@ -75,9 +76,27 @@ internal static class Session
     internal static Func<object,CancellationToken,Task<string>> Invoke = (_,_)=>throw new InvalidOperationException("未连接工作台");
     internal static readonly CancellationTokenSource Stop = new();
     internal static volatile string[] Running = [];
-    internal static void Callback(Action action)
+    internal static Func<string,string?> OpenCache = _ => throw new InvalidOperationException("未连接工作台");
+    internal static bool AllReadings, AllFrames;
+
+    // Time just the user code up to its first asynchronous suspension.
+    internal readonly struct Timing(string name) : IDisposable
     {
-        try { action(); }
+        private readonly long start=Stopwatch.GetTimestamp();
+        public void Dispose()
+        {
+            var elapsed=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (elapsed>200) Log.Warn($"慢回调 · {name} 同步执行 {elapsed:F0} ms，请使用异步处理");
+        }
+    }
+    internal static void Callback(Action action, string? name=null)
+    {
+        try
+        {
+            if (name==null) { action(); return; }
+            using var timer=new Timing(name);
+            action();
+        }
         catch (Exception e) { Log.Error(e.ToString()); }
     }
 }

@@ -21,27 +21,13 @@ QtObject {
                 if(r.until && now>=r.until)hooks.abort(route,"Hook 执行超时")
         }
     }
-    function privateService(name){return name.startsWith("@hook/") || name.startsWith("@body/")}
-    function register(w,name,add){
-        if(!name.startsWith("@hook/"))return
-        if(!w.hooks)w.hooks=new Map()
-        if(add){
-            const d=JSON.parse(name.slice(6))
-            if(!["before","after","replace"].includes(d.phase) || !d.action?.trim() ||
-               typeof d.lineId!=="string" || typeof d.targetId!=="string" ||
-               !Number.isInteger(d.priority) || !Number.isInteger(d.index))throw Error("Hook 注册信息无效")
-            w.hooks.set(name,{phase:d.phase,action:d.action,lineId:d.lineId,targetId:d.targetId,
-                priority:d.priority,index:d.index,project:w.id,worker:w,service:name})
-        }else w.hooks.delete(name)
-        if(w.since)sync(w)
-    }
     function rule(d){
         return {project:d.project,action:d.action,lineId:d.lineId,targetId:d.targetId,phase:d.phase,priority:d.priority}
     }
     function signatures(list){return list.map(d=>JSON.stringify(rule(d))).sort().join("\n")}
     function sync(w){
         const prior=guards.filter(d=>d.project===w.id)
-        const current=Array.from(w.hooks?.values()||[]).filter(d=>d.phase!=="after").map(rule)
+        const current=bridge.router.definitions(w.process).filter(d=>d.phase!=="after").map(rule)
         if(signatures(prior)===signatures(current))return
         // Debug sessions and operator starts cannot remove persisted checks.
         if(w.debug || !bridge.studio.editing)return
@@ -56,15 +42,14 @@ QtObject {
             (!d.targetId || d.targetId===(c.ParameterId||c.StationId||c.VariableId||""))
     }
     function handlers(c){
-        const list=[]
-        bridge?.runtime.workers.forEach(w=>{
-            if(bridge.live(w))w.hooks?.forEach(d=>{if(matches(d,c))list.push(d)})
-        })
-        return list.sort((a,b)=>a.priority-b.priority || (a.project<b.project?-1:a.project>b.project?1:0) || a.index-b.index)
+        if(!bridge)return []
+        return bridge.router.handlers(c.Action,c.LineId||"",c.ParameterId||c.StationId||c.VariableId||"")
+            .map(d=>Object.assign({},d,{worker:bridge.runtime.workers.get(d.project)}))
+            .filter(d=>d.worker && bridge.live(d.worker))
     }
     function required(c){return guards.filter(d=>matches(d,c))}
     function available(d){
-        return bridge?.canOperate(d.worker) && d.worker.services?.has(d.service)
+        return bridge?.canOperate(d.worker) && bridge.router.provides(d.worker.process,d.service)
     }
     function failure(error,cancelled=false){return {Success:false,Error:String(error),Cancelled:cancelled,Data:"null"}}
     function complete(route,w,error,value){
@@ -124,7 +109,7 @@ QtObject {
             return next(data,result=>{r.until=Date.now()+timeoutMs;done(result)})
         }
         if(b.name!=="execute" || !data.action?.trim() || builtins.includes(data.action) ||
-                (data.body && (!data.body.startsWith("@body/") || !w.services?.has(data.body))))
+                (data.body && (!data.body.startsWith("@body/") || !bridge.router.provides(w.process,data.body))))
             return done(failure("请使用独立的自定义操作名称或调用内置操作的正式入口"))
         const ctx={Action:data.action,Name:data.action,Source:w.id,Data:data.data,Value:""}
         const original=(op,reply)=>{
@@ -161,7 +146,7 @@ QtObject {
             const starting=gates.find(d=>!d.worker.since && d.worker!==caller?.worker)
             if(starting)return starting.project+" · Hook 工程正在启动"
             if(!gates.every(available) || expected.length>gates.length ||
-               handlers(ctx).some(d=>d.phase!=="after" && !gates.includes(d)))return "Hook 注册或授权已改变，请重新操作"
+               handlers(ctx).some(d=>d.phase!=="after" && !gates.some(g=>g.registration===d.registration)))return "Hook 注册或授权已改变，请重新操作"
             return validate?.()||""
         }
         op.valid=()=>!check()

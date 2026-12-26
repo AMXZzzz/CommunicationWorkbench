@@ -197,43 +197,55 @@ Item {
             Item { Layout.fillWidth: true }
         }
         Rectangle {
-            Layout.fillWidth:true;Layout.preferredHeight:50;color:view.theme.surface
+            id:toolbar
+            readonly property bool stacked:view.narrowRoutes && view.height>=360
+            Layout.fillWidth:true;Layout.preferredHeight:stacked?86:50;color:view.theme.surface
             Rectangle {anchors.bottom:parent.bottom;width:parent.width;height:1;color:view.theme.line}
-            ActionStrip {
-                anchors.fill:parent;anchors.leftMargin:15;anchors.rightMargin:15;spacing:7
-                Label{text:"变量配置";font.pixelSize:15;font.weight:Font.Bold;color:view.theme.ink;Layout.rightMargin:3}
-                WorkbenchComboBox {
-                    objectName:"compactRoutePicker";theme:view.theme;visible:view.narrowRoutes
-                    Accessible.name:"选择设备";Layout.preferredWidth:130
-                    model:view.rails.map(r=>view.nameOf(r.index,r.route))
-                    currentIndex:view.rails.findIndex(r=>r.index===view.deviceIndex && (r.index!==-2 || r.route===view.orphanRoute))
-                    onActivated:index=>view.chooseRoute(view.rails[index])
+            GridLayout {
+                anchors.fill:parent;anchors.leftMargin:15;anchors.rightMargin:15
+                anchors.topMargin:toolbar.stacked?7:0
+                columns:toolbar.stacked?1:2;columnSpacing:14;rowSpacing:0
+                RowLayout {
+                    spacing:9;Layout.fillWidth:toolbar.stacked
+                    Label{text:"变量配置";font.pixelSize:15;font.weight:Font.Bold;color:view.theme.ink}
+                    Label{objectName:"variableCount";text:table.visibleCount+" 个变量"}
+                    Item{visible:toolbar.stacked;Layout.fillWidth:true}
+                    WorkbenchComboBox {
+                        objectName:"compactRoutePicker";theme:view.theme;visible:view.narrowRoutes
+                        Accessible.name:"选择设备";Layout.preferredWidth:130
+                        model:view.rails.map(r=>view.nameOf(r.index,r.route))
+                        currentIndex:view.rails.findIndex(r=>r.index===view.deviceIndex && (r.index!==-2 || r.route===view.orphanRoute))
+                        onActivated:index=>view.chooseRoute(view.rails[index])
+                    }
+                    VarAction {theme:view.theme;visible:view.narrowRoutes;text:"管理设备";onClicked:view.manageDevices()}
                 }
-                VarAction {theme:view.theme;visible:view.narrowRoutes;text:"管理设备";onClicked:view.manageDevices()}
-                VarAction{theme:view.theme;enabled:view.canOperate;primary:true;text:"批量读取";onClicked:view.batchRead()}
-                VarAction{theme:view.theme;visible:view.canConfigure;text:"批量改地址";onClicked:tools.openMode("rewrite")}
-                VarAction{theme:view.theme;visible:view.canConfigure;text:"导出 JSON";onClicked:tools.openMode("export")}
-                VarAction{theme:view.theme;visible:view.canConfigure;text:"导入 JSON";onClicked:tools.openMode("import")}
-                LineChoice{
-                    id:templatePicker;visible:view.canConfigure && view.width>985;theme:view.theme
-                    Layout.preferredWidth:view.width>1100?164:140;Layout.preferredHeight:32
-                    placeholder:"选择寄存器模板";options:view.templateList.map(t=>({key:t.id,label:t.name}))
-                    chosen:view.templateList.some(t=>t.id===view.chosenTemplateId)?view.chosenTemplateId:""
-                    onPicked:key=>view.chosenTemplateId=key
+                ActionStrip {
+                    objectName:"variableToolbar"
+                    Layout.fillWidth:true;Layout.minimumWidth:0;Layout.fillHeight:true;spacing:7
+                    Item{Layout.fillWidth:true}
+                    VarAction{objectName:"variableBatchRead";theme:view.theme;enabled:view.canOperate;text:"批量读取";onClicked:view.batchRead()}
+                    VarAction{theme:view.theme;visible:view.canConfigure;text:"批量改地址";onClicked:tools.openMode("rewrite")}
+                    VarAction{theme:view.theme;visible:view.canConfigure;text:"导出 JSON";onClicked:tools.openMode("export")}
+                    VarAction{theme:view.theme;visible:view.canConfigure;text:"导入 JSON";onClicked:tools.openMode("import")}
+                    LineChoice{
+                        id:templatePicker;visible:view.canConfigure && view.width>985;theme:view.theme
+                        Layout.preferredWidth:view.width>1100?164:140;Layout.preferredHeight:32
+                        placeholder:"选择寄存器模板";options:view.templateList.map(t=>({key:t.id,label:t.name}))
+                        chosen:view.templateList.some(t=>t.id===view.chosenTemplateId)?view.chosenTemplateId:""
+                        onPicked:key=>view.chosenTemplateId=key
+                    }
+                    VarAction{objectName:"variableTemplateApply";visible:view.canConfigure;theme:view.theme;text:view.chosenTemplateId?"重新同步模板":"应用模板";onClicked:view.openTemplate("")}
+                    VarAction{theme:view.theme;text:"清理残留路由";visible:view.canConfigure && view.deviceIndex===-2&&!!view.orphanRoute;onClicked:{
+                        view.clearOrphanId=view.orphanRoute
+                        view.deleteLabel=view.clearOrphanId+" · 将删除 "+store.rows.filter(r=>r.device===-2&&r.deviceId===view.clearOrphanId).length+" 条无所属设备的变量"
+                        confirmDelete.open()
+                    }}
+                    VarAction{theme:view.theme;text:"解除模板";visible:view.canConfigure && view.deviceIndex>=0 && view.currentRows.some(r=>r.templateId||r.templateName);onClicked:{
+                        view.detachDeviceId=view.devices[view.deviceIndex].id
+                        view.deleteLabel=view.nameOf(view.deviceIndex)+" · 将删除 "+view.currentRows.filter(r=>r.templateId||r.templateName).length+" 条模板变量"
+                        confirmDelete.open()
+                    }}
                 }
-                VarAction{objectName:"variableTemplateApply";visible:view.canConfigure;theme:view.theme;text:view.chosenTemplateId?"重新同步模板":"应用模板";onClicked:view.openTemplate("")}
-                VarAction{theme:view.theme;text:"清理残留路由";visible:view.canConfigure && view.deviceIndex===-2&&!!view.orphanRoute;onClicked:{
-                    view.clearOrphanId=view.orphanRoute
-                    view.deleteLabel=view.clearOrphanId+" · 将删除 "+store.rows.filter(r=>r.device===-2&&r.deviceId===view.clearOrphanId).length+" 条无所属设备的变量"
-                    confirmDelete.open()
-                }}
-                VarAction{theme:view.theme;text:"解除模板";visible:view.canConfigure && view.deviceIndex>=0 && view.currentRows.some(r=>r.templateId||r.templateName);onClicked:{
-                    view.detachDeviceId=view.devices[view.deviceIndex].id
-                    view.deleteLabel=view.nameOf(view.deviceIndex)+" · 将删除 "+view.currentRows.filter(r=>r.templateId||r.templateName).length+" 条模板变量"
-                    confirmDelete.open()
-                }}
-                Item{Layout.fillWidth:true}
-                Label{text:table.visibleCount+" 个变量";font.pixelSize:11}
             }
         }
         RowLayout {

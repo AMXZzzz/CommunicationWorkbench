@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.39 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.40 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -66,6 +66,8 @@ set(studio_sources
     src/studio/eventhistory.h src/studio/eventhistory.cpp
     src/platform/avatarcrop.cpp src/platform/avatarcrop.h
     src/studio/extensionprocess.h src/studio/extensionprocess.cpp
+    src/studio/extensionpipe.h src/studio/extensionpipe.cpp
+    src/studio/studiorouter.h src/studio/studiorouter.cpp src/studio/studioservices.cpp
     src/studio/studiotypes.h src/studio/studiotypes.cpp src/studio/extensionworkspace.cpp src/studio/extensionworkspace.h
     src/studio/solutionexporter.h src/studio/solutionexporter.cpp
 )
@@ -171,6 +173,9 @@ if(WORKBENCH_BUILD_TESTS)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/project_menu.cjs" "${vsix_dir}/extension")
             add_test(NAME workbench_event_links COMMAND "${WORKBENCH_NODE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/event_links.cjs" "${vsix_dir}/extension")
+            add_test(NAME workbench_studio_deployment COMMAND "${WORKBENCH_NODE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/studio_deployment.cjs" "${host_dir}" "${DOTNET_CLI}")
+            set_tests_properties(workbench_studio_deployment PROPERTIES TIMEOUT 90)
         endif()
     endif()
 
@@ -249,7 +254,7 @@ if(WORKBENCH_BUILD_TESTS)
         endif()
         file(GLOB qml_test_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_*.qml")
         foreach(tfile IN LISTS qml_test_files)
-            if(NOT WORKBENCH_CSHARP AND tfile MATCHES "/tst_(barcode_to_plc|extensions|extension_features|hooks|width_control|navigation|studio|studio_discovery|topics).qml$")
+            if(NOT WORKBENCH_CSHARP AND tfile MATCHES "/tst_(barcode_to_plc|extensions|extension_features|hooks|width_control|navigation|studio|studio_discovery|studio_transport|topics).qml$")
                 continue()
             endif()
             get_filename_component(tname "${tfile}" NAME_WE)

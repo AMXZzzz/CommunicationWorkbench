@@ -4,11 +4,11 @@
 
 **只打开、编译和运行可信工程。** MSBuild 可以执行构建脚本。每个工程在独立的本机进程中运行，拥有当前 Windows 用户的文件和网络权限，能够读写现场设备。进程隔离不提供安全沙箱。请先在离线工程调试。
 
-**v1.0.39 沿用 SDK 3.0 和 Workbench 插件 1.6.1。** 使用 SDK 2.x 的工程需要按[工程生命周期](#工程生命周期)更新方法名并重新生成。使用过 v1.0.22 共享事件的工程，还需按[跨工程事件](#跨工程事件)更新两端源码。
+**v1.0.40 沿用 SDK 3.0 和 Workbench 插件 1.6.1。** 使用 SDK 2.x 的工程需要按[工程生命周期](#工程生命周期)更新方法名并重新生成。使用过 v1.0.22 共享事件的工程，还需按[跨工程事件](#跨工程事件)更新两端源码。
 
 ## 首次使用
 
-1. 开发机安装 Windows x64 .NET SDK 10 或 11、桌面版 VS Code 和微软 C# 扩展 `ms-dotnettools.csharp`。首次构建可能需要还原 .NET 10 Windows 桌面目标包。运行机只启动已经部署的版本时，需要与 `extensions/Workbench.Host.runtimeconfig.json` 匹配的 .NET Desktop Runtime。
+1. 开发机安装 Windows x64 .NET SDK 10 或 11、桌面版 VS Code 和微软 C# 扩展 `ms-dotnettools.csharp`。首次构建可能需要还原 .NET 10 Windows 桌面目标包。宿主固定编译为 `net10.0-windows`。运行机推荐安装 x64 .NET 10 Desktop Runtime。仅有更高主版本时允许向前滚动。
 2. 在 Qt 扩展工程窗口点击「安装 VS Code 插件」。也可在 VS Code 的「扩展 → 从 VSIX 安装」选择程序目录中的 `extensions/Workbench.vsix`。安装后重新加载 VS Code 窗口。
 3. 点击「在 VS Code 中打开」。使用 Qt 生成的 `Workbench.code-workspace` 打开整个工作区。单独打开子目录或 .sln 可以编辑、编译，但没有 Qt 联动。保留 Qt 工程师登录，管理窗口可以关闭。
 4. 在 VS Code 资源管理器的「通讯调试工具」里查看工程、设备和事件。右键「扩展工程」可在 Qt 新建解决方案。在上方资源管理器右键工程目录，选择「生成」。成功后在「通讯调试工具」中启动、停止、重启、调试、查看输出或导出。Qt 会弹窗确认外部的启停和调试请求。若状态过期，点击刷新。
@@ -109,14 +109,22 @@ public sealed class SpeedMonitor : Extension
 
 - 每次调用 `ReadAsync()` 或 `ReadWithResultAsync()` 相当于在变量表手动读取一次。即使同时读取同一变量，工作台也会逐次发送请求，每次返回对应的读数。读取沿用设备的通讯队列和最小 I/O 间隔。
 - 关闭轮询后仍可主动读取。成功时会更新变量表、关联的实时监控和采样订阅。主动读取和订阅都不会自动打开轮询。
-- `HasValue` 表示是否有有效缓存。访问 `Value` 只取缓存，没有读数时强类型 `Value` 会抛出异常。
+- `HasValue` 表示是否有有效缓存。首次查询未订阅点的 `Value` 或 `HasValue` 会向工作台同步该点的缓存，并跟踪后续更新直到本工程退出。此操作不访问 PLC。没有读数时强类型 `Value` 会抛出异常。
 - 有小数位的整数以 decimal 表示，普通整数按符号和位宽映射。Bool、Float、Double、String、Hex 分别对应 bool、float、double、string、byte[]。
 - 同一工程可同时访问多个设备，例如 `await Devices.二号线.目标.WriteAsync(value);`。写入沿用 Qt 的连接状态、变量权限、类型校验和通讯队列。写入成功表示收到通讯回执。
 - 使用 `Devices.GetAll()`、`device.Variables`、`Variables.GetById<short>(key)` 获取实例。设备或变量名称经过标识符转换，同名加序号。运行中已绑定的设备、变量配置或排列变化会使当前共享该表的扩展停止，重新启动时使用新绑定。
 - `await Devices.AddAsync(new DeviceConfig("新设备", "modbus-tcp", "127.0.0.1:1502"))` 会保存为设备管理中的新设备，默认不连接。先检查是否已存在，避免重复创建。通过返回的设备对象调用 `ConnectAsync()` 或 `DisconnectAsync()` 提交连接请求，实际状态查看 `IsConnected`。
 - 对自由协议变量使用 `FrameReceived`、`StartAsync()`、`SendAsync(text)`、`StopAsync()`。收发沿用工作台已有的独占通道，使用变量配置的起止符。
 - 另一工程在自己的入口类里声明同名、同类型的事件，在 `OnInitialize()` 中调用 `速度更新.Subscribe(n => Log.Info(n.ToString()))`。通过 `Extensions.Traceability.IsRunning` 查询工程状态。
-- 入口和事件回调在扩展自己的 STA 调度线程执行，可使用 C# 创建 WPF 窗口。请避免长时间阻塞该线程。长任务在后台执行并观察 `Stopping` 取消令牌。在 `OnShutdown` 或 `OnShutdownAsync` 中清理资源，停止后不再接受新的设备请求。
+- 初始化、关闭和 `UI.AddCommand`、`UI.AddMenuItem` 的按钮处理器在扩展的 STA 界面线程执行。长任务应观察 `Stopping` 取消令牌。在 `OnShutdown` 或 `OnShutdownAsync` 中清理资源，停止后不再接受新的设备请求。
+
+### 现有扩展升级
+
+工作台、宿主和 SDK 应成套更新。启动、生成记录校验和历史清理均使用协议版本 2。版本不匹配时会拒绝加载。更新后打开「扩展开发」同步 SDK，在 VS 或 VS Code 重新生成修改过的工程。工作台继续按版本和现场绑定校验授权。
+
+**涉及窗口操作的回调需要检查线程。** 采样、设备状态、通信完成、报警和同步事件按接收顺序在后台执行。每个异步事件订阅有独立队列。服务和 Hook 可并发执行，应保护共享的可变状态。更新 WPF 控件时，请使用创建窗口的调度器，例如 `await window.Dispatcher.InvokeAsync(() => label.Content = text);`。避免在同步回调里阻塞等待其他回调。同步执行超过 200 ms 时会在返回后记录警告，异步等待时间不计入。
+
+工作区启动时按工程保留最近三份运行快照，另保留当前部署、已授权版本和正在使用的版本。清理只处理工作台可识别且内容校验一致的快照，跳过链接、未知目录和内容已改变的副本。源码和 VS 生成目录保持原样。
 
 ## 跨工程事件
 
@@ -385,7 +393,9 @@ catch (WorkbenchException e) { Log.Warn($"{e.Code} · {e.Message}"); }
 
 ## 通信回调与回执
 
-在扩展入口类中重写需要的回调。工作台把采集和报文发给运行中的工程，请按变量标识筛选。只关心一个点位时可以继续订阅它的 `ValueChanged` 或 `FrameReceived`。不要用两套回调重复处理同一笔业务。
+只关心少量点位时，使用 `ValueChanged`、`Changed`、`Variables.Subscribe` 或 `FrameReceived`。取消最后一个处理器后，该点不再推送给本工程，独立跟踪缓存或全局监听的点除外。重写 `OnSample` 或 `OnValueChanged` 会接收全局采样。仅重写 `OnError` 也能收到未订阅点的轮询失败。
+
+普通读数按接收顺序合包，定时周期为 20 ms。达到 256 条、达到批量大小阈值或需要发送回执时提前发送。相同值保留每次采样，变化回调仅在值发生变化时触发。批量传输不改变 PLC 轮询周期。自由协议报文单独转发。持续积压超过队列上限时会记录错误并停止该工程。
 
 | 可重写方法 | 触发条件 |
 | --- | --- |
@@ -397,7 +407,7 @@ catch (WorkbenchException e) { Log.Warn($"{e.Code} · {e.Message}"); }
 | `OnWriteCompleted(CommunicationResult result)` | 本工程普通变量写入完成，含写入被拒绝。与通用回执使用同一 Ticket |
 | `OnError(Error error)` | 请求失败、轮询失败、解码失败、连接异常或通道异常关闭。后台通知的 Ticket 为 0 |
 
-回调在工程自己的调度线程上执行，耗时操作应移到后台。不要在采样回调中无条件再次读取同一点，也不要在写入回调中自动重复写入。如工程已有同名模型，使用 `Workbench.SDK.Sample` 和 `Workbench.SDK.Error` 区分。
+设备请求的回执由独立通信线程接收。优先使用 `await`，不要在采样回调中无条件再次读取同一点，也不要在写入回调中自动重复写入。如工程已有同名模型，使用 `Workbench.SDK.Sample` 和 `Workbench.SDK.Error` 区分。
 
 ### 两台扫码枪并行接收
 

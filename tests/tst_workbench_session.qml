@@ -86,6 +86,25 @@ TestCase {
         verify(work.variables.store.updateConfig("b",{poll:false}))
         compare(transport.pollKeys,[])
     }
+    function test_desktop_receipt_deduplicates_only_the_visible_dispatch(){
+        const win=createTemporaryObject(desktopWindow,test)
+        const toast=findChild(win.contentItem,"toastBanner"), bar=findChild(win.contentItem,"fieldOutcomeBar")
+        win.showPage("mes")
+        toast.dismiss()
+        const before=work.logSequence
+        const targets=[{name:"工站 A",key:"missing"}]
+        work.workflow.runGroup(targets,"复位",++work.workflow.sequence)
+        verify(bar.failed && bar.visible)
+        verify(!toast.open)
+        verify(work.logSequence>before && win.feedback.includes("工站 A"))
+        work.workflow.notify("报警记录保存失败","ERR",0)
+        verify(toast.open && toast.message.includes("报警记录"))
+        verify(toast.y+toast.height<bar.mapToItem(win.contentItem,0,0).y)
+        toast.dismiss()
+        win.showPage("devices")
+        work.workflow.runGroup(targets,"停止",++work.workflow.sequence)
+        verify(!bar.visible && toast.open && toast.message.includes("停止"))
+    }
     function test_remote_and_desktop_edits_leave_live_project_intact_when_save_fails(){
         const before=work.document(),next=Object.assign({},before.devices[0],{autoConnect:true,endpoint:"localhost:2502"})
         storage.error="模拟保存冲突"

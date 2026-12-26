@@ -12,14 +12,11 @@ internal static partial class Program
     private static TextWriter output=null!;
     private static readonly ConcurrentDictionary<int,TaskCompletionSource<CommunicationResult>> Pending=new();
     private static int sequence;
-    private static Extension? extension;
+    private static volatile Extension? extension;
     private static Dispatcher dispatcher=null!;
-    private static int stopping;
+    private static volatile int stopping;
     // Flow the current hook across awaits, including ConfigureAwait(false). The
-    // dispatcher remains free to service nested reads and other operations.
     private static readonly AsyncLocal<int> HookRoute=new();
-
-    internal static void Send(object packet) => output.WriteLine(JsonSerializer.Serialize(packet));
 
     private static async Task<CommunicationResult> Request(object body)
     {
@@ -30,7 +27,7 @@ internal static partial class Program
         try
         {
             Send(new {op="request",ticket,body,hook=HookRoute.Value});
-            return await task.Task.WaitAsync(Session.Stop.Token);
+            return await task.Task.WaitAsync(Session.Stop.Token).ConfigureAwait(false);
         }
         finally { Pending.TryRemove(ticket,out _); }
     }
@@ -91,7 +88,7 @@ internal static partial class Program
                 }
                 else if (op=="devices") UpdateDevices(packet.GetProperty("devices"));
                 else if (op=="running") Session.Running=packet.GetProperty("ids").Deserialize<string[]>()!;
-                else dispatcher.InvokeAsync(()=>Session.Callback(()=>Dispatch(packet)));
+                else Deliver(packet,op,line.Length*2);
             }
         }
         catch (Exception e) { Console.Error.WriteLine(e.Message); }
@@ -102,21 +99,20 @@ internal static partial class Program
     {
         switch(p.Text("op"))
         {
-            case "service": _=HandleService(p); break;
-            case "serviceCancel": Services.Cancel(p.GetProperty("route").GetInt32()); break;
-            case "uiAction": _=UI.RunAsync(p.GetProperty("id").GetInt32()); break;
-            case "alarm": case "alarmCleared":
+            case "alarm": case "alarmCleared": {
                 var alarm=p.GetProperty("alarm").Deserialize<Alarm>(Workspace.Json)!;
+                using var timer=new Session.Timing(p.Text("op"));
                 if (p.Text("op")=="alarm") extension?.OnAlarm(alarm);
                 else extension?.OnAlarmCleared(alarm);
                 break;
+            }
             case "event":
                 if (stopping==0) Events.Receive(p.Text("topic"),p.Text("valueType"),
                     JsonSerializer.Deserialize<JsonElement>(p.Text("payload")),
                     p.TryGetProperty("trace",out var trace) ? trace.GetInt64() : 0);
                 break;
-            case "reading": case "frame": case "channelError":
-                if (extension!=null && stopping==0) Reading(extension,p);
+            case "frame": case "channelError":
+                if (extension!=null && stopping==0) Reading(extension,p,p.Text("op"));
                 break;
         }
     }
@@ -131,9 +127,16 @@ internal static partial class Program
     {
         try
         {
+            Business.Writer.TryComplete();
+            await Task.WhenAll(consumer,Services.DrainAsync());
             foreach (var point in Variables.GetAll()) point.ClearHandlers();
             await Events.StopAsync();
-            if (extension!=null) await extension.OnShutdownAsync();
+            if (extension!=null)
+            {
+                Task shutdown;
+                using (new Session.Timing(nameof(Extension.OnShutdownAsync))) shutdown=extension.OnShutdownAsync();
+                await shutdown;
+            }
         }
         catch (Exception e) { Send(new {op="log",level="ERR",message=e.ToString()}); }
         finally { dispatcher.InvokeShutdown(); }
@@ -143,9 +146,12 @@ internal static partial class Program
     {
         try
         {
-            extension=(Extension)Activator.CreateInstance(type)!;
             ObserveOverrides(type);
-            await extension.OnInitializeAsync();
+            extension=(Extension)Activator.CreateInstance(type)!;
+            consumer=Task.Run(ConsumeAsync);
+            Task init;
+            using (new Session.Timing(nameof(Extension.OnInitializeAsync))) init=extension.OnInitializeAsync();
+            await init;
             if (stopping==0) Send(new {op="started"});
         }
         catch (Exception e)
@@ -167,8 +173,14 @@ internal static partial class Program
         try
         {
             var input=JsonSerializer.Deserialize<JsonElement>(Console.ReadLine()!);
+            Send(new {op="hello",protocolVersion=ProtocolVersion});
+            if (!input.TryGetProperty("protocolVersion",out var protocol) || protocol.GetInt32()!=ProtocolVersion)
+                throw new InvalidDataException("C# 宿主通信协议不匹配，请同步升级工作台和扩展组件");
+            if (args.Contains("--prune")) return Deployment.Prune(input);
             if (args.Contains("--inspect")) return Deployment.Inspect(input);
+            using var lease=Deployment.Hold(input.Text("runtime"),input.Text("version"));
             Session.Send=Send;
+            Session.OpenCache=OpenCache;
             Session.Request=Request;
             Session.Invoke=Invoke;
             Project.Name=input.Text("id");
@@ -176,7 +188,7 @@ internal static partial class Program
             DeviceCatalog.Load(input.GetProperty("devices"));
             Session.Running=input.GetProperty("running").Deserialize<string[]>()!;
             dispatcher=Dispatcher.CurrentDispatcher;
-            _=Task.Run(Receive);
+            new Thread(Receive) { IsBackground=true, Name="Workbench IPC" }.Start();
             if (input.TryGetProperty("debug",out var debug) && debug.GetBoolean())
             {
                 Send(new {op="attach",pid=Environment.ProcessId});

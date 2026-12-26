@@ -126,7 +126,7 @@ public static class Events
             }
             item.Report("running",method);
             var start = Stopwatch.GetTimestamp();
-            try { deliver!(item.Value); }
+            try { using var timer=new Session.Timing(method); deliver!(item.Value); }
             catch (Exception error) { Fail(item,error,start); return; }
             item.Report("returned",method,start:start);
         }
@@ -144,13 +144,18 @@ public static class Events
             var stopping = Session.Stop.Token;
             try
             {
-                await foreach (var item in queue!.Reader.ReadAllAsync(stopping))
+                await foreach (var item in queue!.Reader.ReadAllAsync(stopping).ConfigureAwait(false))
                 {
                     if (stopping.IsCancellationRequested) break;
                     if (disposed) { item.Report("cancelled",method); continue; }
                     item.Report("running",method);
                     var start = Stopwatch.GetTimestamp();
-                    try { await handler(item.Value); }
+                    try
+                    {
+                        Task work;
+                        using (new Session.Timing(method)) work=handler(item.Value);
+                        await work.ConfigureAwait(false);
+                    }
                     catch (OperationCanceledException) when (stopping.IsCancellationRequested) { break; }
                     catch (Exception error) { Fail(item,error,start); continue; }
                     item.Report("returned",method,start:start);
