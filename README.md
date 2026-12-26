@@ -9,7 +9,7 @@
   <a href="#构建与部署"><img src="docs/screenshots/badge-stack.svg" alt="Qt 6.10+ · C# SDK 3.0" /></a>
 </p>
 
-<p align="center">Windows x64 · PLC 调试与产线监控</p>
+<p align="center">Windows x64 · PLC 通讯调试与产线监控</p>
 
 <p align="center">
   <a href="https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.41/CommunicationWorkbench-Setup-1.0.41.exe" title="Windows x64 安装版 EXE"><img src="docs/screenshots/download-setup.svg" alt="下载 Windows x64 安装版 EXE" /></a>
@@ -20,17 +20,23 @@
 <p align="center">
   <a href="docs/使用说明.md">使用手册</a> ·
   <a href="docs/使用说明.md#浏览器工作台">手机访问</a> ·
-  <a href="#扩展开发">C# 示例</a> ·
+  <a href="#扩展开发">离线示例</a> ·
   <a href="#构建与部署">源码构建</a>
 </p>
 
+**CommunicationWorkbench** 帮助自动化工程师通过网口或串口读写 PLC 变量、调试扫码枪、排查通讯故障。支持 [Modbus、松下 MEWTOCOL、西门子 S7 和自由协议](docs/使用说明.md#支持协议与寻址)。
+
+- **点表复用**　工站、报警和 C# 扩展共用变量，电脑和手机看同一条产线。
+- **现场排障**　点击工站读数，直接查看对应设备、寄存器地址和更新时间。
+- **整线下发**　各站地址可以不同。参数只填一次，写入结果逐站查看。
+
 [![MES 监控示例。上板机、接驳台和下板机分别显示当前宽度和目标宽度，底部是三站写入回执](docs/screenshots/mes-monitor.png)](docs/screenshots/mes-monitor.png)
 
-<p align="center"><sub>浏览器工作台 · 三工站调宽演示 · 模拟数据</sub></p>
+<p align="center"><sub>调宽模拟 ·「已确认 3/3」表示三站都已接收 160.0 mm 的目标值，三台设备仍在调宽。</sub></p>
 
 ## 现场快速上手
 
-1. 从左下角创建管理员，保存恢复码。
+1. 首次启动时点左下角头像，创建管理员并保存恢复码。
 2. 在「设备管理」连接 PLC，再到「变量配置」添加点位并核对读数。
 3. 在「产线配置」绑定工站和变量，到「MES 监控」查看产线。
 
@@ -50,7 +56,7 @@
   </tr>
 </table>
 
-每个工站最多显示 4 个监控项。点击读数可查看变量详情。下发调宽参数后，回执显示写入结果，实际到位情况请核对当前宽度、目标宽度和调宽状态。
+每个工站最多显示 4 个监控项。下发后点底部回执的「明细」，可以逐站核对应答。
 
 </details>
 
@@ -96,10 +102,10 @@ CommunicationWorkbench.exe --page mes --theme starry-town
 
 ## 扩展开发
 
-用 VS Code 或 Visual Studio 生成工程，再到工作台启动。两个示例都可离线运行。
+两个示例都自带模拟设备。用 VS Code 或 Visual Studio 生成 C# 工程，回到工作台启动。
 
-- [三工站调宽](examples/WidthControl/README.md)　全线就绪后下发宽度，各站到位后复位。
-- [扫码写入 PLC](examples/BarcodeToPlc/README.md)　模拟扫码，查看条码传递、写入和回读。
+- [三工站调宽](examples/WidthControl/README.md)　任一站未就绪时拦截下发。全线就绪后统一调宽，各站到位后独立复位。
+- [扫码写入 PLC](examples/BarcodeToPlc/README.md)　连续发送两次相同的条码，检查两次写入和回读。
 
 [开发指南](docs/CSharp-Extensions.md) · [变量订阅](docs/CSharp-Extensions.md#读取和订阅) · [Hook](docs/CSharp-Extensions.md#操作-hook) · [SDK 源码](extensions/Workbench.SDK)
 
