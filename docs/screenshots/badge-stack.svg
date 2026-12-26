@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="184" height="20" viewBox="0 0 184 20" role="img" aria-label="Qt 6.10+ · C# SDK 3.0">
+  <title>Qt 6.10+ · C# SDK 3.0</title>
+  <g fill="#343b45">
+    <rect width="83" height="20" rx="3"/>
+    <rect x="88" width="96" height="20" rx="3"/>
+  </g>
+  <path d="M32 0H80q3 0 3 3v14q0 3-3 3H32Z" fill="#086d9f"/>
+  <path d="M146 0H181q3 0 3 3v14q0 3-3 3H146Z" fill="#08796d"/>
+  <g fill="#fff" font-family="Verdana,Arial,sans-serif" font-size="11" text-anchor="middle">
+    <text x="16" y="14">Qt</text>
+    <text x="57.5" y="14">6.10+</text>
+    <text x="117" y="14">C# SDK</text>
+    <text x="165" y="14">3.0</text>
+  </g>
+</svg>
