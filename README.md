@@ -12,8 +12,8 @@
 <p align="center">Windows x64 · PLC 通讯调试与产线监控</p>
 
 <p align="center">
-  <a href="https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.41/CommunicationWorkbench-Setup-1.0.41.exe" title="Windows x64 安装版 EXE"><img src="docs/screenshots/download-setup.svg" alt="下载 Windows x64 安装版 EXE" /></a>
-  <a href="https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.41/CommunicationWorkbench-Windows-x64-1.0.41.zip" title="Windows x64 便携版 ZIP"><img src="docs/screenshots/download-portable.svg" alt="下载 Windows x64 便携版 ZIP" /></a>
+  <a href="https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.42/CommunicationWorkbench-Setup-1.0.42.exe" title="Windows x64 安装版 EXE"><img src="docs/screenshots/download-setup.svg" alt="下载 Windows x64 安装版 EXE" /></a>
+  <a href="https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.42/CommunicationWorkbench-Windows-x64-1.0.42.zip" title="Windows x64 便携版 ZIP"><img src="docs/screenshots/download-portable.svg" alt="下载 Windows x64 便携版 ZIP" /></a>
   <a href="https://github.com/AMXZzzz/CommunicationWorkbench/releases/latest/download/Workbench.vsix" title="Workbench 插件 VSIX"><img src="docs/screenshots/download-vsix.svg" alt="下载 Workbench 插件 VSIX" /></a>
 </p>
 
