@@ -121,6 +121,33 @@ async function run(browser) {
   console.log("Browser layout checks passed");
 }
 
+async function mobileReceipt(page,bar){
+  const initial=page.viewportSize();
+  const panel=page.locator("#panel");
+  const position=()=>panel.evaluate(p=>[p.scrollTop,p.querySelector(".line-param input").getBoundingClientRect().y]);
+  for(const [width,height] of [[390,856],[390,844],[360,800],[320,640],[568,320]]){
+    await page.setViewportSize({width,height});
+    const visible=await panel.evaluate((p,firstScreen)=>{
+      p.scrollTop=firstScreen?0:p.scrollHeight;
+      const top=document.querySelector("#mesOutcome").getBoundingClientRect().top;
+      const buttons=p.querySelector(".station .commands").querySelectorAll("button");
+      return [...buttons].map(button=>{
+        const rect=button.getBoundingClientRect();
+        const hit=document.elementFromPoint(rect.x+rect.width/2,rect.bottom-2);
+        return rect.bottom<=top && button.contains(hit);
+      });
+    },width===390);
+    assert.deepEqual(visible,[true,true,true],"Station controls clear of receipt at "+width+"x"+height);
+  }
+  // Dismiss a persistent failure while scrolled to the end of the shortest screen.
+  const before=await position();
+  await bar.getByRole("button",{name:"关闭操作回执"}).click();
+  assert.ok(await bar.isHidden());
+  assert.deepEqual(await position(),before);
+  await page.setViewportSize(initial);
+  await panel.evaluate(p=>p.scrollTop=0);
+}
+
 async function variableFeedback(page,go,push,dir){
   const data=fixture(), {mes,config,readings}=data;
   const note="0=待机 1=手动 2=自动 3=报警 4=老化 <PLC> ".repeat(24);
@@ -183,7 +210,7 @@ async function variableFeedback(page,go,push,dir){
   assert.equal(await bar.getAttribute("data-tone"),"failed");
   assert.match(await page.locator("#dialog").innerText(),/部分失败[\s\S]*超时/);
   await page.locator("#cancel").click();
-  await bar.getByRole("button",{name:"关闭操作回执"}).click();
+  await mobileReceipt(page,bar);
   await go("lines");
   for(const id of ["lines","templates","settings"]){
     await go(id);

@@ -9,7 +9,7 @@ on:
       version:
         description: '发布版本号（不带 v，例如 1.0.1）'
         required: true
-        default: '1.0.41'
+        default: '1.0.42'
       notes:
         description: '本次更新说明（将显示在 Release 与软件在线更新弹窗中）'
         required: false
@@ -106,6 +106,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: true
           tag_name: ${{ steps.ver.outputs.tag }}
           name: 通讯调试工具 · ${{ steps.ver.outputs.tag }}
           body: |
@@ -121,3 +122,30 @@ jobs:
             out/CommunicationWorkbench-Windows-x64-${{ steps.ver.outputs.version }}.zip
             out/Release/extensions/Workbench.vsix
             out/latest.json
+
+      - name: Check out the current homepage
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: readme-site
+
+      - name: Update the homepage after publishing the latest release
+        working-directory: readme-site
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.ver.outputs.tag }}
+          TARGET_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest"
+          if (($latest | ConvertFrom-Json).tag_name -cne $env:RELEASE_TAG) {
+            Write-Host "This release is not the latest. Keeping the current homepage."
+            return
+          }
+          $latest | node ../installer/sync-release-readme.cjs
+          git add -- README.md docs/screenshots/badge-version.svg
+          if (!(git diff --cached --name-only)) { return }
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Sync README downloads and badge with $env:RELEASE_TAG"
+          git push origin "HEAD:refs/heads/$env:TARGET_BRANCH"

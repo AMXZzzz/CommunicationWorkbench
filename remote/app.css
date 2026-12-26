@@ -1124,6 +1124,10 @@ tr[aria-current] .inspected-variable {color:var(--accentInk)}
   .log-row>:last-child {grid-column:1/-1}
   #notice {--mobile-inset:calc(38px + env(safe-area-inset-bottom,0px));bottom:calc(65px + env(safe-area-inset-bottom,0px))}
   #panel {padding:10px;scrollbar-gutter:auto}
+  /* Move 44px of receipt and its 8px inset outside the scrollport only while
+     visible. Keep the same scroll range even when dismissed at the bottom. */
+  #panel[data-page=mes] {--receipt-space:52px;padding-bottom:calc(10px + var(--receipt-space))}
+  #panel[data-page=mes]:has(+ .outcome:not([hidden])) {padding-bottom:10px;margin-bottom:var(--receipt-space)}
   .engine-overview dl {grid-template-columns:repeat(3,minmax(0,1fr))}
   .engine-overview dl>div:last-child {grid-column:1/-1}
   #pageHead .toolbar:not(.mes-toolbar)>.actions {margin-left:auto;justify-content:flex-end}
@@ -1168,17 +1172,25 @@ tr[aria-current] .inspected-variable {color:var(--accentInk)}
   #pageHead .mes-toolbar {gap:6px}
   .mes-toolbar .feed {font-size:12px}
   .mes-toolbar .mes-tools button {padding-inline:2px}
-  .line-header {padding:9px 10px}
+  #panel[data-page=mes] .summary>div {padding-block:5px}
+  .line-header {padding:7px 10px}
   .outcome {font-size:13px}
   .line-box .flow-heading>button {padding:4px 7px;font-size:12px}
   .line-header .commands button {padding-inline:4px}
   .line-info,.line-params,.flow-heading {margin-inline:10px}
+  .actions.line-info {margin-top:4px}
+  .line-params {margin-bottom:8px}
   .line-param {gap:7px;padding:7px}
   .line-param label {font-size:13px;gap:4px}
   .line-param button {min-width:50px}
-  .line-box .flow-heading {padding-inline:10px}
-  .line-box .flow-strip {padding:10px;--pitch-gap:24px}
+  .line-box .flow-heading {padding-inline:10px;margin-block:3px}
+  .line-box .flow-strip {padding:7px 10px;--pitch-gap:24px}
   .line-box .station {flex-basis:min(100%,318px)}
+  .station-head {height:64px;padding-top:7px}
+  .station-head .station-link {height:32px}
+  .station-hint {min-height:27px}
+  .station-readings {padding-bottom:6px}
+  .station>.commands {padding-block:7px}
   .station-readings>* {min-height:34px}
   .station .commands button {min-height:36px}
   dialog {max-width:calc(100vw - 12px)}

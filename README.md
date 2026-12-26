@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="https://github.com/AMXZzzz/CommunicationWorkbench/actions/workflows/ci.yml"><img src="https://github.com/AMXZzzz/CommunicationWorkbench/actions/workflows/ci.yml/badge.svg" alt="Windows 构建与测试" /></a>
-  <a href="docs/releases/1.0.41.txt"><img src="docs/screenshots/badge-version.svg" alt="版本 v1.0.41" /></a>
+  <a href="https://github.com/AMXZzzz/CommunicationWorkbench/releases/latest"><img src="docs/screenshots/badge-version.svg" alt="最新正式版" /></a>
   <a href="#构建与部署"><img src="docs/screenshots/badge-stack.svg" alt="Qt 6.10+ · C# SDK 3.0" /></a>
 </p>
 
@@ -14,7 +14,7 @@
 <p align="center">
   <a href="https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.41/CommunicationWorkbench-Setup-1.0.41.exe" title="Windows x64 安装版 EXE"><img src="docs/screenshots/download-setup.svg" alt="下载 Windows x64 安装版 EXE" /></a>
   <a href="https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.41/CommunicationWorkbench-Windows-x64-1.0.41.zip" title="Windows x64 便携版 ZIP"><img src="docs/screenshots/download-portable.svg" alt="下载 Windows x64 便携版 ZIP" /></a>
-  <a href="https://github.com/AMXZzzz/CommunicationWorkbench/releases/download/v1.0.41/Workbench.vsix" title="Workbench 1.6.1 插件 VSIX"><img src="docs/screenshots/download-vsix.svg" alt="下载 Workbench 1.6.1 插件 VSIX" /></a>
+  <a href="https://github.com/AMXZzzz/CommunicationWorkbench/releases/latest/download/Workbench.vsix" title="Workbench 插件 VSIX"><img src="docs/screenshots/download-vsix.svg" alt="下载 Workbench 插件 VSIX" /></a>
 </p>
 
 <p align="center">

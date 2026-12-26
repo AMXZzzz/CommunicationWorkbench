@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.41 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.42 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -170,8 +170,12 @@ if(WORKBENCH_BUILD_TESTS)
     get_filename_component(test_qt_bin "${test_qmake}" DIRECTORY)
     set(test_reports "${CMAKE_CURRENT_BINARY_DIR}/Testing")
     file(MAKE_DIRECTORY "${test_reports}")
+    find_program(WORKBENCH_NODE node)
+    if(WORKBENCH_NODE)
+        add_test(NAME workbench_release_readme COMMAND "${WORKBENCH_NODE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/release_readme.cjs")
+    endif()
     if(WORKBENCH_CSHARP)
-        find_program(WORKBENCH_NODE node)
         if(WORKBENCH_NODE)
             add_test(NAME workbench_project_menu COMMAND "${WORKBENCH_NODE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/project_menu.cjs" "${vsix_dir}/extension")
