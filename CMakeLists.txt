@@ -252,6 +252,12 @@ if(WORKBENCH_BUILD_TESTS)
         if(MSVC)
             target_compile_options(workbench_qml_tests PRIVATE /utf-8)
         endif()
+        set(qml_test_env "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic")
+        # Qt's offscreen plugin needs real glyph metrics for text fitting on Windows.
+        if(WIN32 AND NOT DEFINED ENV{QT_QPA_FONTDIR} AND IS_DIRECTORY "$ENV{SystemRoot}/Fonts")
+            file(TO_CMAKE_PATH "$ENV{SystemRoot}/Fonts" test_font_dir)
+            list(APPEND qml_test_env "QT_QPA_FONTDIR=${test_font_dir}")
+        endif()
         file(GLOB qml_test_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_*.qml")
         foreach(tfile IN LISTS qml_test_files)
             if(NOT WORKBENCH_CSHARP AND tfile MATCHES "/tst_(barcode_to_plc|extensions|extension_features|hooks|width_control|navigation|studio|studio_discovery|studio_transport|topics).qml$")
@@ -259,9 +265,9 @@ if(WORKBENCH_BUILD_TESTS)
             endif()
             get_filename_component(tname "${tfile}" NAME_WE)
             add_test(NAME "workbench_${tname}" COMMAND workbench_qml_tests -input "${tfile}" -platform offscreen
-                -o "${test_reports}/workbench_${tname}.junit.xml,junitxml")
+                -o "${test_reports}/workbench_${tname}.junit.xml,junitxml" -o -,txt)
             set_tests_properties("workbench_${tname}" PROPERTIES
-                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic"
+                ENVIRONMENT "${qml_test_env}"
                 ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${test_qt_bin}")
         endforeach()
     endif()
