@@ -9,11 +9,103 @@
 #include <QTcpSocket>
 #include <QtEndian>
 #include <array>
+#include "../src/remote/remoteaccess.h"
 
 class RemoteTests : public QObject
 {
     Q_OBJECT
 private slots:
+    void localAndRemoteSessions()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        QTcpServer reserve;
+        QVERIFY(reserve.listen(QHostAddress::LocalHost));
+        const int port=reserve.serverPort();
+        const QString primary=QString("http://127.0.0.1:%1/").arg(port);
+        reserve.close();
+        const auto file=folder.filePath("isolated.access.json");
+        RemoteAccess web(file);
+        QNetworkAccessManager client;
+        client.setProxy(QNetworkProxy::NoProxy);
+        int status=0;
+        auto call=[&](const QString &base,QString path="session",QJsonObject body={},QByteArray csrf={},bool forwarded=false){
+            QNetworkRequest req{QUrl(base+"api/"+path)};
+            req.setTransferTimeout(3000);
+            req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+            req.setRawHeader("X-Workbench-Client","session");
+            if(forwarded)req.setRawHeader("X-Forwarded-Proto","https");
+            if(!csrf.isEmpty())req.setRawHeader("X-Workbench-CSRF",csrf);
+            req.setHeader(QNetworkRequest::ContentTypeHeader,"application/json");
+            auto *reply=body.isEmpty()?client.get(req):client.post(req,QJsonDocument(body).toJson());
+            QSignalSpy done(reply,&QNetworkReply::finished);
+            if(!reply->isFinished())done.wait(4000);
+            status=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const auto result=QJsonDocument::fromJson(reply->readAll()).object();
+            reply->deleteLater();
+            return result;
+        };
+
+        QVERIFY(web.apply({{"enabled",true},{"port",port}},{}).isEmpty());
+        QCOMPARE(web.addresses(),QStringList{primary});
+        const auto direct=call(primary);
+        QCOMPARE(status,200);
+        QVERIFY(direct["localSession"].toBool());
+        const auto csrf=direct["csrf"].toString().toLatin1();
+        QVERIFY(!csrf.isEmpty());
+        call(primary,"settings",{{"section","password"}},csrf);
+        QCOMPARE(status,403);
+        call(primary,"session",{},{},true);
+        QCOMPARE(status,403);
+        QVERIFY(web.apply({{"bind","192.0.2.1"}},{}).contains("口令"));
+        QVERIFY(web.apply({{"proxyEnabled",true}},{}).contains("口令"));
+        QVERIFY(web.apply({{"tunnel",true}},{}).contains("口令"));
+        QVERIFY(web.apply({},"temporary-one").isEmpty());
+        QCOMPARE(call(primary)["csrf"].toString().toLatin1(),csrf);
+
+        // Both requests come from loopback. The configured backend must still require
+        // authentication for a raw TCP relay with no forwarded headers.
+        QVERIFY(web.apply({{"proxyEnabled",true},{"proxy","127.0.0.1"}},{}).isEmpty());
+        QVERIFY(web.isListening());
+        const QString local=web.addresses().first();
+        QVERIFY(local!=primary);
+        QVERIFY(QHostAddress(QUrl(local).host()).isLoopback());
+        const auto localInfo=call(local);
+        QVERIFY(localInfo["localSession"].toBool());
+        client.clearConnectionCache();
+        call(primary);
+        QCOMPARE(status,401);
+        call(primary,"login",{{"password","wrong"}});
+        QCOMPARE(status,401);
+        const auto remote=call(primary,"login",{{"password","temporary-one"}});
+        QCOMPARE(status,200);
+        QCOMPARE(remote["localSession"],QJsonValue(false));
+        QVERIFY(!remote["csrf"].toString().isEmpty());
+        QCOMPARE(call(primary)["csrf"],remote["csrf"]);
+        QCOMPARE(call(local)["csrf"],localInfo["csrf"]);
+        QVERIFY(!web.apply({{"clearPassword",true}},{}).isEmpty());
+        QVERIFY(web.apply({},"temporary-two").isEmpty());
+        call(primary);
+        QCOMPARE(status,401);
+        QCOMPARE(call(local)["csrf"],localInfo["csrf"]);
+
+        QVERIFY(web.apply({{"https",true},{"publicOrigin","https://example.test"}},{}).isEmpty());
+        QVERIFY(call(local)["localSession"].toBool());
+        call(primary);
+        QCOMPARE(status,307);
+        call(primary,"session",{},{},true);
+        QCOMPARE(status,401);
+        call(primary,"login",{{"password","temporary-two"}},{},true);
+        QCOMPARE(status,200);
+        QVERIFY(web.apply({{"proxyEnabled",false},{"https",false}},{}).isEmpty());
+        client.clearConnectionCache();
+        QCOMPARE(web.addresses(),QStringList{primary});
+        QVERIFY(call(primary)["localSession"].toBool());
+        QVERIFY(web.apply({{"clearPassword",true}},{}).isEmpty());
+        QVERIFY(!web.settings().value("hasPassword").toBool());
+        QVERIFY(call(primary)["localSession"].toBool());
+    }
+
     void serveWithIsolatedProject()
     {
         QTemporaryDir folder;

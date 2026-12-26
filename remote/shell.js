@@ -2,6 +2,7 @@
 
 const glyphs = {
   mes: "M3 4h18v13H3z M6 11h3l2-4 3 7 2-4h2 M12 17v3 M8 20h8",
+  state: "M2 12h5l3-8 4 16 3-8h5",
   lines: "M2 9h6v6H2z M16 3h6v6h-6z M16 15h6v6h-6z M8 12h4V6h4 M12 12v6h4",
   devices: "M3 4h18v6H3z M3 14h18v6H3z M6 7h1 M6 17h1 M15 7h3 M15 17h3",
   variables: "M3 5h10m4 0h4 M3 12h4m4 0h10 M3 19h10m4 0h4 M13 3h4v4h-4z M7 10h4v4H7z M13 17h4v4h-4z",
@@ -9,6 +10,21 @@ const glyphs = {
   log: "M5 2h9l5 5v15H5z M14 2v6h5 M8 12h8 M8 16h6",
   settings: "M9 5l1-3h4l1 3 3 1 3 5-2 2v2l1 2-3 3-3-1-2 3-3-1-1-2-3-1-2-4 2-3-1-3 3-3z M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
   alarm:"M12 3L2 20h20z M12 9v4 M12 16v.3",
+  chart:"M3 4v16h18 M8 16v-5 M13 16V5 M18 16V9",
+  add:"M12 5v14 M5 12h14",
+  edit:"M14 5l5 5 M4 15L16 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1z",
+  copy:"M9 8h12v13H9z M15 5V3H3v13h3",
+  trash:"M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7",
+  grip:"M9 5v.5 M15 5v.5 M9 12v.5 M15 12v.5 M9 19v.5 M15 19v.5",
+  check:"M4 12l5 5L20 6",
+  next:"M9 5l7 7-7 7",
+  start:"M6 4l13 8-13 8z",
+  stop:"M5 5h14v14H5z",
+  reset:"M3 4v6h6 M3 10a9 9 0 1 1 2 8",
+  listen:"M3 4h18v13H3z M3 8h18 M7 20h10 M12 17v3",
+  password:"M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3",
+  proxy:"M3 7h17l-4-4 M21 17H4l4 4",
+  tunnel:"M9 15l6-6 M13 6l2-2a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-5 0 M11 18l-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 5 0",
   search:"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6",
 };
 function icon(key) {
@@ -51,11 +67,23 @@ function showNav(open) {
   el("content").inert=open;
 }
 function setupShell(){
+  el("login").querySelector("h1").prepend(icon("password"));
   el("navToggle").onclick=()=>showNav(el("shade").hidden);
   el("shade").onclick=()=>showNav(false);
   window.matchMedia("(max-width: 820px)").addEventListener("change",()=>showNav(false));
   document.addEventListener("keydown",e=>{
-    if(e.key==="Escape" && !el("shade").hidden)showNav(false);
+    if(e.key==="Escape" && !el("shade").hidden){showNav(false);return}
+    if(e.isComposing || !state || !el("shade").hidden || D.open || el("alarms").open || el("searchLabel").hidden)return;
+    const searchBox=el("search");
+    if((e.ctrlKey||e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase()==="f"){
+      e.preventDefault();
+      searchBox.focus();
+      searchBox.select();
+    }else if(e.key==="Escape" && e.target===searchBox){
+      e.preventDefault();
+      if(searchBox.value){searchBox.value="";searchBox.dispatchEvent(new Event("input"))}
+      else searchBox.blur();
+    }
   });
   el("searchLabel").prepend(icon("search"));
   el("fullscreen").onclick=async()=>{
@@ -107,7 +135,10 @@ function updateShell(){
   const header=panel.querySelector(":scope > .toolbar");
   if(header)el("pageHead").replaceChildren(header);
   el("filters").hidden=el("searchLabel").hidden&&!el("tools").childElementCount;
-  el("search").placeholder=({devices:"搜索设备名称 / IP / 串口 / 协议",variables:"搜索变量名称 / 地址",log:"搜索正文 / 分类"})[page]||"";
+  el("filters").dataset.page=page;
+  el("search").placeholder=({devices:"搜索设备名称 / IP / 串口 / 协议",variables:"变量名 / 地址 / 设备",log:"搜索正文 / 分类"})[page]||"";
+  el("pageHint").textContent=!el("searchLabel").hidden?"Ctrl + F 搜索　·　Esc 清空关键词":
+    page==="mes" && panel.querySelector(".station-readings button")?"点击工站读数查看对应变量":"";
 }
 function deviceList(routes){
   const list=node("div",null,"route-list");
@@ -122,11 +153,15 @@ function deviceList(routes){
   list.append(node("h3","设备 · "+routes.length));
   for(const [id,name] of [["","全部设备"],...routes]){
     const d=devices.get(id), n=counts.get(id)||[0,0];
-    const b=button("",()=>{variableRoute=id;render()});
+    const b=button("",()=>{variableRoute=id;filterResults()});
     b.setAttribute("aria-current",String(variableRoute===id));
     if(id)b.append(node("i",null,"dot "+(online.has(id)?"run":"")));
     b.append(node("strong",name),node("small",String(id?n[0]:state.config.variables.length)));
-    b.append(node("small",id?(d?d.protocol+" · "+d.endpoint:"设备已移除"):state.config.variables.filter(v=>v.poll).length+" 条轮询"));
+    const detail=id?(d?d.protocol+" · "+d.endpoint:"设备已移除"):state.config.variables.filter(v=>v.poll).length+" 条轮询";
+    const caption=node("small",d?d.protocol:detail);
+    if(d)caption.append(node("span",d.endpoint,"mono"));
+    b.append(caption);
+    b.title=name+" · "+detail;
     list.append(b);
   }
   return list;

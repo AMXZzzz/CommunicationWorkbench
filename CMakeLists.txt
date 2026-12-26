@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.38 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.39 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -213,11 +213,16 @@ if(WORKBENCH_BUILD_TESTS)
     set_tests_properties(workbench_project PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${test_qt_bin}")
 
     # End-to-end HTTP tests run the packaged entry point with a temporary project and loopback only.
-    qt_add_executable(workbench_remote_tests tests/remote_tests.cpp)
-    target_link_libraries(workbench_remote_tests PRIVATE Qt6::Network Qt6::Test)
+    qt_add_executable(workbench_remote_tests tests/remote_tests.cpp src/remote/remoteaccess.cpp src/remote/remoteaccess.h)
+    target_link_libraries(workbench_remote_tests PRIVATE Qt6::Network Qt6::Test Qt6::Qml Qt6::HttpServer)
+    if(WIN32)
+        target_link_libraries(workbench_remote_tests PRIVATE iphlpapi)
+    endif()
     add_dependencies(workbench_remote_tests CommunicationWorkbench)
     target_compile_definitions(workbench_remote_tests PRIVATE WORKBENCH_TEST_APP="$<TARGET_FILE:CommunicationWorkbench>")
-    set_target_properties(workbench_remote_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>")
+    set_target_properties(workbench_remote_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>"
+        QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
     if(MSVC)
         target_compile_options(workbench_remote_tests PRIVATE /utf-8)
     endif()
@@ -262,7 +267,7 @@ endif()
 # ============================================================================
 if(WIN32)
     target_sources(CommunicationWorkbench PRIVATE src/platform/windowframe.cpp src/platform/windowframe.h assets/workbench.rc)
-    target_link_libraries(CommunicationWorkbench PRIVATE dwmapi comctl32)
+    target_link_libraries(CommunicationWorkbench PRIVATE dwmapi comctl32 iphlpapi)
     set_property(SOURCE assets/workbench.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/workbench.ico")
 
     get_target_property(qmake_path Qt6::qmake IMPORTED_LOCATION)

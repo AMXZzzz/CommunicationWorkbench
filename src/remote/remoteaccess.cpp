@@ -17,9 +17,15 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QTcpServer>
 #include <functional>
 #include <algorithm>
+#ifdef Q_OS_WIN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#endif
 
 using Response = QHttpServerResponse;
 using Code = Response::StatusCode;
@@ -28,9 +34,25 @@ namespace
 {
 QJsonObject defaults()
 {
-    return {{"enabled", false}, {"localOnly",false}, {"bind", "127.0.0.1"}, {"port", 64001},      {"prefix", ""},
+    return {{"enabled", false}, {"bind", "127.0.0.1"}, {"port", 64001},      {"prefix", ""},
             {"proxy", ""}, {"proxyEnabled",false}, {"https", false},      {"publicOrigin", ""}, {"tunnel", false},
             {"server", ""},     {"serverPort", 7000},  {"remotePort", 16401}};
+}
+bool hasRelay(const QJsonObject &o)
+{
+    return o["proxyEnabled"].toBool() || o["tunnel"].toBool();
+}
+bool remoteConfigured(const QJsonObject &o)
+{
+    return hasRelay(o) || !QHostAddress(o["bind"].toString()).isLoopback();
+}
+bool hasPassword(const QJsonObject &o)
+{
+    return o["hash"].toString().size()==64 && o["salt"].toString().size()==64;
+}
+bool wildcard(const QHostAddress &a)
+{
+    return a==QHostAddress::Any || a==QHostAddress::AnyIPv4 || a==QHostAddress::AnyIPv6;
 }
 QByteArray nonce()
 {
@@ -145,7 +167,45 @@ struct RemoteAccess::Listener
     {
     }
     RemoteHttpServer http;
-    QTcpServer *socket = nullptr; // adopted by the HTTP server on bind
+    // QAbstractHttpServer owns the sockets. Remember their original endpoints for rollback.
+    struct Endpoint {
+        QTcpServer *socket;
+        QHostAddress address;
+        quint16 port;
+    };
+    QList<Endpoint> endpoints;
+    QHostAddress localHost;
+    quint16 localPort = 0;
+
+    bool listen(const QHostAddress &address, quint16 port, QString &error)
+    {
+        auto socket=std::make_unique<QTcpServer>();
+        if(!socket->listen(address,port)){
+            error=socket->errorString();
+            return false;
+        }
+        if(!http.bind(socket.get())){
+            error="无法绑定 Web 服务";
+            return false;
+        }
+        endpoints.append(Endpoint{socket.get(),address,socket->serverPort()});
+        socket.release();
+        return true;
+    }
+    void close()
+    {
+        for(const auto &ep:endpoints)ep.socket->close();
+    }
+    bool reopen()
+    {
+        for(const auto &ep:endpoints){
+            if(!ep.socket->listen(ep.address,ep.port)){
+                close();
+                return false;
+            }
+        }
+        return true;
+    }
 };
 RemoteAccess::RemoteAccess(const QString &settingsFile, QObject *parent)
     : QObject(parent), m_file(settingsFile), m_status("未启用"), m_tunnelStatus("未启用"), m_options(defaults())
@@ -202,18 +262,68 @@ RemoteAccess::~RemoteAccess()
 QVariantMap RemoteAccess::settings() const
 {
     auto o = m_options;
-    o.insert("hasPassword", !o.value("hash").toString().isEmpty());
+    o.insert("hasPassword", hasPassword(o));
+    o.insert("remoteConfigured",remoteConfigured(o));
     o.insert("hasToken", !o.value("token").toString().isEmpty());
     o.remove("hash");
     o.remove("salt");
     o.remove("token");
     return o.toVariantMap();
 }
+QVariantList RemoteAccess::lanInterfaces() const
+{
+    // Enumerate locally even when listening only on loopback. No network probes.
+    QSet<int> gateways;
+#ifdef Q_OS_WIN
+    PMIB_IPFORWARD_TABLE2 routes = nullptr;
+    if (GetIpForwardTable2(AF_INET, &routes) == NO_ERROR)
+    {
+        for (ULONG i = 0; i < routes->NumEntries; ++i)
+        {
+            const auto &route = routes->Table[i];
+            if (route.DestinationPrefix.PrefixLength == 0 && route.NextHop.Ipv4.sin_addr.s_addr != 0)
+                gateways.insert(int(route.InterfaceIndex));
+        }
+        FreeMibTable(routes);
+    }
+#endif
+    QVariantList result;
+    const auto interfaces = QNetworkInterface::allInterfaces();
+    for (const auto &adapter : interfaces)
+    {
+        const auto flags = adapter.flags();
+        if (!flags.testFlag(QNetworkInterface::IsUp) || !flags.testFlag(QNetworkInterface::IsRunning)
+            || flags.testFlag(QNetworkInterface::IsLoopBack) || flags.testFlag(QNetworkInterface::IsPointToPoint)
+            || adapter.type() == QNetworkInterface::Virtual)
+            continue;
+        const auto entries = adapter.addressEntries();
+        for (const auto &entry : entries)
+        {
+            const auto ip = entry.ip();
+            if (ip.protocol() != QAbstractSocket::IPv4Protocol || !ip.isPrivateUse())
+                continue;
+            result.append(QVariantMap{{"name", adapter.humanReadableName()}, {"ip", ip.toString()},
+                                      {"wifi", adapter.type() == QNetworkInterface::Wifi},
+                                      {"gateway", gateways.contains(adapter.index())}});
+        }
+    }
+    return result;
+}
+
 QStringList RemoteAccess::addresses() const
 {
     QStringList list;
     if (!m_listener)
         return list;
+    const auto appendUrl = [&](const QHostAddress &address, quint16 port){
+        QUrl u;
+        u.setScheme("http");
+        u.setHost(address.toString());
+        u.setPort(port);
+        u.setPath(m_options["prefix"].toString()+"/");
+        list << u.toString();
+    };
+    appendUrl(m_listener->localHost,m_listener->localPort);
     if (m_options["https"].toBool())
     {
         QUrl origin(m_options["publicOrigin"].toString());
@@ -224,9 +334,10 @@ QStringList RemoteAccess::addresses() const
         }
         return list;
     }
-    const auto address = m_listener->socket->serverAddress();
+    const auto &primary=m_listener->endpoints.first();
+    const auto address=primary.address;
     QList<QHostAddress> addresses;
-    if (address == QHostAddress::Any || address == QHostAddress::AnyIPv4 || address == QHostAddress::AnyIPv6)
+    if (wildcard(address))
     {
         addresses = QNetworkInterface::allAddresses();
     }
@@ -234,15 +345,10 @@ QStringList RemoteAccess::addresses() const
         addresses = {address};
     for (const auto &a : addresses)
     {
-        if (a.isLinkLocal() || (address == QHostAddress::AnyIPv4 && a.protocol() != QAbstractSocket::IPv4Protocol) ||
+        if (a.isLoopback() || a.isLinkLocal() || (address == QHostAddress::AnyIPv4 && a.protocol() != QAbstractSocket::IPv4Protocol) ||
             (address == QHostAddress::AnyIPv6 && a.protocol() != QAbstractSocket::IPv6Protocol))
             continue;
-        QUrl u;
-        u.setScheme("http");
-        u.setHost(a.toString());
-        u.setPort(m_listener->socket->serverPort());
-        u.setPath(m_options["prefix"].toString() + "/");
-        list << u.toString();
+        appendUrl(a,primary.port);
     }
     list.removeDuplicates();
     return list;
@@ -267,11 +373,8 @@ QString RemoteAccess::validate(const QJsonObject &o) const
         (!origin.isValid() || origin.scheme() != "https" || origin.host().isEmpty() || !origin.userInfo().isEmpty() ||
          origin.hasQuery() || origin.hasFragment() || (!origin.path().isEmpty() && origin.path() != "/")))
         return "公网入口示例为 https://workshop.example.com";
-    const bool localOnly=o["localOnly"].toBool();
-    if(localOnly && (!QHostAddress(o["bind"].toString()).isLoopback()||o["proxyEnabled"].toBool()||o["https"].toBool()||o["tunnel"].toBool()))
-        return "本机免登录仅限回环地址，并需关闭反向代理和内网穿透";
-    if (o["enabled"].toBool() && !localOnly && (o["hash"].toString().size() != 64 || o["salt"].toString().size() != 64))
-        return "请先设置访问口令";
+    if (o["enabled"].toBool() && remoteConfigured(o) && !hasPassword(o))
+        return "远程访问需要口令，请先在「访问口令」中设置并保存";
     if (o["tunnel"].toBool() && (!portOk(o["serverPort"].toInt()) || !portOk(o["remotePort"].toInt()) ||
                                  o["server"].toString().trimmed().isEmpty()))
         return "请填写 frps 主机、端口和映射端口";
@@ -292,18 +395,24 @@ std::unique_ptr<RemoteAccess::Listener> RemoteAccess::makeListener(const QJsonOb
 #endif
     cfg.setKeepAliveTimeout(std::chrono::seconds(15));
     result->http.setConfiguration(cfg);
-    auto socket = std::make_unique<QTcpServer>();
-    if (!socket->listen(QHostAddress(o["bind"].toString()), quint16(o["port"].toInt())))
-    {
-        error = socket->errorString();
-        return {};
+    const QHostAddress address(o["bind"].toString());
+    const auto port=quint16(o["port"].toInt());
+    if(!result->listen(address,port,error))return {};
+    // A relay may connect from loopback without forwarding any HTTP headers.
+    // Its configured port must never grant a local session. Bind the direct URL separately.
+    const bool relay=hasRelay(o);
+    if(!relay && (address.isLoopback() || wildcard(address))){
+        result->localHost=address.isLoopback()?address:QHostAddress(
+            address==QHostAddress::AnyIPv6?QHostAddress::LocalHostIPv6:QHostAddress::LocalHost);
+        result->localPort=port;
+    }else{
+        result->localHost=QHostAddress::LocalHost;
+        if(!result->listen(result->localHost,relay?0:port,error)){
+            error="本机入口监听失败："+error;
+            return {};
+        }
+        result->localPort=result->endpoints.last().port;
     }
-    if (!result->http.bind(socket.get()))
-    {
-        error = "无法绑定 Web 服务";
-        return {};
-    }
-    result->socket = socket.release();
     return result;
 }
 void RemoteAccess::restore()
@@ -364,7 +473,7 @@ QString RemoteAccess::apply(const QVariantMap &options, const QString &password)
         o["proxyEnabled"]=!o["proxy"].toString().trimmed().isEmpty();
     if(options.contains("revision") && options.value("revision").toString()!=m_revision)return "访问设置已被其他用户修改，请重新核对";
     if(options.value("clearPassword").toBool()){
-        if(o["enabled"].toBool()&&!o["localOnly"].toBool())return "请先停止浏览器服务或切换至本机免登录";
+        if(o["enabled"].toBool() && remoteConfigured(o))return "远程访问已启用，请先停用远程入口或停止浏览器服务";
         o.remove("hash");o.remove("salt");
     }
     if(o==m_options && o["enabled"].toBool()==isListening())return {};
@@ -374,15 +483,30 @@ QString RemoteAccess::apply(const QVariantMap &options, const QString &password)
     if (o["enabled"].toBool() && o["tunnel"].toBool() &&
         !QFileInfo::exists(QCoreApplication::applicationDirPath() + "/frpc.exe"))
         return "请将 frpc.exe 放入程序目录";
-    const bool replace =
-        o["enabled"].toBool() && (!m_listener || o["bind"] != m_options["bind"] || o["port"] != m_options["port"]);
+    const bool replace = o["enabled"].toBool() && (!m_listener || o["bind"] != m_options["bind"] ||
+        o["port"] != m_options["port"] || hasRelay(o)!=hasRelay(m_options));
     std::unique_ptr<Listener> next;
-    const bool samePort = replace && m_listener && o["port"] == m_options["port"];
-    if (samePort)
-        m_listener->socket->close();
+    const bool overlap = replace && m_listener && (o["port"] == m_options["port"] ||
+                                                   o["port"].toInt()==m_listener->localPort);
+    if (overlap)
+        m_listener->close();
+    const auto retire = [this] {
+        // Keep the HTTP responder alive until the settings request has returned.
+        std::shared_ptr<Listener> former(std::move(m_listener));
+        former->close();
+        former->http.retire();
+        QTimer::singleShot(std::chrono::seconds(16),this,[former]{});
+    };
     const auto rollback = [&] {
-        if (samePort && !m_listener->socket->isListening())
-            m_listener->socket->listen(QHostAddress(m_options["bind"].toString()), quint16(m_options["port"].toInt()));
+        if (overlap && !m_listener->reopen()){
+            retire();
+            stopTunnel();
+            m_timer.stop();
+            for(const auto &key:m_sessions.keys())endSession(key);
+            m_status="原监听地址恢复失败，请检查端口后重新保存";
+            error+="。"+m_status;
+            emit changed();
+        }
     };
     if (replace)
     {
@@ -400,19 +524,16 @@ QString RemoteAccess::apply(const QVariantMap &options, const QString &password)
         rollback();
         return error;
     }
-    const char *securityKeys[]={"enabled","localOnly","bind","port","prefix","proxy","proxyEnabled","https","publicOrigin","hash","salt"};
+    const char *securityKeys[]={"enabled","bind","port","prefix","proxy","proxyEnabled","https","publicOrigin","tunnel"};
     const bool revoke=std::any_of(std::begin(securityKeys),std::end(securityKeys),[&](auto k){return m_options[k]!=o[k];});
-    if(revoke)for(const auto &key:m_sessions.keys())endSession(key);
+    const bool passwordChanged=m_options["hash"]!=o["hash"] || m_options["salt"]!=o["salt"];
+    if(revoke || passwordChanged)
+        for(const auto &key:m_sessions.keys())
+            if(revoke || !m_sessions.value(key).local)endSession(key);
     stopTunnel();
     m_options = o;
     m_revision=QString::fromLatin1(nonce());
-    // The settings request still needs its HTTP responder after changing or disabling this listener.
-    if(m_listener&&(replace||!o["enabled"].toBool())){
-        std::shared_ptr<Listener> former(std::move(m_listener));
-        former->socket->close();
-        former->http.retire();
-        QTimer::singleShot(std::chrono::seconds(16),this,[former]{});
-    }
+    if(m_listener && (replace || !o["enabled"].toBool()))retire();
     if (replace)
         m_listener = std::move(next);
     m_attempts.clear();
@@ -458,13 +579,15 @@ void RemoteAccess::expire()
             ++it;
     }
 }
-QJsonObject RemoteAccess::overview() const
+QJsonObject RemoteAccess::overview(bool local) const
 {
     auto result=QJsonObject::fromVariantMap(settings());
     result["revision"]=m_revision;
     result["status"]=m_status;
     result["tunnelStatus"]=m_tunnelStatus;
-    result["addresses"]=QJsonArray::fromStringList(addresses());
+    auto urls=addresses();
+    if(!local && !urls.isEmpty())urls.removeFirst(); // The direct URL only works on the host.
+    result["addresses"]=QJsonArray::fromStringList(urls);
     result["frpcInstalled"]=QFileInfo::exists(QCoreApplication::applicationDirPath()+"/frpc.exe");
     result["qtVersion"]=QString::fromLatin1(qVersion());
     return result;
@@ -482,8 +605,12 @@ Response RemoteAccess::handle(const QHttpServerRequest &r)
         return json("请求地址过长", Code::UriTooLong);
     if (r.body().size() > 4 * 1024 * 1024)
         return json("请求体超过限制", Code::PayloadTooLarge);
-    const bool localOnly=m_options["localOnly"].toBool();
-    if(localOnly&&!localDirectRequest(r,m_options["port"].toInt()))return json("仅允许从本机地址直接访问",Code::Forbidden);
+    if(!m_listener)return json("浏览器服务已关闭",Code::Forbidden);
+    const bool local=r.localPort()==m_listener->localPort && r.localAddress().isLoopback();
+    if(local && !localDirectRequest(r,m_listener->localPort))
+        return json("请从本机地址直接访问",Code::Forbidden);
+    if(!local && (!remoteConfigured(m_options) || !hasPassword(m_options)))
+        return json("未启用远程访问",Code::Forbidden);
     const auto prefix = m_options["prefix"].toString();
     QString path = r.url().path();
     if (!prefix.isEmpty() && path == prefix)
@@ -492,7 +619,7 @@ Response RemoteAccess::handle(const QHttpServerRequest &r)
         return Response(Code::NotFound);
     path = path.mid(prefix.size());
     const bool secure=forwardedSecure(r);
-    if (m_options["https"].toBool() && !secure)
+    if (!local && m_options["https"].toBool() && !secure)
     {
         QUrl url(m_options["publicOrigin"].toString());
         if (url.isEmpty() || r.method() != Method::Get)
@@ -549,26 +676,29 @@ Response RemoteAccess::handle(const QHttpServerRequest &r)
     }
     const auto now = QDateTime::currentMSecsSinceEpoch();
     const auto cookieTail = "; HttpOnly; SameSite=Strict; Path=" + (prefix + "/").toUtf8() + (secure ? "; Secure" : "");
+    const QByteArray cookieName=local?"wb_local_"+QByteArray::number(r.localPort())+"=":QByteArray("wb_session=");
     QByteArray key;
     for (auto part : r.value("cookie").split(';'))
     {
         part = part.trimmed();
-        if (part.startsWith("wb_session="))
+        if (part.startsWith(cookieName))
         {
-            key = part.mid(11);
+            key = part.mid(cookieName.size());
             break;
         }
     }
-    const bool openingLocal=localOnly && path=="/api/session" && r.method()==Method::Get &&
+    // A session remains limited to its original trust boundary on every API request.
+    if(m_sessions.contains(key) && m_sessions.value(key).local!=local)key.clear();
+    const bool openingLocal=local && path=="/api/session" && r.method()==Method::Get &&
         r.value("x-workbench-client")=="session" && (!m_sessions.contains(key)||m_sessions.value(key).expires<=now);
     if ((path == "/api/login" && post) || openingLocal)
     {
         expire();
         const auto peer = r.remoteAddress();
-        if (m_attempts.value(peer).count >= 8)
+        if(!openingLocal && local)return json("本机浏览器可直接打开工作台",Code::Forbidden);
+        if (!openingLocal && m_attempts.value(peer).count >= 8)
             return json("连续登录失败，请稍后重试", Code::TooManyRequests);
         const auto password = body["password"].toString();
-        if(!openingLocal && localOnly)return json("本机免登录模式可直接打开工作台",Code::Forbidden);
         if (!openingLocal && (password.isEmpty() || password.size() > 4096 ||
             !equal(verifier(password, m_options["salt"].toString().toLatin1()),
                    m_options["hash"].toString().toLatin1())))
@@ -578,13 +708,13 @@ Response RemoteAccess::handle(const QHttpServerRequest &r)
             failed.expires = now + 60000;
             return json("口令不正确", Code::Unauthorized);
         }
-        m_attempts.remove(peer);
+        if(!openingLocal)m_attempts.remove(peer);
         endSession(key);
         key = nonce();
         const auto csrf = nonce();
-        m_sessions.insert(key, {csrf, now + 8LL * 3600000});
-        return withHeader(Response(QJsonObject{{"csrf", QString::fromLatin1(csrf)},{"localOnly",localOnly}}), "Set-Cookie",
-                          "wb_session=" + key + cookieTail);
+        m_sessions.insert(key, {csrf, now + 8LL * 3600000,local});
+        return withHeader(Response(QJsonObject{{"csrf", QString::fromLatin1(csrf)},{"localSession",local}}), "Set-Cookie",
+                          cookieName + key + cookieTail);
     }
     auto session = m_sessions.find(key);
     if (session == m_sessions.end() || session->expires <= now)
@@ -595,14 +725,14 @@ Response RemoteAccess::handle(const QHttpServerRequest &r)
     if (post && !equal(session->csrf, r.value("x-workbench-csrf")))
         return json("会话校验失败，请刷新", Code::Forbidden);
     if (path == "/api/session" && !post && r.method() == Method::Get)
-        return Response(QJsonObject{{"csrf", QString::fromLatin1(session->csrf)},{"localOnly",localOnly}});
+        return Response(QJsonObject{{"csrf", QString::fromLatin1(session->csrf)},{"localSession",local}});
     if (path == "/api/logout" && post)
     {
         endSession(key);
-        return withHeader(Response(QJsonObject{{"ok", true}}), "Set-Cookie", "wb_session=; Max-Age=0" + cookieTail);
+        return withHeader(Response(QJsonObject{{"ok", true}}), "Set-Cookie", cookieName+"; Max-Age=0" + cookieTail);
     }
     if(path=="/api/settings" && post){
-        if(localOnly||body["values"].toObject().contains("localOnly"))return json("请在 Qt 工作台桌面管理本机免登录模式",Code::Forbidden);
+        if(local)return json("本机免登录时，请在 Qt 工作台桌面管理访问设置",Code::Forbidden);
         if(body["revision"].toString()!=m_revision)return json("访问设置已被修改，请重新打开后核对",Code::Conflict);
         QVariantMap changes;
         const QString section=body["section"].toString();
@@ -616,7 +746,7 @@ Response RemoteAccess::handle(const QHttpServerRequest &r)
         if(section=="password" && fields["password"].toString().isEmpty())return json("请输入新口令",Code::BadRequest);
         const auto error=apply(changes,section=="password"?fields["password"].toString():QString{});
         if(!error.isEmpty())return json(error,Code::Conflict);
-        return Response(QJsonObject{{"settings",overview()},{"relogin",!m_sessions.contains(key)}});
+        return Response(QJsonObject{{"settings",overview(local)},{"relogin",!m_sessions.contains(key)}});
     }
     if ((path == "/api/state" && r.method() == Method::Get) || (path == "/api/action" && post))
     {
@@ -629,7 +759,7 @@ Response RemoteAccess::handle(const QHttpServerRequest &r)
         }
         auto result = invoke(post ? "action" : "state", body);
         if (!post && r.query().queryItemValue("settings") == "1")
-            result["access"] = overview();
+            result["access"] = overview(local);
         if (!post && !result.contains("error")) {
             // Compare section versions before marshaling large point tables and logs.
             if (result.value("unchanged").toBool())
@@ -667,8 +797,8 @@ void RemoteAccess::startTunnel()
         emit changed();
         return;
     }
-    const auto port = m_listener->socket->serverPort();
-    const auto bind = m_listener->socket->serverAddress();
+    const auto port = m_listener->endpoints.first().port;
+    const auto bind = m_listener->endpoints.first().address;
     const auto local = bind == QHostAddress::AnyIPv6                                  ? QStringLiteral("::1")
                        : (bind == QHostAddress::Any || bind == QHostAddress::AnyIPv4) ? QStringLiteral("127.0.0.1")
                                                                                       : bind.toString();

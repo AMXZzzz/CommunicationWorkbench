@@ -1,0 +1,484 @@
+// Run with Node and Playwright. Optional arguments: screenshot directory, --capture (baseline).
+// Every request, including session and telemetry, is intercepted. No workstation or PLC needed.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const {chromium} = require("playwright");
+
+function fixture() {
+  const devices = ["雷赛 SC2", "汇川 AM600"].map((name, i) => ({
+    id: "d"+i, name, protocol: "modbus-tcp", endpoint: "127.0.0.1:"+(15501+i), station: 1, order: "CDAB"
+  }));
+  const points = [
+    ["设备状态","400001","Int16","2"], ["当前宽度","432483","Int32","156.8","mm"],
+    ["目标宽度","432481","Int32","160.0","mm",true], ["调宽状态","432485","Int32","2"],
+    ["自动启动","400031.0","Bool","ON","",true], ["停止","400031.2","Bool","OFF","",true],
+    ["复位","400031.3","Bool","OFF","",true], ["调宽完成字","432488","UInt16","0"],
+    ...Array.from({length:14}, (_,i)=>["工位计数 "+(i+1),String(400201+i),"UInt16",String(120+i)])
+  ];
+  const variables = [], readings = [], stations = [], kpis = [], live = {};
+  for (const d of devices) {
+    const key = i=>d.id+"-"+i;
+    points.forEach(([name,address,kind,value,unit="",rw],i)=>{
+      variables.push({name,address,kind,unit,key:key(i),deviceId:d.id,access:rw?"RW":"RO",
+        byteLength:kind==="Bool"?1:kind==="Int32"?4:2,poll:true,period:i<4?200:2000});
+      if (i===1 && d.id==="d1") value="151.6";
+      readings.push({key:key(i),deviceId:d.id,value,lastReadValue:value,lastReadAt:Date.now(),age:i<4?"0.1s":"1.2s"});
+    });
+    for(const i of [1,2,3,0]) kpis.push({id:key(i),deviceId:d.id,source:"variable",
+      name:points[i][0],unit:points[i][4]||"",variableKey:key(i)});
+    stations.push({id:d.id,name:d.name,deviceId:d.id,bindings:{state:key(0),start:key(4),stop:key(5),reset:key(6)},
+      paramBindings:{width:key(2)},rules:[]});
+    live[d.id]={name:d.name,state:"run",mode:"自动",commandHints:{}};
+  }
+  const lines=[{id:"line",name:"调宽联测线",stations,kpis,params:[{id:"width",name:"宽度",unit:"mm"}],
+    solos:[],rules:[],mapping:["2","0","3"]}];
+  const templates=[{id:"t",name:"调宽控制",includes:[],points:points.slice(0,7).map(([name,addr,kind,,,rw])=>
+    [name,kind,kind==="Bool"?1:kind==="Int32"?4:2,rw?"读写":"只读","",addr])}];
+  const logs=Array.from({length:120},(_,i)=>["2026-12-25 10:15:"+String(i%60).padStart(2,"0")+".025",
+    i%9?"INF":"WRN", i%9?"变量采集":"通讯诊断",i%9?devices[i%2].name+" · "+points[i%7][0]+" 读取成功":"等待上次请求返回，暂缓本轮采集"]);
+  return {revision:1,config:{devices,variables,lines,templates},devices:devices.map(d=>({id:d.id,online:true,status:"在线"})),
+    protocols:["modbus-tcp"],readings,receipts:[],logs,logSequence:logs.length,
+    access:{qtVersion:"6",status:"已启动",bind:"127.0.0.1",port:8000,addresses:[],hasPassword:false,remoteConfigured:false},
+    mes:{activeAlarms:[],history:[],holds:[],pendingGroups:0,
+      overview:{live:true,latest:new Date().setHours(10,15,36),period:200,stations:2,solos:0,running:2,offline:0},
+      lines:{line:{stations:live,state:"run",badge:"运行",commandHints:{}}},
+      lastOutcome:{title:"宽度 = 160.0 mm · 调宽联测线",success:2,total:2,details:[]}}};
+}
+
+async function run(browser) {
+  const dir = process.argv[2], capture = process.argv.includes("--capture");
+  if (dir) fs.mkdirSync(dir,{recursive:true});
+  const page = await browser.newPage({reducedMotion:"reduce",locale:"zh-CN",serviceWorkers:"block"});
+  page.setDefaultTimeout(4000);
+  const snapshot=fixture(), errors=[], actions=[];
+  let delta,version=1;
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.route("**/*",route=>{
+    const url=new URL(route.request().url()), file=url.pathname.slice(1)||"index.html";
+    if(file==="api/session")return route.fulfill({json:{csrf:"mock",localSession:true}});
+    if(file==="api/state"){
+      const partial=route.request().headers()["if-none-match"];
+      if(partial && !delta)return route.fulfill({status:304});
+      const data=partial?{revision:snapshot.revision,partial:true,...delta}:snapshot;
+      delta=null;
+      return route.fulfill({json:data,headers:{etag:'"'+version+'"'}});
+    }
+    if(file.startsWith("api/"))actions.push(file);
+    if(!/^(wallpapers\/)?[\w.-]+\.(css|js|html|png|jpg|svg)$/.test(file))return route.abort();
+    return route.fulfill({path:path.join(__dirname,"../remote",file)});
+  });
+  await page.goto("http://workbench.test/");
+  await page.locator(".station").first().waitFor();
+  async function go(id) {
+    await page.evaluate(id=>navigatePage(id,false),id);
+    await page.locator('#panel[data-page="'+id+'"]').waitFor();
+    await page.evaluate(()=>document.fonts.ready);
+  }
+  async function push(changes){
+    Object.assign(snapshot,changes);
+    delta=changes;
+    version++;
+    await page.evaluate(async()=>{
+      while(pendingRefresh)await pendingRefresh;
+      await refresh();
+    });
+    assert.equal(delta,null);
+  }
+  for (const width of [3624,1920,1660,1659,1440,1280,1255,1024,821,820,600,390,360,320]) {
+    await page.setViewportSize({width,height:width===390?844:width===1440?866:720});
+    for(const id of ["mes","variables","devices","log","lines","templates","settings"]) {
+      await go(id);
+      if(id==="settings" && !capture){
+        assert.equal(await page.locator("#logout").isVisible(),false);
+        assert.equal(await page.getByRole("button",{name:"配置访问口令"}).count(),0);
+        assert.ok((await page.locator("#content").innerText()).includes("本机免登录"));
+      }
+      if(dir && [1440,390].includes(width))await page.screenshot({path:path.join(dir,id+"-"+width+".png")});
+      if (!capture) await checkLayout(page,id,width);
+    }
+  }
+  if (!capture) {
+    await interactions(page,snapshot,go,push);
+    await loading(page,snapshot,go,push);
+    await productionLines(page,go,push);
+    await wideWorkspace(page,go,push);
+    await page.evaluate(()=>auth(false));
+    for (const [width,height] of [[1440,864],[390,844],[320,640],[690,350]]){
+      await page.setViewportSize({width,height});
+      await checkLayout(page,"login",width);
+      assert.ok(await page.locator("#password").isVisible());
+      const submit=await page.locator("#login button").boundingBox();
+      assert.ok(submit.y+submit.height<=height);
+      if(dir && [1440,390].includes(width))await page.screenshot({path:path.join(dir,"login-"+width+".png")});
+    }
+  }
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(actions,[]);
+  assert.equal(await page.locator("#notice").innerText(),"");
+  console.log("Browser layout checks passed");
+}
+
+async function checkLayout(page,id,width) {
+  const issues=await page.evaluate(()=>{
+    const problems=[];
+    // The flow arrows extend outside each card. Check the content and its containing panel.
+    const surfaces=["body","body>header","#pageHead","#filters","#tools","#panel",".table-body",
+      ".device-grid",".device-card",".device-card>.actions",".point-detail",".variable-table td .actions",
+      ".variable-table",".registers",".log-viewport",".topology",".station-top",".station-link",
+      ".line-section",".metric-owner",".line-header",".point-bindings",".engine-overview",
+      ".station-title",".station-readings",".station-head",".station .commands",".station-face",".flow-heading",".line-general",
+      "#dialog[open]",".line-editor",".command-settings"];
+    for(const node of document.querySelectorAll(surfaces.join(","))){
+      if(node.clientWidth && node.scrollWidth>node.clientWidth+1)
+        problems.push([node.id||node.className||node.tagName,node.scrollWidth,node.clientWidth]);
+    }
+    for(const card of document.querySelectorAll(".device-grid>*")){
+      if(innerWidth>560 && card.offsetWidth>308)problems.push(["device width",card.offsetWidth]);
+    }
+    // A child can spill into the next table column even if the table as a whole fits.
+    for(const controls of document.querySelectorAll(".variable-table td .actions,.device-card>.actions")){
+      const cell=(controls.closest("td")||controls).getBoundingClientRect();
+      let prev;
+      for(const n of controls.children){
+        const r=n.getBoundingClientRect();
+        if(!r.width)continue;
+        if(r.left<cell.left-1 || r.right>cell.right+1 || (prev && prev.bottom>r.top && prev.right>r.left+1))
+          problems.push(["controls overlap",n.textContent,r.left,r.right]);
+        prev=r;
+      }
+    }
+    for(const card of document.querySelectorAll(".station")){
+      const config=card.classList.contains("config-station");
+      const bounds=card.getBoundingClientRect();
+      if(bounds.width>(config?274:318)+1)problems.push(["card width",bounds.width]);
+      const controls=card.querySelector(config?".point-bindings":".commands");
+      const rect=controls.getBoundingClientRect();
+      if(rect.bottom>bounds.bottom || controls.scrollHeight>controls.clientHeight+1)problems.push(["card controls",rect.bottom,bounds.bottom]);
+      if(config && new Set([...controls.children].map(b=>b.offsetTop)).size!==1)problems.push(["binding wrapped"]);
+      if(!config){
+        const rows=card.querySelectorAll(".station-readings>*");
+        if(new Set([...rows].map(row=>row.offsetTop)).size!==rows.length)problems.push(["readings must be one per row"]);
+      }
+    }
+    for(const b of document.querySelectorAll("#pageHead button,#filters :is(select,input,button),.variable-table button,.line-param>button,.line-header button")){
+      const rect=b.getBoundingClientRect();
+      if(rect.width && (rect.left< -1 || rect.right>innerWidth+1))problems.push([b.textContent,rect.left,rect.right]);
+    }
+    return problems;
+  });
+  assert.deepEqual(issues,[],id+" at "+width+"px "+JSON.stringify(issues));
+}
+
+async function wideWorkspace(page,go,push) {
+  const data=fixture();
+  const serial=data.config.devices[1];
+  Object.assign(serial,{protocol:"modbus-rtu",endpoint:"COM26 · 115200-8-N-1 · RS485",station:0});
+  data.devices[1]={id:serial.id,online:false,status:"重连中",error:"连接超时，请检查串口及通信参数。"};
+  data.config.variables[1].period=3600000;
+  Object.assign(data.readings[1],{age:"123.4s",stale:true});
+  await push({...data,revision:6});
+  await page.setViewportSize({width:3624,height:850});
+  await go("devices");
+  const cards=page.locator(".device-card");
+  assert.equal(await cards.count(),2);
+  assert.equal(await cards.last().locator("dd").nth(2).innerText(),"0");
+  assert.equal(await cards.last().locator("dd").nth(1).getAttribute("title"),serial.endpoint);
+  await checkLayout(page,"serial device",3624);
+  await cards.first().getByRole("button",{name:"变量",exact:true}).click();
+  const rows=page.locator(".variable-table tr:has(td)");
+  assert.equal(await rows.count(),22);
+  const routes=page.locator(".route-list button");
+  await routes.first().click();
+  assert.equal(await rows.count(),44);
+  const detail=page.locator(".point-detail");
+  for(const width of [3624,1660,1659,1280,390]){
+    await page.setViewportSize({width,height:750});
+    assert.equal(await detail.isVisible(),width>=1660);
+    if(width===3624)assert.ok((await page.locator(".variable-table").boundingBox()).width<=1200);
+    await checkLayout(page,"long polling interval",width);
+  }
+  await page.setViewportSize({width:1920,height:750});
+  await rows.nth(1).locator(".point-source").click();
+  assert.match(await detail.innerText(),/当前宽度/);
+  assert.equal(await detail.locator(".point-current").getAttribute("data-tone"),"stop");
+  await page.locator(".variable-table tr[aria-current=true]").press("ArrowDown");
+  assert.equal(await detail.locator("h2").innerText(),"目标宽度");
+  assert.match(await detail.innerText(),/432481/);
+  const input=page.locator("#write-d0-2");
+  await input.fill("149.3");
+  Object.assign(data.readings[2],{value:"152.0",updated:"10:31:02"});
+  await push({readings:data.readings});
+  assert.equal(await detail.locator(".point-current strong").innerText(),"152.0 mm");
+  assert.match(await detail.innerText(),/10:31:02/);
+  assert.equal(await input.inputValue(),"149.3");
+  assert.ok(await input.evaluate(n=>n===document.activeElement));
+  await routes.last().click();
+  assert.equal(await rows.count(),22);
+  assert.equal(await detail.locator("h2").innerText(),"设备状态");
+  assert.equal(await detail.locator(".point-current").getAttribute("data-tone"),"offline");
+  assert.ok((await detail.textContent()).includes(serial.endpoint));
+  assert.ok(await page.locator("#write-d1-2 + button").isDisabled());
+  await page.locator("#search").fill("不存在的变量");
+  await page.getByText(/没有匹配的变量/).waitFor();
+  assert.equal(await detail.count(),0);
+}
+
+async function productionLines(page,go,push) {
+  const data=fixture();
+  await push({...data,revision:4});
+  await go("lines");
+  await page.selectOption("#themePicker","sky-mirror-train");
+  await page.evaluate(()=>setWallpaperOptions(0,false));
+  const stations=page.locator(".config-station");
+  const groups=page.locator(".metric-groups section");
+  const general=page.locator(".line-general");
+  assert.match(await general.textContent(),/线主控.*1 个可下发参数/);
+  assert.equal(await stations.count(),2);
+  assert.deepEqual(await groups.locator("h4 span").allTextContents(),["雷赛 SC2","汇川 AM600"]);
+  for(const group of await groups.all())
+    assert.deepEqual(await group.locator(".metric-row .mono").allTextContents(),["432483","432481","432485","400001"]);
+  assert.deepEqual(await stations.last().locator(".bound b").allTextContents(),["400001","400031.0","400031.2","400031.3"]);
+  for(const width of [3657,1920,1366,1024,820,390,320]) {
+    await page.setViewportSize({width,height:width<500?844:820});
+    await checkLayout(page,"line dashboard",width);
+    assert.equal(await page.locator(".line-index").isVisible(),width>1180);
+    const cards=await stations.evaluateAll(ns=>ns.map(n=>n.getBoundingClientRect().toJSON()));
+    if(width>=820){
+      assert.equal(cards[0].y,cards[1].y);
+      assert.equal(cards[0].width,274);
+      assert.equal(cards[0].height,158);
+      assert.equal(cards[1].x-cards[0].x,304);
+      assert.equal((await groups.first().boundingBox()).y,(await groups.last().boundingBox()).y);
+      const [metrics,rules]=await Promise.all(["kpis","rules"].map(c=>page.locator(".line-section."+c).boundingBox()));
+      assert.ok(rules.height < metrics.height*.6,"empty rules must not stretch to the height of all KPIs");
+    }else{
+      assert.ok(cards[0].y+cards[0].height<cards[1].y);
+      assert.equal(await page.locator(".topology .flow-strip").evaluate(n=>n.scrollWidth-n.clientWidth),0);
+    }
+    if(width===1366||width===320){
+      await general.click();
+      assert.equal(await page.locator("#dialog[open]").getByLabel("产线名称").inputValue(),data.config.lines[0].name);
+      await page.keyboard.press("Escape");
+      await stations.last().click();
+      const row=page.locator('#dialog[open] [data-item="d1"] .editor-heading');
+      await row.waitFor();
+      await page.waitForFunction(()=>{
+        const pos=document.querySelector('[data-item="d1"] .editor-heading').getBoundingClientRect();
+        return pos.top>=document.querySelector(".line-tabs").getBoundingClientRect().bottom && pos.bottom<document.querySelector("#dialog footer").getBoundingClientRect().top;
+      });
+      await checkLayout(page,"station editor",width);
+      await page.keyboard.press("Escape");
+      for(const role of ["state","start","stop","reset"]){
+        const control=stations.last().locator('button[data-role="'+role+'"]');
+        await control.hover();
+        assert.ok(await control.locator("b").isVisible());
+        await control.click();
+        const select=page.locator('#dialog[open] [data-item="d1"] .binding-editor[data-role="'+role+'"] select').first();
+        await select.waitFor();
+        await page.waitForFunction(()=>document.activeElement.closest(".binding-editor"));
+        assert.equal(await select.evaluate(n=>n===document.activeElement),true);
+        assert.equal(await select.inputValue(),data.config.lines[0].stations[1].bindings[role]);
+        await page.keyboard.press("Escape");
+      }
+    }
+  }
+  const line=data.config.lines[0];
+  const extra={...line,id:"extra",name:"扩展产线",params:[],kpis:[{name:"节拍",source:"constant",constant:0}],
+    stations:Array.from({length:6},(_,i)=>({id:"st-"+i,name:"工站 "+i,deviceId:"d0",bindings:{state:"missing"}}))};
+  data.config.lines.push(extra);
+  await push({revision:5,config:data.config});
+  await page.setViewportSize({width:1280,height:830});
+  await page.locator(".line-index button").last().click();
+  assert.equal(await stations.count(),6);
+  assert.equal(await stations.first().locator(".invalid b").innerText(),"已失效");
+  assert.equal(await stations.first().locator(".optional").count(),3);
+  assert.equal(await groups.locator(".metric-row .mono").innerText(),"0");
+  await page.getByRole("button",{name:"下一工站"}).click();
+  assert.ok(await page.locator(".topology .flow-strip").evaluate(n=>n.scrollLeft>0));
+  await go("mes");
+  const six=page.locator('.flow-strip[data-line="extra"] .station');
+  assert.equal(await six.count(),6);
+  assert.ok((await six.first().boundingBox()).width<=266);
+  await page.setViewportSize({width:3624,height:920});
+  assert.equal((await six.first().boundingBox()).width,266);
+  assert.equal((await page.locator('.flow-strip[data-line="line"] .station').first().boundingBox()).width,318);
+  await go("lines");
+  await page.setViewportSize({width:390,height:820});
+  await checkLayout(page,"multiple lines",390);
+  await page.locator(".line-index button").first().click();
+  assert.equal(await stations.count(),2);
+  await go("mes");
+  for (const width of [390,820,1024,1440]) {
+    await page.setViewportSize({width,height:820});
+    const input=page.locator(".line-param input").first();
+    const first=(await input.boundingBox()).y;
+    data.mes.lines.line.guide={page:"lines",message:"检查产线的点位绑定"};
+    await push({mes:data.mes});
+    assert.equal((await input.boundingBox()).y,first,"guide appeared at "+width);
+    delete data.mes.lines.line.guide;
+    await push({mes:data.mes});
+    assert.equal((await input.boundingBox()).y,first,"guide cleared at "+width);
+  }
+}
+
+async function interactions(page,snapshot,go,push) {
+  const click=name=>page.getByRole("button",{name,exact:true}).click();
+  const input=page.locator(".line-param input").first();
+  const y=()=>input.evaluate(n=>n.getBoundingClientRect().y);
+  const scroll=()=>page.locator(".flow-strip").first().evaluate(n=>[n.scrollLeft,document.querySelector("#panel").scrollTop]);
+  await page.setViewportSize({width:390,height:720});
+  await go("mes");
+  await input.fill("168.5");
+  const initialY=await y();
+  await input.evaluate(n=>{n.setSelectionRange(1,3);window.draft=n});
+  const readings=snapshot.readings;
+  readings[1].lastReadValue=readings[1].value="158.1";
+  await push({readings});
+  assert.equal(await page.evaluate(()=>document.activeElement===draft && draft.selectionStart===1 && draft.selectionEnd===3),true);
+  const value=page.locator(".station-readings strong").first();
+  assert.equal(await value.textContent(),"158.1");
+  await click("冻结读数");
+  readings[1].lastReadValue=readings[1].value="159.9";
+  snapshot.mes.lastOutcome=null;
+  await push({readings,mes:snapshot.mes});
+  assert.equal(await value.textContent(),"158.1");
+  assert.equal(await y(),initialY);
+  await click("恢复实时显示");
+  assert.equal(await y(),initialY);
+  assert.equal(await value.textContent(),"159.9");
+  await click("下一工站");
+  await page.locator("#panel").evaluate(n=>n.scrollTop=95);
+  const position=await scroll();
+  assert.ok(position[0]>250 && position[1]>0);
+  await page.locator(".station").nth(1).locator(".station-readings button").first().click();
+  const selected=page.locator("tr:has(.inspected-variable)");
+  assert.match(await selected.innerText(),/AM600/);
+  assert.match(await selected.innerText(),/432483/);
+  await checkLayout(page,"inspected variable",390);
+  await click("返回 MES 监控");
+  assert.deepEqual(await scroll(),position);
+  assert.equal(await input.inputValue(),"168.5");
+  await page.locator(".line-param button").click();
+  assert.match(await page.locator("#dialog[open]").innerText(),/运行中.*雷赛 SC2.*汇川 AM600/);
+  await click("取消");
+  await click("上一工站");
+  assert.equal((await scroll())[0],0);
+  const line=snapshot.config.lines[0];
+  line.params.push(...["二轨宽度","皮带速度","等待时间","计数"].map((name,i)=>({name,id:"p"+i})));
+  await push({revision:2,config:snapshot.config});
+  assert.equal(await page.locator(".line-param").count(),5);
+  for(const width of [320,390,1024,1440]){
+    await page.setViewportSize({width,height:810});
+    await checkLayout(page,"five parameters",width);
+    const boxes=await page.locator(".line-param input").evaluateAll(els=>els.map(n=>n.getBoundingClientRect().toJSON()));
+    assert.ok(boxes.every(b=>b.width<=161 && b.width>=80));
+    assert.equal(boxes[0].y===boxes[1].y,width>=1024);
+  }
+  await go("variables");
+  await page.locator(".route-list button").first().click();
+  await page.keyboard.press("Control+f");
+  assert.equal(await page.evaluate(()=>document.activeElement.id),"search");
+  await page.keyboard.type("AM600");
+  assert.equal(await page.locator(".variable-table td:first-child").count(),22);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".variable-table td:first-child").count(),44);
+  const write=page.locator('[id="write-d1-2"]');
+  await write.scrollIntoViewIfNeeded();
+  await write.fill("123.4");
+  const top=await write.evaluate(n=>{window.draft=n;n.setSelectionRange(2,4);return n.closest(".table-body").scrollTop});
+  assert.ok(top>0);
+  assert.ok(await page.locator(".variable-table th").first().evaluate(n=>
+    Math.abs(n.getBoundingClientRect().top-n.closest(".table-body").getBoundingClientRect().top)<2));
+  readings[1].error=true;
+  await push({readings});
+  assert.equal(await page.locator(".reading.alarm").count(),1);
+  assert.equal(await page.evaluate(()=>document.activeElement===draft && draft.selectionStart===2 && draft.selectionEnd===4),true);
+  assert.equal(await write.evaluate(n=>n.closest(".table-body").scrollTop),top);
+  await write.press("Enter");
+  assert.match(await page.locator("#dialog[open]").innerText(),/汇川 AM600.*目标宽度.*432481/);
+  await click("取消");
+  assert.equal(await write.inputValue(),"123.4");
+  await page.setViewportSize({width:360,height:720});
+  await go("devices");
+  await click("更多操作");
+  await click("编辑 JSON");
+  assert.ok(await page.locator("#dialog[open] textarea").isVisible());
+  await click("取消");
+  await click("连接失败 0");
+  await click("清除筛选");
+  assert.equal(await page.locator(".device-card").count(),2);
+  await go("lines");
+  await page.locator(".config-station").first().click();
+  await page.locator("#dialog[open]").waitFor();
+  assert.equal(await page.locator("#dialog").evaluate(n=>n.scrollWidth<=n.clientWidth+1),true,"narrow station editor");
+  await page.keyboard.press("Escape");
+  await go("log");
+  await click("冻结");
+  const log=page.locator(".log-viewport");
+  await log.evaluate(n=>{window.frozenPane=n;n.scrollTop=120});
+  await push({logs:snapshot.logs.concat([["10:20:55","INF","模拟","新消息"]]),logSequence:snapshot.logSequence+1});
+  assert.equal(await log.evaluate(n=>n.scrollTop),120);
+  assert.equal(await log.evaluate(n=>n===window.frozenPane),true);
+  assert.equal(await page.locator("#frozenCount").textContent(),"1");
+  await checkLayout(page,"frozen log",360);
+  await page.getByRole("button",{name:/恢复刷新/}).click();
+  await click("更多操作");
+  await click("清空日志");
+  assert.match(await page.locator("#dialog[open]").innerText(),/清空所有会话/);
+  await click("取消");
+}
+
+async function loading(page,snapshot,go,push){
+  await page.evaluate(()=>{localSession=false;auth(true)});
+  await page.setViewportSize({width:320,height:668});
+  for(const theme of ["light","blue-collage"]){
+    await page.selectOption("#themePicker",theme);
+    await go("mes");
+    await checkLayout(page,theme,320);
+    await go("variables");
+    await checkLayout(page,theme,320);
+  }
+  await go("mes");
+  const mes=snapshot.mes;
+  const devices=snapshot.devices;
+  devices[0]={id:"d0",online:false,status:"重连中"};
+  mes.lines.line.stations.d0={name:"雷赛 SC2",state:"offline",commandHints:{start:"设备离线"}};
+  await push({devices,mes});
+  const station=page.locator(".station").first();
+  assert.equal(await station.locator(".station-readings strong").first().textContent(),"—");
+  assert.ok(await station.getByRole("button",{name:"启动",exact:true}).isDisabled());
+  await go("variables");
+  const variables=snapshot.config.variables, readings=snapshot.readings;
+  for(let i=0;i<256;i++){
+    const key="extra"+i;
+    variables.push({...variables[1],key,name:"监控变量 "+i,address:String(401000+i*2)});
+    readings.push({...readings[2],key});
+  }
+  await push({revision:3,config:snapshot.config,readings});
+  await page.setViewportSize({width:1440,height:860});
+  assert.equal(await page.locator(".variable-table .reading").count(),300);
+  const last=page.locator(".variable-table tr").last();
+  await last.scrollIntoViewIfNeeded();
+  const lastY=await last.evaluate(n=>{window.lastRow=n;return n.getBoundingClientRect().y});
+  for(let i=0;i<3;i++){
+    readings.at(-1).value=String(101+i);
+    await push({readings});
+    assert.equal(await last.evaluate(n=>window.lastRow===n),true);
+    assert.equal(await last.evaluate(n=>n.getBoundingClientRect().y),lastY);
+    assert.equal(await last.locator(".reading").textContent(),(101+i)+" mm");
+  }
+  assert.ok(await page.locator('[id="write-d0-2"] + button').isDisabled());
+  await page.locator("#tools label").filter({hasText:"筛选"}).locator("select").selectOption("error");
+  assert.equal(await page.locator(".variable-table .reading").count(),1);
+  readings[1].error=false;
+  await push({readings});
+  assert.equal(await page.locator(".variable-table .reading").count(),0);
+  await page.evaluate(()=>say("测试反馈"));
+  await page.getByRole("button",{name:"关闭提示"}).click();
+}
+
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||undefined});
+  try {await run(browser)} finally {await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

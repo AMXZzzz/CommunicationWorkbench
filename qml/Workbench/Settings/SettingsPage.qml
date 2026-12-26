@@ -33,7 +33,7 @@ Item {
         {name:"点表配置",sub:"变量定义 · JSON 交换",tone:""},
         {name:"关于与更新",sub:appUpdater?.updateAvailable ? ("发现新版 v"+appUpdater.latestVersion) : appUpdater?.currentVersion ? "v"+appUpdater.currentVersion : "版本信息不可用",tone:appUpdater?.updateAvailable?"info":appUpdater?.state==="upToDate"?"ok":""},
         {name:"浏览器访问",sub:remoteAccess?.status||"未启用",tone:remoteAccess?.status==="监听中"?"ok":(remoteAccess?.status&&remoteAccess?.status!=="未启用"?"err":"")},
-        {name:"访问口令",sub:remoteAccess?.settings.localOnly?"仅本机免登录":remoteAccess?.settings.hasPassword?"已设置":"未设置",tone:remoteAccess?.settings.localOnly?"info":remoteAccess?.settings.hasPassword?"ok":""},
+        {name:"访问口令",sub:remoteAccess?.settings.hasPassword?"远程口令已设置":"远程口令未设置",tone:remoteAccess?.settings.hasPassword?"ok":"info"},
         {name:"反向代理",sub:remoteAccess?.settings.proxyEnabled?"已启用":"已关闭",tone:remoteAccess?.settings.proxyEnabled?"ok":""},
         {name:"内网穿透",sub:remoteAccess?.tunnelStatus||"未启用",tone:(remoteAccess?.tunnelStatus||"").includes("已连接")?"ok":(remoteAccess?.tunnelStatus&&remoteAccess?.tunnelStatus!=="未启用"&&remoteAccess?.tunnelStatus!=="正在启动"?"warn":"")}
     ]
@@ -65,7 +65,11 @@ Item {
                         theme:root.theme
                         onChooseTheme:key=>root.chooseTheme(key)
                     }
-                    RemoteSettings { visible:root.selected>=4; section:Math.max(0,root.selected-4); Layout.fillWidth:true; Layout.fillHeight:true; theme:root.theme; access:root.remoteAccess }
+                    RemoteSettings {
+                        visible:root.selected>=4; section:Math.max(0,root.selected-4)
+                        Layout.fillWidth:true; Layout.fillHeight:true; theme:root.theme; access:root.remoteAccess
+                        onPasswordRequested:root.selected=5
+                    }
                     FormViewport {
                         objectName:"settingsInformation"
                         visible:root.selected<4 && root.selected!==1

@@ -94,9 +94,11 @@ function bindField(parent, record, key, label, choices, onChange) {
   return input;
 }
 function stateMapping(parent, mapping) {
+  const fields=node("div",null,"state-values");
   ["运行 / 自动对应值", "停止 / 待机对应值", "报警对应值", "手动对应值（可选）", "老化对应值（可选）"].forEach((label, i) =>
-    bindField(parent, mapping, i, label),
+    bindField(fields, mapping, i, label),
   );
+  parent.append(fields);
 }
 function ruleFields(parent, rule, device) {
   const group=node("div");
@@ -124,7 +126,7 @@ function ruleFields(parent, rule, device) {
   drawCondition();parent.append(group);
   bindField(parent, rule, "advice", "处置建议");
 }
-function lineForm(original,initialSection="stations",focusId="") {
+function lineForm(original,initialSection="stations",focusId="",focusRole="") {
   const revision = state.revision;
   const context=lineEditContext(original);
   const line = structuredClone(
@@ -164,8 +166,8 @@ function lineForm(original,initialSection="stations",focusId="") {
       stateMapping(master, line.mapping);
     }
   };
-  const tabs = node("div", null, "actions"),
-    body = node("div");
+  const tabs = node("div", null, "actions line-tabs"),
+    body = node("div",null,"line-editor");
   let selected = initialSection;
   const sections = {
     stations: "工站",
@@ -176,6 +178,7 @@ function lineForm(original,initialSection="stations",focusId="") {
   const build = () => {
     drawMaster();
     body.replaceChildren();
+    body.dataset.section=selected;
     const monitors = stationMonitorPlan(line);
     const points = new Map(state.config.variables.map(p=>[p.key,p]));
     for (const tab of tabs.children)
@@ -184,6 +187,9 @@ function lineForm(original,initialSection="stations",focusId="") {
     for (let i = 0; i < list.length; i++) {
       const item = list[i],
         row = node("article");
+      const heading=actions(node("b",sections[selected]+" "+String(i+1).padStart(2,"0")));
+      heading.classList.add("editor-heading");
+      row.append(heading);
       function edit(obj, key, label, opts, change) {
         return bindField(row, obj, key, label, opts, change);
       }
@@ -193,11 +199,15 @@ function lineForm(original,initialSection="stations",focusId="") {
         alias.placeholder=state.config.devices.find(d=>d.id===item.deviceId)?.name||"跟随设备管理";
         alias.oninput=()=>{item.followDeviceName=!alias.value.trim();item.name=alias.value.trim()||alias.placeholder};
         row.append(aliasLabel);
-        const grip=node("button","⠿ 拖动排序");grip.type="button";grip.draggable=true;
+        const grip=node("button");grip.type="button";grip.draggable=true;
+        grip.append(icon("grip"));
+        grip.title="拖动排序";
+        grip.setAttribute("aria-label",grip.title);
         grip.ondragstart=e=>{e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",item.id)};
         row.ondragover=e=>e.preventDefault();
         row.ondrop=e=>{e.preventDefault();const from=list.findIndex(s=>s.id===e.dataTransfer.getData("text/plain"));if(from>=0 && from!==i){list.splice(i,0,list.splice(from,1)[0]);build()}};
-        row.append(grip);
+        heading.prepend(grip);
+        heading.append(node("strong",state.config.devices.find(d=>d.id===item.deviceId)?.name||"未绑定设备"));
         edit(
           item,
           "deviceId",
@@ -279,7 +289,10 @@ function lineForm(original,initialSection="stations",focusId="") {
           const key = item.bindings[role];
           if (key && !options.some(([id]) => id === key))
             options.push([key, "失效引用 · " + key]);
-          edit(item.bindings, role, label + "点位（可选）", options, build);
+          const block=node("div",null,"binding-editor");
+          block.dataset.role=role;
+          row.append(block);
+          bindField(block,item.bindings,role,label+"点位（可选）",options,build);
           if (!key) continue;
           if (role === "state") {
             const [ml, mode] = field(
@@ -294,10 +307,10 @@ function lineForm(original,initialSection="stations",focusId="") {
               item.useLineMapping = mode.value === "line";
               build();
             };
-            row.append(ml);
+            block.append(ml);
             if (item.useLineMapping === false)
               stateMapping(
-                row,
+                block,
                 (item.mapping ||= (line.mapping || ["1", "0", "2"]).slice()),
               );
           } else {
@@ -307,8 +320,10 @@ function lineForm(original,initialSection="stations",focusId="") {
               pulseMs: 300,
             };
             item.commands[role] = cmd;
-            edit(cmd, "value", label + "写入值");
-            edit(cmd, "mode", "写入方式", [
+            const settings=node("div",null,"command-settings");
+            block.append(settings);
+            bindField(settings,cmd, "value", label + "写入值");
+            bindField(settings,cmd, "mode", "写入方式", [
               ["hold", "保持"],
               ["pulse", "脉冲"],
             ]);
@@ -317,7 +332,7 @@ function lineForm(original,initialSection="stations",focusId="") {
             p.min = 1;
             p.max = 60000;
             p.oninput = () => (cmd.pulseMs = Number(p.value));
-            row.append(l);
+            settings.append(l);
           }
         }
         for (const p of line.params || [])
@@ -387,7 +402,7 @@ function lineForm(original,initialSection="stations",focusId="") {
         build();
       });
       down.disabled = i + 1 === list.length;
-      row.append(
+      heading.append(
         actions(
           up,
           down,
@@ -448,6 +463,7 @@ function lineForm(original,initialSection="stations",focusId="") {
     const b = button(label, () => {
       selected = key;
       build();
+      body.scrollIntoView({block:"start"});
     });
     b.dataset.group = key;
     tabs.append(b);
@@ -473,9 +489,14 @@ function lineForm(original,initialSection="stations",focusId="") {
       return act("editLine",{...context,record:line},revision);
     },
   );
-  if(focusId)requestAnimationFrame(()=>{
-    const target=focusId==="add"?body.lastElementChild:[...body.children].find(n=>n.dataset.item===focusId);
-    target?.scrollIntoView({block:focusId==="add"?"end":"center"});
+  if(focusId || initialSection!=="stations")requestAnimationFrame(()=>{
+    if(!body.isConnected || !D.open)return;
+    const target=focusId==="add"?body.lastElementChild:focusId?[...body.children].find(n=>n.dataset.item===focusId):body;
+    const point=focusRole && target?.querySelector(`.binding-editor[data-role="${focusRole}"] select`);
+    if(point){
+      point.focus({preventScroll:true});
+      point.scrollIntoView({block:"center"});
+    }else target?.scrollIntoView({block:focusId==="add"?"end":"start"});
   });
 }
 function templateForm(original) {
@@ -635,11 +656,120 @@ function templateApplyButton(template){
   return apply;
 }
 const selectedItem={lines:"",templates:""};
+
+const stationProtocols={
+  "modbus-tcp":"Modbus TCP","modbus-rtu":"Modbus RTU","modbus-ascii":"Modbus ASCII",
+  "siemens-s7-1200":"S7-1200","siemens-s7-1500":"S7-1500","panasonic-mewtocol":"MEWTOCOL",
+  "raw-tcp":"Raw TCP","raw-serial":"Raw Serial"
+};
+function stationConnection(device,missing=false) {
+  const detail=node("span",null,"station-link");
+  if(device) {
+    let endpoint=(device.endpoint||"").trim();
+    if(device.transport?.toLowerCase()==="serial" || /^COM\d+\b/i.test(endpoint)){
+      endpoint=endpoint.split("·")[0].trim();
+      if(device.station!=null && device.protocol!=="raw-serial")endpoint+=" · 站 "+device.station;
+    }
+    detail.title=[device.name,device.protocol,device.endpoint].filter(Boolean).join(" · ");
+    detail.dataset.protocol=device.protocol||"";
+    detail.append(icon("devices"),node("span",stationProtocols[device.protocol]||device.protocol,"mono"),node("span",endpoint,"mono"));
+  } else {
+    detail.append(node("span",missing?"设备已移除":"未绑定设备",missing?"bad":"muted"));
+  }
+  return detail;
+}
+
+function stationPreview(card, station, number, device, points, edit) {
+  const name=station.followDeviceName && device ? device.name : station.name || device?.name || "未命名工站";
+  const face=styledButton("",()=>edit(),"station-face");
+  const heading=node("span",null,"station-top");
+  heading.append(icon("grip"),node("b",String(number).padStart(2,"0"),"mono"),
+    node("small",(station.rules||[]).length+" 条规则"),icon("next"));
+  face.title="编辑工站 · "+name;
+  face.append(heading,node("strong",name),stationConnection(device,!!station.deviceId));
+  const bindings=node("span",null,"point-bindings");
+  for(const [key,label] of Object.entries({state:"状态",start:"启动",stop:"停止",reset:"复位"})){
+    const id=station.bindings?.[key], point=points.get(id);
+    const bound=id && device && matchesPoint(point,station.deviceId,key!=="state");
+    const cell=styledButton("",()=>edit(key),!id?"optional":bound?"bound":"invalid");
+    cell.dataset.role=key;
+    const text=!id?"未绑定":bound?point.address:"已失效";
+    cell.append(icon(key),node("span",label),node("b",text,"mono"));
+    cell.title=label+"点位 · "+(bound ? point.name+" · "+point.address : id?"点位已失效":"未绑定（可选）");
+    cell.setAttribute("aria-label",name+" · "+cell.title+"，选择变量");
+    bindings.append(cell);
+  }
+  card.append(face,bindings);
+}
+
+function lineSection(line,key,title,glyph) {
+  const section=node("article",null,"line-section "+key);
+  const edit=button("配置",()=>lineForm(line,key));
+  edit.prepend(icon("edit"));
+  edit.title="配置"+title;
+  const heading=actions(icon(glyph),node("h3",title),node("span",line[key]?.length||0,"count"),edit);
+  heading.classList.add("section-heading");
+  section.append(heading);
+  return section;
+}
+
+function lineOverview(line,devices,points) {
+  const grid=node("div",null,"line-overview");
+  const distribution=node("div",null,"line-options");
+  const metrics=lineSection(line,"kpis","产线 KPI","chart");
+  const groups=node("div",null,"metric-groups");
+  // Never reorder the saved KPI list. A later run for the same device starts a new group.
+  let lastOwner,group;
+  for(const row of line.kpis||[]) {
+    const constant=row.source==="constant";
+    const owner=constant?null:row.deviceId||"";
+    const device=devices.get(owner),point=points.get(row.variableKey);
+    if(!group || owner!==lastOwner){
+      group=node("section");
+      const heading=node("h4",null,"metric-owner");
+      heading.append(icon(constant?"lines":"devices"),node("span",constant?"整线":device?.name||"设备已移除"),
+        node("small",constant?"常量":"变量地址"));
+      group.append(heading);
+      groups.append(group);
+      lastOwner=owner;
+    }
+    const label=stationMonitorLabel(row.name||point?.name,device?.name);
+    const valid=constant || (device && point?.deviceId===owner);
+    const metric=actions(node("span",label),node("small",row.unit??(constant?"":point?.unit??"")),
+      node("span",constant?row.constant:valid?point.address:"点位已失效",valid?"mono":"bad"));
+    metric.classList.add("metric-row");
+    metric.title=row.name||point?.name||"";
+    group.append(metric);
+  }
+  if(group)metrics.append(groups);
+  else metrics.append(node("p","尚未配置监控指标","muted"));
+  const params=lineSection(line,"params","整线下发参数","variables");
+  for(const row of line.params||[]) {
+    const targets=(line.stations||[]).filter(s=>s.paramBindings?.[row.id]).length;
+    const scope=[row.variableKey?"线主控":"",targets?targets+" 个工站":""].filter(Boolean).join(" · ");
+    const item=actions(node("strong",row.name),node("small",row.unit),node("span",scope||"未绑定"));
+    item.classList.add("option-row");
+    params.append(item);
+  }
+  if(!line.params?.length)params.append(node("p","尚未配置下发参数","muted"));
+  const rules=lineSection(line,"rules","产线报警规则","alarm");
+  for(const row of line.rules||[]) {
+    const item=actions(node("span",row.name),node("span",points.get(row.variableKey)?.address,"mono"));
+    item.classList.add("option-row");
+    rules.append(item);
+  }
+  if(!line.rules?.length)rules.append(node("p","尚未配置产线报警规则","muted"));
+  distribution.append(params,rules);
+  grid.append(metrics,distribution);
+  return grid;
+}
+
 function linePage() {
   const lines=page==="lines",list=state.config[page];
   const create=()=>lines?lineForm(null):templateForm(null);
   const add=lines?"新建产线":"新建模板";
-  panel.append(title(tabs[page],controls(),...(lines?[button("返回 MES 监控",()=>navigatePage("mes",true))]:[]),styledButton("＋ "+add,create)));
+  panel.append(title(tabs[page],...(lines?[button("返回监控",()=>navigatePage("mes",true))]:[]),
+    moreActions(...controls()),styledButton("＋ "+add,create)));
   if(!list.length){
     panel.append(emptyPage(page,lines?"还没有产线":"还没有寄存器模板",lines?"从设备管理选择工站，再绑定变量配置中的点位。":"定义可重复使用的寄存器点位，也可以导入现有模板。",styledButton("＋ "+add,create),button("导入 JSON",()=>importSection(page))));
     return;
@@ -650,9 +780,11 @@ function linePage() {
   for(const row of list){
     const b=button("",()=>{selectedItem[page]=row.id;render()});
     b.setAttribute("aria-current",String(row===v));
+    b.title=row.name;
     b.append(node("strong",row.name),node("small",lines?(row.stations||[]).length+" 工站 · "+(row.solos||[]).length+" 离散设备":(row.points||[]).length+" 点位 · "+(row.includes||[]).length+" 引用"));
     index.append(b);
   }
+  if(list.length===1)layout.classList.add("single-item");
   layout.append(index,detail);panel.append(layout);
   const ops=actions(
           button("编辑", () => (lines ? lineForm(v) : templateForm(v))),
@@ -674,27 +806,50 @@ function linePage() {
             );
           }),
         );
-  const head=actions(node("h2",v.name),ops);
+  ops.firstElementChild.prepend(icon("edit"));
+  if(lines)ops.children[1].prepend(icon("copy"));
+  ops.lastElementChild.prepend(icon("trash"));
+  const identity=actions(node("h2",v.name));
+  identity.classList.add("detail-name");
+  const head=actions(identity,ops);
   head.classList.add("detail-head");detail.append(head);
   if(!lines){
     const count=new Set(state.config.variables.filter(p=>p.templateId===v.id||p.templateName===v.name).map(p=>p.deviceId)).size;
     const refs=(v.includes||[]).map(id=>list.find(t=>t.id===id)?.name||id);
-    detail.append(node("p",count+" 台设备使用"+(refs.length?" · 引用 "+refs.join("、"):""),"muted"));
+    identity.append(node("small",(v.points||[]).length+" 个点位"),node("small",count+" 台设备使用"),
+      node("small",refs.length?"引用 "+refs.join("、"):"无引用"));
     if(state.templateIssues?.[v.id])detail.append(node("p",state.templateIssues[v.id],"bad"));
-    detail.append(table(["名称","地址","类型","字节","权限","小数位","说明"],(v.points||[]).map(p=>[p[0],p[5],p[1],p[2],p[3],p[7]??0,p[4]])));
+    const registers=table(["名称","地址","类型","字节","权限","小数位","说明"],
+      (v.points||[]).map(p=>[p[0],p[5],p[1],p[2],p[3],p[7]??0,p[4]]));
+    registers.classList.add("registers");
+    detail.append(registers);
     return;
   }
   const devices=new Map(state.config.devices.map(d=>[d.id,d]));
   const points=new Map(state.config.variables.map(p=>[p.key,p]));
   const stations=v.stations||[];
   const master=devices.get(v.masterDeviceId);
+  const rules=v.rules?.length||0;
+  const totalRules=stations.reduce((n,s)=>n+(s.rules?.length||0),rules);
+  identity.append(node("small",stations.length+" 个工站"),node("small",(v.solos||[]).length+" 台离散设备"),
+    node("small",totalRules+" 条报警规则"));
   const topology=node("article",null,"topology");
   const strip=node("div",null,"flow-strip");
-  topology.append(actions(node("h3","工艺拓扑"),node("small","拖动工站卡片排序 · 点击编辑点位")),
-    node("div","整线　"+v.name+"　·　线主控 "+(master?.name||(v.masterDeviceId?"已失效":"不绑定"))+"　·　"+(v.params||[]).length+" 个可下发参数","master"),strip);
+  const heading=flowHeading(strip,stations.length+1,"工艺拓扑",stations.length>1?"拖动卡片排序":"");
+  const legend=node("div",null,"binding-legend");
+  legend.append(node("span","已绑定","bound"),node("span","未绑定（可选）","optional"),node("span","失效","invalid"),node("span","静态预览"));
+  heading.append(legend);
+  const general=styledButton("",()=>lineForm(v),"line-general");
+  const owner="线主控 "+(master?.name||(v.masterDeviceId?"已失效":"不绑定"));
+  general.title="编辑整线属性 · "+v.name+" · "+owner;
+  general.append(node("span","整线"),node("strong",v.name),node("span",owner,!master&&v.masterDeviceId?"bad":""),
+    node("small",(v.params?.length||0)+" 个可下发参数"),node("small",rules+" 条产线报警规则"),icon("next"));
+  const addStation=styledButton("添加工站",()=>lineForm(v,"stations","add"),"add-station");
+  addStation.prepend(icon("add"));
+  topology.append(heading,general,strip);
   for(const [i,s] of stations.entries()){
     const dev=devices.get(s.deviceId);
-    const b=styledButton("",()=>lineForm(v,"stations",s.id),"station config-station");
+    const b=node("div",null,"station config-station");
     b.draggable=true;
     b.ondragstart=event=>{event.dataTransfer.effectAllowed="move";event.dataTransfer.setData("application/x-workbench-station",s.id)};
     b.ondragover=event=>{if(event.dataTransfer.types.includes("application/x-workbench-station"))event.preventDefault()};
@@ -707,26 +862,9 @@ function linePage() {
       dialog("保存工站顺序",[node("p",copy.stations.map(t=>t.name).join(" → "))],
         ()=>act("editLine",{...context,record:copy},revision),"保存排序");
     };
-    const tags=actions();
-    for(const [key,label] of Object.entries({state:"态",start:"启",stop:"停",reset:"复"})){
-      const point=s.bindings?.[key];
-      const valid=point && dev && matchesPoint(points.get(point),s.deviceId,key!=="state");
-      const tag=node("span",label,!point?"muted":valid?"run":"stop");
-      tag.title=!point?"未绑定，可选":valid?"已绑定":"绑定已失效";tags.append(tag);
-    }
-    b.append(actions(node("b","⠿ "+String(i+1).padStart(2,"0"),"mono"),node("small",(s.rules||[]).length+" 条规则")),
-      node("strong",s.followDeviceName?dev?.name||s.name:s.name),node("small",dev?.protocol||"未绑定设备","mono"),tags);
+    stationPreview(b,s,i+1,dev,points,role=>lineForm(v,"stations",s.id,role));
     strip.append(b);
   }
-  strip.append(styledButton("＋ 添加工站",()=>lineForm(v,"stations","add"),"add-card"));
-  detail.append(topology);
-  const cards=node("div",null,"grid");
-  for(const [key,name] of [["params","整线下发参数"],["kpis","产线 KPI"],["rules","产线报警规则"]]){
-    const items=v[key]||[],card=node("article");
-    card.append(actions(node("h3",name+" · "+items.length),button("配置",()=>lineForm(v,key))));
-    for(const row of items)card.append(node("p",[row.name,row.unit].filter(Boolean).join(" · ")));
-    if(!items.length)card.append(node("small","尚未配置"));
-    cards.append(card);
-  }
-  detail.append(cards);
+  strip.append(addStation);
+  detail.append(topology,lineOverview(v,devices,points));
 }

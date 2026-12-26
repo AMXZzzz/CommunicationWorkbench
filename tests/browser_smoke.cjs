@@ -1,12 +1,14 @@
-// Optional UI regression. Run node tests/browser_smoke.cjs [deployed exe] [--rmw] with
+// Optional UI regression. Run node tests/browser_smoke.cjs [deployed exe] [--rmw] [--remote] with
 // Playwright on NODE_PATH. Set CHROME_PATH to use an installed browser.
 const assert = require("node:assert/strict");
 const {spawn} = require("node:child_process");
+const {pbkdf2Sync,randomBytes} = require("node:crypto");
 const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
 const {chromium} = require("playwright");
 const rmw = process.argv.includes("--rmw");
+const remote = process.argv.includes("--remote");
 
 // Bind the two test PLCs before starting the workbench so no write can reach an existing service.
 async function mockPlc() {
@@ -79,6 +81,14 @@ async function check(page,plcs) {
     assert.equal(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),true,id);
   };
   await page.locator(".station .commands").first().waitFor();
+  assert.equal(await page.locator("#logout").isVisible(),remote);
+  if(!remote){
+    const renewed=page.waitForResponse(r=>r.url().endsWith("/api/session") && r.status()===200);
+    await page.context().clearCookies();
+    await renewed;
+    await page.locator(".station .commands").first().waitFor();
+    assert.equal(await page.locator("#login").isVisible(),false);
+  }
   assert.equal(await page.locator(".station-readings>button").count(),1);
   assert.equal(await page.locator(".station").first().locator(".station-readings span").textContent(),"产量");
   assert.doesNotMatch(await page.locator(".line-box").first().innerText(),/确认停机|未观测|配置参数/);
@@ -153,6 +163,7 @@ async function check(page,plcs) {
     await page.unroute(statePath);
   }
   await go("settings");
+  assert.equal(await page.getByRole("button",{name:"配置访问口令"}).count(),remote?1:0);
   await page.getByText("背景主题",{exact:true}).click();
   await page.locator('[data-theme-id="blue-collage"]').click();
   await page.locator(".theme-tools input[type=range]").fill("76");
@@ -290,8 +301,23 @@ async function check(page,plcs) {
   assert.deepEqual(errors,[]);
 }
 
+async function checkRemoteLogin(page,password) {
+  await page.locator("#login").waitFor();
+  assert.equal(await page.locator("#app").isVisible(),false);
+  const signIn=async()=>{
+    await page.fill("#password",password);
+    await page.locator("#login button").click();
+    await page.locator("#logout").waitFor();
+  };
+  await signIn();
+  await page.click("#logout");
+  await page.locator("#login").waitFor();
+  await page.reload();
+  await signIn();
+}
+
 async function main() {
-  const exe = path.resolve(process.argv.slice(2).find(arg=>arg!=="--rmw") || "out/Release/CommunicationWorkbench.exe");
+  const exe = path.resolve(process.argv.slice(2).find(arg=>!arg.startsWith("--")) || "out/Release/CommunicationWorkbench.exe");
   fs.accessSync(exe);
   const dir = fs.mkdtempSync(path.resolve("build/Testing/browser-"));
   const file = path.join(dir,"isolated.json");
@@ -301,7 +327,16 @@ async function main() {
   const plcs=await Promise.all([mockPlc(),mockPlc()]);
   await new Promise(resolve=>probe.close(resolve));
   fs.writeFileSync(file,JSON.stringify(project(plcs)));
-  fs.writeFileSync(file+".access.json",JSON.stringify({enabled:true,localOnly:true,bind:"127.0.0.1",port}));
+  // Model a proxy's backend without exposing the test project to the network.
+  const access={enabled:true,bind:"127.0.0.1",port};
+  const password=randomBytes(16).toString("hex");
+  if(remote){
+    access.proxyEnabled=true;
+    access.proxy="127.0.0.1";
+    access.salt=randomBytes(32).toString("hex");
+    access.hash=pbkdf2Sync(password,access.salt,210000,32,"sha256").toString("hex");
+  }
+  fs.writeFileSync(file+".access.json",JSON.stringify(access));
   const host = spawn(exe,["--serve","--project",file],{cwd:dir,windowsHide:true,stdio:"ignore"});
   let browser;
   try {
@@ -314,6 +349,7 @@ async function main() {
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     await page.goto(url);
+    if(remote)await checkRemoteLogin(page,password);
     await check(page,plcs);
     console.log("Browser workbench smoke passed");
   } finally {

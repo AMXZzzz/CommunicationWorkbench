@@ -62,7 +62,8 @@ function buildThemeSection() {
     output.textContent = slider.value+"%";
     lock.checked = root.hasAttribute("data-night");
   }
-  section.append(node("h2","界面外观"),actions(groups,node("small","仅保存到当前浏览器")),tools,choices);
+  section.className="theme-settings";
+  section.append(actions(node("h2","界面外观"),groups,node("small","仅保存到当前浏览器")),tools,choices);
   document.addEventListener("appearancechange",sync);
   sync();
   return section;
@@ -74,25 +75,20 @@ function settingsPage() {
     panel.append(node("p", "正在读取现场设置…"));
     return;
   }
-  const routeTable = table(
-    ["通讯引擎", "当前状态"],
-    [
-      ["工程", "现场工程"],
-      [
-        "设备",
-        state.devices.filter((d) => d.online).length +
-          " / " +
-          state.devices.length +
-          " 在线",
-      ],
-      ["引擎", "Qt " + access.qtVersion],
-      ["可用协议", state.protocols.join("、")],
-    ],
-  );
+  const engine = node("article", null, "engine-overview");
+  const facts = node("dl");
+  const online = state.devices.filter(d=>d.online).length;
+  for(const [label,value] of [["工程","现场工程"],["设备",online+" / "+state.devices.length+" 在线"],
+    ["引擎","Qt "+access.qtVersion],["可用协议",state.protocols.join("、")]]){
+    const item=node("div");
+    item.append(node("dt",label), node("dd",value));
+    facts.append(item);
+  }
   const routes = button("查看设备", () =>
     document.querySelector('#tabs [data-page="devices"]').click(),
   );
-  panel.append(routeTable, routes);
+  engine.append(actions(icon("devices"),node("h2","通讯引擎"),routes),facts);
+  panel.append(engine);
   const cards = node("div", null, "grid");
   for (const [key, label, status, detail] of [
     [
@@ -104,8 +100,8 @@ function settingsPage() {
     [
       "password",
       "访问口令",
-      access.localOnly?"仅本机免登录":access.hasPassword ? "已设置" : "未设置",
-      access.localOnly?"访问设置由现场 Qt 桌面管理。":"修改口令后，已登录的浏览器需要重新登录。",
+      access.hasPassword ? "远程口令已设置" : "未设置远程口令",
+      localSession ? "本机免登录。请在电脑端管理远程访问。" : "修改口令后，远程浏览器需要重新登录。",
     ],
     [
       "proxy",
@@ -121,12 +117,9 @@ function settingsPage() {
     ],
   ]) {
     const card = node("article");
-    card.append(
-      node("h2", label),
-      node("p", status),
-      node("p", detail, "muted"),
-      ...(access.localOnly?[]:[button("配置" + label, () => settingsDialog(key, access))]),
-    );
+    const heading = actions(icon(key),node("h2",label));
+    card.append(heading,node("strong",status||"—"),node("p",detail,"muted"));
+    if(!localSession)card.append(button("配置" + label, () => settingsDialog(key, access)));
     cards.append(card);
   }
   themeSection ??= buildThemeSection();

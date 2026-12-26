@@ -32,10 +32,12 @@
     <main>
       <form id="login" hidden>
         <h1>登录工作台</h1>
+        <p id="loginHint">远程访问需要口令。请在电脑端「系统设置 → 访问口令」中设置。</p>
         <label
           >访问口令<input
             id="password"
             type="password"
+            aria-describedby="loginHint"
             autocomplete="current-password"
             required /></label
         ><button class="primary">登录</button>
@@ -50,10 +52,11 @@
             id="search"
             type="search"
             placeholder="输入设备、变量或日志关键词"
+            aria-keyshortcuts="Control+f Meta+f"
         /></label><div id="tools" class="actions"></div></div>
           <section id="panel"></section>
         </div>
-        <div id="statusbar"><span id="status"></span><span>现场工程 · Qt / C++</span></div>
+        <div id="statusbar"><span id="status"></span><span id="pageHint"></span></div>
       </div>
       <p id="notice" role="status"></p>
     </main>

@@ -27,6 +27,7 @@ class RemoteAccess final : public QObject
     QVariantMap settings() const;
     QString revision() const {return m_revision;}
     QStringList addresses() const;
+    Q_INVOKABLE QVariantList lanInterfaces() const;
     QString status() const
     {
         return m_status;
@@ -50,6 +51,7 @@ class RemoteAccess final : public QObject
     {
         QByteArray csrf;
         qint64 expires;
+        bool local;
     };
     struct Attempts
     {
@@ -60,7 +62,7 @@ class RemoteAccess final : public QObject
     std::unique_ptr<Listener> makeListener(const QJsonObject &options, QString &error);
     QHttpServerResponse handle(const QHttpServerRequest &request);
     QJsonObject invoke(const QString &action, const QJsonObject &arguments);
-    QJsonObject overview() const;
+    QJsonObject overview(bool local) const;
     bool forwardedSecure(const QHttpServerRequest &request) const;
     void endSession(const QByteArray &key);
     void expire();
