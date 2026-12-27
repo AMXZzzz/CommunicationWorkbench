@@ -26,7 +26,7 @@ function trendValue(series,t) {
         if(list[i][0]<=t)a=i+1;
         else b=i;
     }
-    if(!a || t-list[a-1][0]>Math.max(1000,series.period*3,series.resolution||0))return null;
+    if(!a || t-list[a-1][0]>Math.max(1000,(series.period||0)*3,series.resolution||0))return null;
     return list[a-1][1];
 }
 function trendEvents(data) {

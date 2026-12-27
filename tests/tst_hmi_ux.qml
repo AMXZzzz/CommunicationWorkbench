@@ -12,6 +12,7 @@ import Workbench.Settings
 import Workbench.Templates
 import Workbench.Shell
 import "../qml/Workbench/Domain/MesObservations.js" as Observations
+import "../remote/trend-plot.js" as Plot
 
 Item {
     id: root
@@ -141,6 +142,18 @@ Item {
         id: tc
         name: "HmiUx"
         when: windowShown
+
+    function test_trend_cursor_expiry(){
+        const series = {points:[[2000, 14]]}
+        compare(Plot.trendValue(series, 3000), 14)
+        compare(Plot.trendValue(series, 3001), null)
+        series.resolution = 5000
+        compare(Plot.trendValue(series, 7000), 14)
+        compare(Plot.trendValue(series, 7001), null)
+        series.period = 2000
+        compare(Plot.trendValue(series, 8000), 14)
+        compare(Plot.trendValue(series, 8001), null)
+    }
 
     function test_trend_plot_and_cursors(){
         trend.showPoint("p")
