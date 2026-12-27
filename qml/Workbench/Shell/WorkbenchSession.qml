@@ -48,7 +48,13 @@ QtObject {
         readingRevision:session.variables.readingRevision;rowPositions:session.variables.rowPositions
         historySeed:session.importedAlarmHistory
         historyStore:session.transientPreview?null:session.projectStore
-        submitWrite:(key,value,pulseMs,receipt,actor)=>session.variables.requestCommand(key,value,pulseMs,receipt,actor?.id?{id:actor.id,name:actor.name}:{name:actor?"MES · "+actor:"MES 控制"},true)
+        onAlarmRaised:alarm=>{
+            if (!alarm.variableKey)return
+            const live=session.variables.live
+            const channel=live.trendChannel(alarm.variableKey)
+            if(channel && live.trends)live.trends.push(channel.wire,alarm.raisedAt,"",alarm.name,3)
+        }
+        submitWrite:(key,value,pulseMs,receipt,actor)=>session.variables.requestCommand(key,value,pulseMs,receipt,actor?.actor?actor:actor?.id?{id:actor.id,name:actor.name}:{name:actor?"MES · "+actor:"MES 控制",actor:actor||""},true)
         requestConnection:id=>session.connection(session.devicesData.findIndex(d=>d.id===id),true)
         onNotify:(message,level,receiptSerial)=>session.showNotice(message,level,"MES 控制",receiptSerial)
     }
@@ -89,6 +95,7 @@ QtObject {
         const next=Object.assign({},document(),changes)
         const error=readableProject ? projectStore.save(next) : "原工程无法读取，请先导出当前配置"
         saveProblem=error
+        journal.record(null,"配置",Object.keys(changes).join("、")+(error?" · "+error:" · 已保存"),!!error)
         if(error)showNotice(error,"ERR","工程文件")
         return error
     }
@@ -168,6 +175,7 @@ QtObject {
         }
         for(const i of selected){
             const d=devicesData[i]
+            journal.record(null,"通讯",d.name+(open?" · 请求连接":" · 请求断开"),false,"","",{device:d.name,result:"已请求"})
             if(open){if(Status.canConnect(d))runtime.connectDevice(d.id,deviceConfig(d))}
             else runtime.disconnectDevice(d.id)
         }

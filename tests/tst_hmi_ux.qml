@@ -116,6 +116,21 @@ Item {
         theme: theme
     }
 
+    QtObject {
+        id: trendMock
+        property var variableRows:[{key:"p",name:"温度",address:"40001",kind:"Int16"}]
+        property var live:trendMock
+        property var trends:trendMock
+        property string problem:""
+        function chartable(row){return true}
+        function trendQuery(owner,keys,span,end,csv,file){return "request"}
+        function take(owner,id){
+            return {from:1000,until:601000,count:2,series:[{name:"温度",device:"测试机",unit:"℃",period:200,
+                points:[[2000,14],[3000,15],[4000,null],[5000,12]],markers:[[2000,3,"报警"]]}]}
+        }
+    }
+    TrendDialog {id:trend;theme:theme;workspace:trendMock}
+
     // F1 context-aware interactive user manual under test
     UserManualDialog {
         id: manualDialog
@@ -127,6 +142,18 @@ Item {
         name: "HmiUx"
         when: windowShown
 
+    function test_trend_plot_and_cursors(){
+        trend.showPoint("p")
+        tryVerify(()=>trend.data!==null)
+        const chart=findChild(trend,"trendPlot")
+        verify(chart && chart.width>600 && chart.height>250)
+        mouseClick(chart,125,100)
+        mouseClick(chart,260,100)
+        compare(trend.cursors.length,2)
+        verify(trend.cursors[0]<trend.cursors[1])
+        compare(trend.until,601000)
+        trend.close()
+    }
     function test_topology_no_ratio_and_alarm_only() {
         // User explicitly removed 0/4 ratio from topology card top bar.
         compare(findChild(topoCard, "lineBindRatio0"), null)

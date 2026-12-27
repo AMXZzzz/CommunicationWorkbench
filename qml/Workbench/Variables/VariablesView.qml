@@ -321,12 +321,14 @@ Item {
         visible:view.floating&&view.revealDetails;anchors.fill:parent;color:"#55212D41"
         MouseArea{anchors.fill:parent;onClicked:view.revealDetails=false}
     }
+    TrendDialog {id:trend;theme:view.theme;workspace:view.workspace}
     VarInspector {
         lastWrite:entry && view.workspace.journal ? view.workspace.journal.lastWrite(view.workspace.live.wireSignature(entry)) : null
         id:inspector;canOperate:view.canOperate;canConfigure:view.canConfigure;objectName:"variableInspector";theme:view.theme;anchors.right:parent.right;anchors.rightMargin:14;y:panes.y;height:panes.height
         width:view.floating?Math.min(304,view.width*.72):view.compact?239:Math.min(304,Math.max(281,view.width*.249))
         visible:!view.floating||view.revealDetails;canDismiss:view.floating;entry:view.current;online:view.current?view.isOnline(view.current.device):false;deviceName:view.current?view.nameOf(view.current.device):"";byteLength:view.current?(store.byteCount(view.current.kind)||(['String','Hex'].includes(view.current.kind)?view.current.byteLength||2:0)):0
         onDismiss:view.revealDetails=false
+        onTrendRequested:if(entry)trend.showPoint(entry.key)
         onReadRequested:view.readSelected()
         onWriteRequested:value=>view.writeSelected(value)
         onRawRequested:view.openRaw()

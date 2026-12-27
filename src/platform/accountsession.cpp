@@ -183,10 +183,22 @@ QString AccountSession::persist(const QJsonArray &rows,const QStringList &recent
         {"recentUsers",QJsonArray::fromStringList(recent)}}).toJson();
     if(!file.open(QIODevice::WriteOnly) || file.write(data)!=data.size() || !file.commit())
         return "账号保存失败，请检查本机目录权限";
+    const bool changedCredentials=m_rows!=rows;
     m_rows=rows;
     m_recent=recent;
+    if (changedCredentials) emit credentialsChanged();
     m_legacyHistory=false;
     return {};
+}
+
+std::function<QVariantMap()> AccountSession::remoteLogin(const QString &name,const QString &password) const
+{
+    const int i=indexOf(name);
+    const auto row=i<0 || !m_problem.isEmpty() ? QJsonObject{} : m_rows.at(i).toObject();
+    return [row,password]()->QVariantMap {
+        if (!matches(password,row) || !row["enabled"].toBool()) return {};
+        return {{"actor",row["name"].toString()},{"role",row["role"].toString()}};
+    };
 }
 
 void AccountSession::logout()

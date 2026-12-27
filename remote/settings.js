@@ -72,7 +72,7 @@ function settingsPage() {
   panel.append(title("系统设置"));
   const access = state.access;
   if (!access) {
-    panel.append(node("p", "正在读取现场设置…"));
+    panel.append(node("p", identity.role && identity.role!=="管理员" ? "访问设置仅限管理员查看。当前账号 · "+identity.actor+" · "+identity.role : "正在读取现场设置…"));
     return;
   }
   const engine = node("article", null, "engine-overview");

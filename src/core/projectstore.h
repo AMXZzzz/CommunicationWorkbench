@@ -2,10 +2,12 @@
 
 #include <QObject>
 #include <QUrl>
+#include "trendstore.h"
 #include <QVariantMap>
 
 class ProjectStore final : public QObject {
     Q_OBJECT
+    Q_PROPERTY(TrendStore *trends READ trends CONSTANT)
     Q_PROPERTY(QString filePath READ filePath CONSTANT)
     Q_PROPERTY(QString logDirectory READ logDirectory CONSTANT)
     Q_PROPERTY(QString backupDirectory READ backupDirectory CONSTANT)
@@ -13,6 +15,7 @@ class ProjectStore final : public QObject {
     Q_PROPERTY(QVariantMap preferences READ preferences NOTIFY preferencesChanged)
 public:
     explicit ProjectStore(const QString &path = {}, QObject *parent = nullptr);
+    TrendStore *trends();
     QString filePath() const { return m_path; }
     QString preferencesPath() const { return m_preferencesPath; }
     QString logDirectory() const;
@@ -25,6 +28,7 @@ public:
     Q_INVOKABLE QString appendLog(const QString &level, const QString &source, const QString &message);
     Q_INVOKABLE QString appendActions(const QVariantList &rows);
     Q_INVOKABLE QVariantList recentActions() const;
+    Q_INVOKABLE QVariantMap auditCsv(const QString &day) const;
     QVariantMap preferences() const;
     Q_INVOKABLE void setPreferences(bool light, const QString &theme = {});
     Q_INVOKABLE void setWallpaperDarkLocked(bool locked);
@@ -47,6 +51,7 @@ signals:
     void preferencesChanged();
 private:
     bool isExportDestination(const QUrl &url) const;
+    TrendStore *m_trends=nullptr;
     QString m_path;
     QString m_legacyWorkspacePath;
     QByteArray m_revision;

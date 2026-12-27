@@ -1233,3 +1233,22 @@ tr[aria-current] .inspected-variable {color:var(--accentInk)}
 @media(prefers-reduced-motion:reduce){
   .reconnect-dot {animation:none}
 }
+
+.link-stats { margin:0 10px; color:var(--accentInk); white-space:pre-line; font-variant-numeric:tabular-nums; line-height:1.6; min-height:3.2em; font-size:.88em; }
+
+#logout { max-width:18em; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+@media(max-width:720px) { #logout {max-width:8em} }
+
+.trend-entry {width:100%; margin-block:8px; color:var(--accentInk)}
+#trendDialog {width:min(970px,95vw); padding:18px; max-height:92dvh; overflow:auto; color:var(--ink); background:var(--surface)}
+#trendDialog .actions {width:100%; gap:7px; margin:0 0 12px; flex-wrap:wrap;justify-content:flex-start}
+#trendDialog h2 {margin:0 auto 0 0;font-size:18px}
+#trendDialog .primary {margin-left:auto}
+#trendDialog button[aria-pressed=true] {color:var(--accentInk);background:var(--accentSoft);border-color:var(--accentInk)}
+#trendDialog canvas {width:100%;height:240px;display:block;background:var(--field);border-radius:8px;cursor:crosshair}
+#trendDialog select {max-width:min(390px,100%);flex:1 1 180px}
+#trendDialog :is(button,select) {overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.trend-info,.trend-events,#trendDialog .muted {font-size:13px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.trend-info {margin:10px 0 5px;color:var(--accentInk)}
+.trend-events {margin-top:6px}
+@media(max-width:600px){#trendDialog {padding:12px}#trendDialog button{padding-inline:9px}}

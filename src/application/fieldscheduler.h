@@ -7,6 +7,7 @@
 #include <QVariantMap>
 #include <functional>
 #include <queue>
+#include "readplan.h"
 
 // All deadlines and wire completions belong to the transport event loop.
 // Only snapshots, correlation tokens and outcomes cross the thread boundary.
@@ -16,6 +17,7 @@ class FieldScheduler : public QObject
 public:
     explicit FieldScheduler(QObject *parent = nullptr);
     std::function<bool(const QString &)> channelBusy;
+    void configureRoute(const QString &id, const QString &protocol, const QString &order);
     void replacePolling(const QVariantList &rows, int generation);
     Q_INVOKABLE void pulse(const QString &id, const QString &ticket, const QVariantMap &row,
                            const QString &value, int milliseconds);
@@ -33,18 +35,17 @@ signals:
 
 private:
     struct Poll {
-        qint64 due;
-        int index;
-        int period;
-        QVariantMap row;
+        qint64 due = 0;
+        Polling::Read read;
         bool operator<(const Poll &other) const {
-            return due == other.due ? index > other.index : due > other.due;
+            return due == other.due ? read.index > other.read.index : due > other.due;
         }
     };
     struct Route {
         std::priority_queue<Poll> points;
         QString pending;
-        QString key;
+        Poll active;
+        QVariantList rows;
         int generation = 0;
     };
     struct Pulse {
@@ -62,6 +63,8 @@ private:
     QTimer m_timer;
     quint64 m_serial = 0;
     int m_generation = 0;
+    void rebuild(const QString &id,Route &route);
+    QHash<QString,QPair<QString,QString>> m_config;
     QHash<QString, Route> m_routes;
     QHash<QString, Pulse> m_pulses;
     QSet<QString> m_online;

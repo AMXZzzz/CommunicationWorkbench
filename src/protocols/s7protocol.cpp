@@ -89,6 +89,11 @@ QString Plc::prepareS7(const QVariantMap &row,const QString &order,bool write,co
     if (bit && r.kind!="Bool") return "S7 位地址需要 Bool 类型";
     if (r.bytes<1 || r.bytes>pduSize-(write?28:18) || offset+uint(r.bytes)>0x200000U) return "变量类型或长度超出协商的 S7 PDU 范围";
     if (numberedWord && r.bytes%2) return "定时器和计数器需按 16 位字访问";
+    if (!numberedWord) {
+        r.blockPrefix=isDb ? QString("DB%1.DBB").arg(dbNumber) : prefix+"B";
+        r.byteOffset=int(offset);
+        if (bit) r.bitIndex=m.captured(4).toInt();
+    }
     const uint index=numberedWord ? offset : offset*8+m.captured(4).toUInt();
     // Keep a variable in one S7ANY item so the PLC receives one contiguous range.
     const int transport=numberedWord ? areaCode : bit ? 1 : r.bytes==2 ? 4 : r.bytes==4 ? 6 : 2;

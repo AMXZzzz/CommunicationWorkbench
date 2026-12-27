@@ -23,6 +23,22 @@ void FieldScheduler::arm(qint64 deadline)
         m_timer.start(delay);
 }
 
+void FieldScheduler::configureRoute(const QString &id,const QString &protocol,const QString &order)
+{
+    m_config[id]={protocol,order};
+    if (auto it=m_routes.find(id); it!=m_routes.end()) rebuild(id,*it);
+}
+
+void FieldScheduler::rebuild(const QString &id,Route &route)
+{
+    const auto config=m_config.value(id);
+    // A reconnect or new plan supersedes any outstanding sample, even for the same generation.
+    route.points={};
+    route.active={};
+    for (const auto &read:Polling::plan(route.rows,config.first,config.second))
+        route.points.push({0,read});
+}
+
 void FieldScheduler::replacePolling(const QVariantList &rows, int generation)
 {
     m_generation = generation;
@@ -32,16 +48,14 @@ void FieldScheduler::replacePolling(const QVariantList &rows, int generation)
         const auto id = row.value("deviceId").toString();
         if (id.isEmpty() || !row.value("poll").toBool() || row.value("access") == "WO"
             || row.value("kind") == "自由协议" || row.value("address").toString().trimmed().isEmpty()) continue;
-        auto &route = next[id];
-        route.points.push({0,i,qMax(1,row.value("period",200).toInt()),row});
+        next[id].rows.append(row);
     }
+    for (auto it=next.begin(); it!=next.end(); ++it) rebuild(it.key(),it.value());
     // Keep at most one outstanding read per route, even during repeated reconfiguration.
     for (auto it = m_routes.cbegin(); it != m_routes.cend(); ++it) {
         if (it->pending.isEmpty()) continue;
         auto &route = next[it.key()];
         route.pending = it->pending;
-        route.key = it->key;
-        route.generation = it->generation;
     }
     m_routes.swap(next);
     arm(0);
@@ -66,12 +80,11 @@ void FieldScheduler::pump()
         if (channelBusy && channelBusy(id)) { arm(now+50); continue; }
         auto task = route.points.top();
         route.points.pop();
-        task.due = now + task.period;
-        route.points.push(task);
+        task.due = now + task.read.period;
+        route.active = task;
         route.pending = nextToken("poll/");
         route.generation = m_generation;
-        route.key = task.row.value("key").toString();
-        emit readRequested(id,route.pending,task.row);
+        emit readRequested(id,route.pending,task.read.row);
     }
 }
 
@@ -94,8 +107,28 @@ void FieldScheduler::complete(const QString &id, const QString &token, const QSt
         auto route = m_routes.find(id);
         if (route == m_routes.end() || route->pending != token) return;
         route->pending.clear();
-        if (route->generation == m_generation && m_online.contains(id))
-            emit pollResult(id,route->key,m_generation,value,error,QDateTime::currentMSecsSinceEpoch());
+        if (!route->active.read.row.isEmpty() && route->generation == m_generation && m_online.contains(id)) {
+            const auto task=route->active;
+            const auto &read=task.read;
+            const auto stamp=QDateTime::currentMSecsSinceEpoch();
+            if (read.parts.isEmpty()) {
+                route->points.push(task);
+                emit pollResult(id,read.row.value("key").toString(),m_generation,value,error,stamp);
+            } else {
+                const auto bytes=QByteArray::fromHex(value.toLatin1());
+                if (!error.isEmpty() || bytes.size()!=read.row.value("byteLength").toInt()) {
+                    // Isolate a rejected range until reconfiguration. Timeouts still obey the normal gap.
+                    int index=route->rows.size();
+                    for (const auto &part:read.parts)
+                        route->points.push({0,{index++,read.period,part.row,{}}});
+                } else {
+                    route->points.push(task);
+                    const auto generation=m_generation;
+                    for (const auto &part:read.parts)
+                        emit pollResult(id,part.row.value("key").toString(),generation,part.decode(bytes),{},stamp);
+                }
+            }
+        }
         arm(0);
         return;
     }
@@ -156,15 +189,7 @@ void FieldScheduler::linkState(const QString &id, const QString &state)
     m_online.remove(id);
     if (auto route=m_routes.find(id); route!=m_routes.end()) {
         route->pending.clear();
-        // A fresh connection needs its first observation immediately.
-        std::priority_queue<Poll> reset;
-        while (!route->points.empty()) {
-            auto item = route->points.top();
-            route->points.pop();
-            item.due=0;
-            reset.push(item);
-        }
-        route->points.swap(reset);
+        rebuild(id,*route);
     }
     if (pulse == m_pulses.end()) return;
     if (state == "connecting" && pulse->stage == Pulse::Reconnecting) return;

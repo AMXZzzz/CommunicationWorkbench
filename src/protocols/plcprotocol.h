@@ -6,6 +6,9 @@ struct Request : Values::Format {
     bool write=false, bit=false;
     QString writtenValue;
     QByteArray wire, responseTag;
+    // Non-empty only for byte-addressable or register ranges.
+    QString blockPrefix;
+    int byteOffset = 0, bitIndex = -1;
 };
 QString prepareMew(const QVariantMap &row, int station, const QString &order, bool write, const QString &input, Request &out);
 QString decodeMew(const Request &request,const QByteArray &line,QString &value);

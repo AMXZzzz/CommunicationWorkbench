@@ -81,7 +81,7 @@ ApplicationWindow {
     property AccountSession accessGate:AccountSession {}
     Connections {
         target:win.accessGate
-        function onAudit(actor,action){win.workspace.journal.record({name:"本机 · "+actor},"账号",action)}
+        function onAudit(actor,action){win.workspace.journal.record({name:"本机 · "+actor,actor},"账号",action,action==="身份验证失败")}
     }
     AccountLogin {
         id:loginDialog;objectName:"loginDialog";theme:t;access:accessGate
@@ -110,7 +110,7 @@ ApplicationWindow {
         }
     }
     TaskCenter {
-        id:tasks;theme:t;studio:win.studioWindow;journal:win.workspace.journal;canOperate:win.canOperate
+        id:tasks;theme:t;studio:win.studioWindow;canExport:win.canConfigure;journal:win.workspace.journal;canOperate:win.canOperate
     }
     function openStudio() {
         if(!signedIn && !transientPreview){loginDialog.requestLogin(true);return}
@@ -292,6 +292,7 @@ ApplicationWindow {
             if (!explicitTheme && !transientPreview && saved.hasTheme)
                 preferredTheme = saved.theme
         }
+        workspace.journal.desktop=accessGate
         workspace.openProject()
         if (!transientPreview) accessGate.restoreLoginHistory(workspace.journal.previousLogins())
         // Restore the operator's list even when all authorized tasks are stopped.

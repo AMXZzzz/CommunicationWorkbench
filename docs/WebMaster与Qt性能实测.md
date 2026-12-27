@@ -32,7 +32,7 @@
 | Qt 桌面 | 230 ms | 283 ms |
 | Qt 浏览器宿主 | 240 ms | 316 ms |
 
-WebMaster 的调度器每 200 毫秒检查一次。各点的下次到期时间从实际开始读取时算起，下一拍检查时可能尚未到期，于是会等再下一拍。Qt 工作台收到读回结果后即安排下一次查找已到期点位，桌面表格把短时间内的更新合并。两版在本次三种工况下都是一条读取应答对应一个寄存器。[Qt 轮询](../qml/Workbench/Domain/VarLiveSession.qml) · [Qt 表格模型](../src/models/variabletablemodel.cpp)
+WebMaster 的调度器每 200 毫秒检查一次。各点的下次到期时间从实际开始读取时算起，下一拍检查时可能尚未到期，于是会等再下一拍。Qt 工作台收到读回结果后即安排下一次查找已到期点位，桌面表格把短时间内的更新合并。本次基线测试的两个版本均按单寄存器读取。v1.0.45 已加入相邻点合并读取，本文的历史数据不能用于推算新版吞吐量。[Qt 轮询](../qml/Workbench/Domain/VarLiveSession.qml) · [Qt 表格模型](../src/models/variabletablemodel.cpp)
 
 ## 测试条件与边界
 

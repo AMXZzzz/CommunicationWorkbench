@@ -19,6 +19,84 @@ class ProjectTests final : public QObject {
             {"variables",QVariantList{variable}},{"lines",QVariantList{}},{"templates",QVariantList{}}};
     }
 private slots:
+    void trendPersistenceAndAudit() {
+        QTemporaryDir dir;
+        const auto path=dir.filePath("test.json");
+        const auto now=QDateTime::currentMSecsSinceEpoch();
+        const QVariantMap channel{{"name","目标宽度"},{"unit","mm"},{"wire","test-1"},{"period",200}};
+        {
+            ProjectStore store(path);
+            auto *db=store.trends();
+            for(int i=0;i<2000;++i)
+                db->push("test-1",now-450000+i*200,i==50?"455.3":"160.0",{},0);
+            db->push("test-1",now-4000,"","丢失",1);
+            db->push("test-1",now-3000,"0","写入",2);
+            db->push("test-1",now-2000,"","温度报警",3);
+            db->push("test-1",now-1000,"ON","",0);
+            db->push("other",now-1000,"90","",0);
+            QVERIFY(store.appendActions({QVariantMap{{"actor","Alpha"},{"ip","127.0.0.1"},{"message","=BAD()"},
+                {"oldValue","110.0"},{"newValue","122.3"}}}).isEmpty());
+            const auto audit=store.auditCsv(QDate::currentDate().toString(Qt::ISODate))["csv"].toString();
+            QVERIFY(audit.contains("Alpha") && audit.contains("'=BAD()") && audit.contains("122.3"));
+            QVERIFY(store.auditCsv("../backup").contains("error"));
+        }
+        ProjectStore store(path);
+        auto *db=store.trends();
+        auto load=[&](const QString &id,const QString &owner){
+            QVariantMap result;
+            for (int i=0;i<150;++i) {
+                QTest::qWait(20);
+                result=db->take(owner,id);
+                if(!result["pending"].toBool())break;
+            }
+            return result;
+        };
+        auto id=db->request("a",{channel},600,now,false,{});
+        QVERIFY(db->take("b",id).contains("error"));
+        const auto reply=load(id,"a");
+        QVERIFY2(reply.contains("series"),qPrintable(reply["error"].toString()));
+        const auto series=reply["series"].toList().first().toMap();
+        QCOMPARE(series["count"].toInt(),2001);
+        QCOMPARE(series["markers"].toList().size(),3);
+        const auto points=series["points"].toList();
+        QVERIFY(points.size()<2001);
+        bool peak=false,gap=false;
+        for(const auto &p:points) {
+            const auto y=p.toList().last();
+            peak|=y.toDouble()==455.3;
+            gap|=y.isNull();
+        }
+        QVERIFY(peak && gap);
+        QCOMPARE(points.last().toList().last().toDouble(),1.);
+        const auto out=dir.filePath("test.csv");
+        id=db->request("desktop",{channel},86400,now,true,QUrl::fromLocalFile(out));
+        QCOMPARE(load(id,"desktop")["count"].toInt(),2004);
+        QFile file(out);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto data=file.readAll();
+        QVERIFY(data.contains("455.3") && data.contains("ON") && data.count('\n')==2005);
+        id=db->request("web",{channel},86400,now,true,{});
+        QByteArray saved;
+        QVariantMap block;
+        do {
+            block=load(id,"web");
+            saved+=QByteArray::fromBase64(block["chunk"].toByteArray());
+        }while(block["more"].toBool());
+        QCOMPARE(saved.size(),data.size());
+        QVERIFY(saved==data);
+        const auto ticket=db->request("web",{channel},600,now,false,{});
+        db->discard("other",ticket);
+        QVERIFY(!db->take("web",ticket).contains("error"));
+        db->discard("web",ticket);
+        QVERIFY(db->take("web",ticket).contains("error"));
+        for(int i=0;i<10000;++i)
+            db->push("gaps",now-20000+i*2,i%2?"":"80",i%2?"失联":"",i%2);
+        const auto interrupted=load(db->request("test",{QVariantMap{{"wire","gaps"}}},600,now,false,{}),"test");
+        QCOMPARE(interrupted["count"].toInt(),10000);
+        const auto group=interrupted["series"].toList().first().toMap();
+        QVERIFY(group["points"].toList().size()<200);
+        QCOMPARE(group["markers"].toList().size(),120);
+    }
     void restartAndBackup() {
         QTemporaryDir dir;
         const auto path=dir.filePath("工程.json");

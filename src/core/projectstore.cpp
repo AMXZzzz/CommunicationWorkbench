@@ -1,4 +1,5 @@
 #include "projectstore.h"
+#include "csv.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -216,6 +217,15 @@ ProjectStore::ProjectStore(const QString &path, QObject *parent) : QObject(paren
     m_preferencesPath = path.isEmpty() ? appDir.filePath(QStringLiteral("appearance.ini")) : m_path + QStringLiteral(".ini");
 }
 
+TrendStore *ProjectStore::trends()
+{
+    if (!m_trends) {
+        const auto path=QDir(siblingDirectory(m_path,"history")).filePath(QFileInfo(m_path).fileName()+".sqlite");
+        m_trends=new TrendStore(path,this);
+    }
+    return m_trends;
+}
+
 QVariantMap ProjectStore::preferences() const
 {
     QSettings settings(m_preferencesPath, QSettings::IniFormat);
@@ -386,6 +396,30 @@ QString ProjectStore::appendActions(const QVariantList &rows)
     QByteArray chunk;
     for(const auto &row:rows)chunk+=QJsonDocument::fromVariant(row).toJson(QJsonDocument::Compact)+'\n';
     return file.write(chunk)==chunk.size() && file.flush()?QString():file.errorString();
+}
+
+QVariantMap ProjectStore::auditCsv(const QString &day) const
+{
+    const auto date=QDate::fromString(day,Qt::ISODate);
+    if (!date.isValid() || date.toString(Qt::ISODate)!=day) return {{"error","日期格式应为 yyyy-MM-dd"}};
+    QFile file(QDir(logDirectory()).filePath(QFileInfo(m_path).fileName()+".tasks-"+day+".jsonl"));
+    if (!file.open(QIODevice::ReadOnly)) return {{"error","该日期没有可读取的审计记录"}};
+    if (file.size()>32*1024*1024) return {{"error","当天记录超过 32 MiB，请使用本机 logs 中的原始 JSONL 文件"}};
+    QString data=QString(QChar(0xfeff))+Csv::line({"时间","账号","角色","来源","来源 IP","关联号","扩展工程",
+        "类别","设备","变量","地址","上次读值","采样时间戳(ms)","请求值","结果","说明"});
+    int count=0;
+    while (!file.atEnd()) {
+        const auto row=QJsonDocument::fromJson(file.readLine()).object();
+        if (row.isEmpty()) continue;
+        QStringList line;
+        for (const auto key:{"stamp","actor","role","source","ip","request","project","kind","device","point",
+                              "address","oldValue","observedAt","newValue","result","message"})
+            line.append(row[key].toString());
+        if (line[14].isEmpty()) line[14]=row["failed"].toBool()?"失败":"成功";
+        data+=Csv::line(line);
+        ++count;
+    }
+    return {{"csv",data},{"count",count}};
 }
 
 QVariantList ProjectStore::recentActions() const

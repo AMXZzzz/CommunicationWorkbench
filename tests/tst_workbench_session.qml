@@ -199,6 +199,27 @@ TestCase {
         verify(store.lookup("a").awaitingRead)
         verify(store.lookup("a").stale)
     }
+    function test_reading_delta_is_opt_in_and_recovers_after_a_missed_refresh(){
+        storage.saved.variables=["a","b","c","d"].map((key,i)=>({key,deviceId:"d",name:key,
+            kind:"UInt16",address:String(40001+i),access:"RW"}))
+        work.openProject()
+        const read=(cursor,deltas)=>work.remoteRequest("state",{owner:"test",cursor,deltas})
+        const first=read("",true)
+        compare(first.readings.length,4)
+        const sample=(key,value)=>{
+            work.variables.live.applyReading(work.variables.store.lookup(key),value,"",Date.now(),true)
+            work.variables.store.tableModel.flushNow()
+        }
+        sample("b","27")
+        const one=read(first.cursor,true)
+        verify(!one.readings && !!one.readingPatch,JSON.stringify(one))
+        compare(one.readingPatch.length,1)
+        compare(one.readingPatch[0].value,"27")
+        compare(read(first.cursor,false).readings.length,4)
+        sample("c","12")
+        compare(read(one.cursor,true).readingPatch[0].key,"c")
+        compare(read(first.cursor,true).readings.length,4)
+    }
     function test_state_cursor_is_per_owner_and_tracks_log_deletion(){
         const read=(owner,cursor)=>work.remoteRequest("state",{owner:owner,cursor:cursor})
         const first=read("a","")

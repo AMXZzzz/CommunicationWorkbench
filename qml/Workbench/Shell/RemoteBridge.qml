@@ -23,6 +23,7 @@ QtObject {
     }
     property int serial:0
     property var receipts:({})
+    property var grants:new Map()
     property var lastConfiguration: null
     property var lastReadings: null
 
@@ -75,23 +76,39 @@ QtObject {
         lastConfiguration=snapshot
         return snapshot
     }
-    function readings() {
+    function includeReadings(state,version,prior){
         const rows=variables.variableRows
-        const revision=variables.readingRevision
-        if(lastReadings && lastReadings.source===rows && lastReadings.revision===revision)return lastReadings.values
-        const values=rows.map(r=>({key:r.key,value:r.value??"",lastReadValue:r.lastReadValue,lastReadAt:r.lastReadAt,
-            error:!!r.error,stale:!!r.stale,age:r.age||"",updated:r.updated||""}))
-        lastReadings={source:rows,revision:revision,values:values}
-        return values
+        const old=lastReadings
+        if(!old || old.version!==version){
+            // Cache a single delta alongside the snapshot. Lagging or new clients get a full section.
+            const patch=[]
+            let compatible=!!old && old.values.length===rows.length
+            const values=rows.map((r,i)=>{
+                const prev=compatible ? old.values[i] : null
+                if(prev && prev.key!==r.key)compatible=false
+                if(prev && compatible && prev.lastReadAt===r.lastReadAt && prev.value===(r.value??"") &&
+                    prev.lastReadValue===r.lastReadValue && prev.error===!!r.error && prev.stale===!!r.stale &&
+                    prev.age===(r.age||"") && prev.updated===(r.updated||""))return prev
+                const entry={key:r.key,value:r.value??"",lastReadValue:r.lastReadValue,lastReadAt:r.lastReadAt,
+                    error:!!r.error,stale:!!r.stale,age:r.age||"",updated:r.updated||""}
+                if(compatible)patch.push(entry)
+                return entry
+            })
+            lastReadings={version,values,base:compatible && patch.length*2<values.length ? old.version : "",patch}
+        }
+        if(prior && prior===lastReadings.base)state.readingPatch=lastReadings.patch
+        else state.readings=lastReadings.values
     }
     function result(message){return {ok:true,message:message||"已完成"}}
     function denied(message){return {error:message}}
     function beginReceipt(owner,label){
         const ticket=++serial
+        const source=workspace.journal?.web
         ++receiptVersion
         receipts[owner]=(receipts[owner]||[]).concat([{ticket:ticket,label:label,status:"等待应答",detail:"",time:new Date().toLocaleTimeString()}]).slice(-25)
         return {ticket:ticket,finish:error=>{
             ++receiptVersion
+            if(source)workspace.journal.record(source,"回执",label+" · "+(error||"已确认"),!!error)
             const list=receipts[owner]
             if(list)receipts[owner]=list.map(r=>r.ticket===ticket?Object.assign({},r,{status:error?"失败":"成功",detail:error||"",time:new Date().toLocaleTimeString()}):r)
         }}
@@ -145,10 +162,28 @@ QtObject {
         return Object.assign({},flow.snapshot(),{overview:Observations.overview(catalog,lines,now),lines:views})
     }
     function dispatch(route,args){
-        try{return handle(route,JSON.parse(JSON.stringify(args)))}catch(e){return denied(String(e.message||e))}
+        const journal=workspace.journal
+        const prior=journal?.web
+        try{
+            const call=JSON.parse(JSON.stringify(args))
+            if(route==="action" && call.identity && journal){
+                let grant=grants.get(call.owner)
+                if(!grant){grant={active:true};grants.set(call.owner,grant)}
+                journal.web=Object.assign({name:"浏览器 · "+call.identity.actor},call.identity,{valid:()=>grant.active})
+            }
+            if(route==="audit"){
+                journal?.record({name:"浏览器 · "+call.actor,actor:call.actor,role:call.role||"远程",ip:call.ip,request:call.request},"网页",call.action,!!call.failed)
+                return result()
+            }
+            return handle(route,call)
+        }catch(e){return denied(String(e.message||e))}
+        finally{if(journal)journal.web=prior}
     }
     function handle(route,args){
         if(route==="release"){
+            const grant=grants.get(args.owner)
+            if(grant){grant.active=false;grants.delete(args.owner)}
+            variables.live?.trends?.discard(args.owner,"")
             releaseRaw(args.owner)
             delete receipts[args.owner];return result()
         }
@@ -160,7 +195,7 @@ QtObject {
             if(rawOwner===owner && args.watchRaw===terminal.key)rawLastSeen=Date.now()
             const raw=rawOwner && rawOwner===owner ? terminal : null
             const parts=[Qt.md5(epoch+"|"+owner),rev,String(deviceVersion),pointVersion+"-"+variables.readingRevision,
-                String(logVersion),String(receiptVersion),String(mesVersion),raw?"1":"0"]
+                String(logVersion),String(receiptVersion),String(mesVersion),raw?"1":"0",String(workspace.runtime?.diagnosticsRevision||0)]
             const cursor=parts.join(".")
             const prior=String(args.cursor||"").split(".")
             const reuse=prior.length===parts.length && prior[0]===parts[0] && !raw
@@ -170,11 +205,23 @@ QtObject {
             if(changed(1))Object.assign(state,{lineCatalog:snapshot.lineCatalog,config:doc,
                 protocols:workspace.runtime?.supportedProtocols||[],protocolOptions:workspace.runtime?.protocolOptions||{},templateIssues:snapshot.templateIssues})
             if(changed(2))state.devices=workspace.devicesData.map(d=>({id:d.id,online:d.online,status:Status.labels[Status.code(d)],error:d.lastError||""}))
-            if(changed(3))state.readings=readings()
+            if(changed(8))state.diagnostics=workspace.runtime?.diagnostics||{}
+            if(changed(3))includeReadings(state,parts[3],args.deltas && !changed(1) ? prior[3] : "")
             if(changed(4)){state.logs=workspace.copyLogs();state.logSequence=workspace.logSequence}
             if(changed(5))state.receipts=receipts[owner]||[]
             if(changed(6)||changed(1)||changed(2)||changed(3))state.mes=monitorState(doc.lines)
             return state
+        }
+        if(args.kind==="trendQuery" || args.kind==="trendResult"){
+            const live=variables.live
+            if(!live?.trends)return denied("趋势记录不可用")
+            if(args.kind==="trendResult"){
+                const id=String(args.ticket||"")
+                if(args.discard===true && id){live.trends.discard(owner,id);return result()}
+                return live.trends.take(owner,id)
+            }
+            const ticket=live.trendQuery(owner,args.keys,Number(args.span),Number(args.until)||0,args.csv===true,"")
+            return ticket?{ticket}:denied("请选择 1 至 4 个有效的数值或布尔变量，稍后再试")
         }
         if(args.kind==="editLine"){
             if(args.live!==true || args.catalog!==snapshot.lineCatalog)return denied("设备或变量配置已变更，请重新核对绑定")
@@ -185,7 +232,12 @@ QtObject {
             args.records=current?(replacement?doc.lines.map(l=>l.id===id?replacement:l):doc.lines.filter(l=>l.id!==id)):doc.lines.concat(replacement)
             args.kind="configure";args.section="lines"
         }else if(args.revision!==rev)return denied("工程配置已变更，请刷新并重新核对")
+        const web=workspace.journal?.web||{name:"浏览器操作"}
         const kind=args.kind, d=workspace.devicesData.findIndex(x=>x.id===args.id)
+        if(kind==="auditCsv"){
+            workspace.journal.flush()
+            return workspace.projectStore.auditCsv(String(args.day||""))
+        }
         if(kind==="templatePack")return {pack:Exchange.exportTemplates(doc.templates)}
         if(kind==="configPack"){
             if(args.section==="devices")return {pack:doc.devices.map(d=>Exchange.exportDevice(d,workspace.runtime.protocolOptions))}
@@ -247,7 +299,8 @@ QtObject {
             const row=variables.rowFor(args.id)
             if(!row || (kind==="write" && args.confirmed!==true))return denied("请确认变量及写入值")
             const receipt=beginReceipt(owner,row.name+" · "+(kind==="read"?"读取":"写入"))
-            const ok=kind==="write"?variables.requestCommand(args.id,String(args.value),0,receipt.finish,{name:"浏览器操作"}):variables.remoteRead(args.id,receipt.finish)
+            if(web.valid)receipt.finish.valid=web.valid
+            const ok=kind==="write"?variables.requestCommand(args.id,String(args.value),0,receipt.finish,web):variables.remoteRead(args.id,receipt.finish)
             if(!ok){receipt.finish("设备离线、值无效或点位不允许此操作");return denied("设备离线、值无效或点位不允许此操作")}
             return result("请求已受理 · "+receipt.ticket)
         }
@@ -321,7 +374,7 @@ QtObject {
         }
         case "command":{
             const receipt=beginReceipt(owner,"产线指令 · "+(workspace.workflow.labels[args.command]||""))
-            error=workspace.workflow.execute(args.line,args.station||"",args.command,args.confirmed===true,args.alarmScope,"浏览器",
+            error=workspace.workflow.execute(args.line,args.station||"",args.command,args.confirmed===true,args.alarmScope,web,
                 group=>receipt.finish(group.success===group.total?"":group.details.join("；")))
             if(error){receipt.finish(error);return denied(error)}
             return Object.assign(result("已受理，请核对现场回执"),{ticket:receipt.ticket})
@@ -331,7 +384,7 @@ QtObject {
             if(!param)return denied("参数不存在")
             const receipt=beginReceipt(owner,line.name+" · "+param.name)
             error=flow.parameter(args.line,args.id,args.value,args.confirmed===true,group=>
-                receipt.finish(group.success===group.total?"":group.details.join("；")),"浏览器")
+                receipt.finish(group.success===group.total?"":group.details.join("；")),web)
             if(error){receipt.finish(error);return denied(error)}
             return Object.assign(result("参数下发已受理，请核对各站回执"),{ticket:receipt.ticket})
         }

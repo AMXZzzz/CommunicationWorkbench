@@ -11,6 +11,12 @@ FieldService::FieldService(QObject *parent) : QObject(parent), m_host(new QObjec
     // Construct plugins, sockets, timers and the scheduler in their owning thread.
     QMetaObject::invokeMethod(m_host,[this] {
         m_runtime = new WorkbenchRuntime(m_host);
+        connect(m_runtime,&WorkbenchRuntime::trafficUpdated,this,[this](const QVariantMap &data) {
+            if (data==m_diagnostics) return;
+            m_diagnostics=data;
+            ++m_diagnosticsRevision;
+            emit diagnosticsChanged();
+        });
         m_scheduler = new FieldScheduler(m_host);
         m_profiles = m_runtime->protocolOptions();
         m_supported = m_runtime->supportedProtocols();
@@ -52,6 +58,8 @@ void FieldService::connectDevice(const QString &id, const QVariantMap &device)
 {
     QMetaObject::invokeMethod(m_host,[this,id,device] {
         m_scheduler->cancelPulse(id);
+        const auto protocol=device.value("protocol").toString().trimmed().toLower();
+        m_scheduler->configureRoute(id,protocol,device.value("order",m_runtime->defaultByteOrder(protocol)).toString().trimmed().toUpper());
         m_runtime->connectDevice(id,device);
     },Qt::QueuedConnection);
 }

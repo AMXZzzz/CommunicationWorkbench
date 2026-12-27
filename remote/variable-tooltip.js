@@ -62,6 +62,8 @@ const variableTooltip = (() => {
   return {bind,hide,update(){if(!bubble.hidden)refresh()},details(target){
     const info=sources.get(target)();
     hide();
-    dialog("变量详情",[content(info)],null);
+    const fields=[content(info)];
+    if(canTrend(info.point))fields.push(button("趋势与历史",()=>{D.close();openTrend(info.point);}));
+    dialog("变量详情",fields,null);
   }};
 })();

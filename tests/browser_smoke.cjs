@@ -303,6 +303,43 @@ async function check(page,plcs) {
   assert.equal(await stripX(),x);
   await page.click("#navToggle");
   await go("lines");
+  await page.setViewportSize({width:1780,height:920});
+  await go("variables");
+  for(const title of ["产量","启动位"]){
+    const row=page.locator("tr").filter({hasText:title}).first();
+    await row.getByRole("button",{name:"读取",exact:true}).click();
+    await row.locator("td:nth-child(4)").filter({hasText:/\d|OFF|ON/}).waitFor();
+  }
+  await page.locator(".trend-entry").click();
+  const trend=page.locator("#trendDialog");
+  await trend.locator(".muted").filter({hasText:"条"}).waitFor();
+  await trend.locator("select").selectOption({index:1});
+  await trend.locator(".muted").filter({hasText:"条"}).waitFor();
+  await trend.locator("canvas").click({position:{x:220,y:110}});
+  await trend.locator("canvas").click({position:{x:350,y:120}});
+  await trend.locator(".trend-info").filter({hasText:"Δt"}).waitFor();
+  const savedCsv=page.waitForEvent("download");
+  await trend.getByText("导出 CSV").click();
+  const csv=fs.readFileSync(await (await savedCsv).path(),"utf8");
+  assert.match(csv,/Unix毫秒/);
+  assert.match(csv,/写入/);
+  assert.match(csv,/采样/);
+  if(process.env.WB_TREND_PREVIEW)await trend.screenshot({path:process.env.WB_TREND_PREVIEW});
+  await trend.getByText("关闭",{exact:true}).click();
+  await go("log");
+  await page.getByRole("button",{name:"更多操作"}).click();
+  await dialog.getByRole("button",{name:"导出操作审计"}).click();
+  const savedAudit=page.waitForEvent("download");
+  await dialog.getByRole("button",{name:"导出 CSV"}).click();
+  const audit=fs.readFileSync(await (await savedAudit).path(),"utf8");
+  assert.match(audit,/本机浏览器.*127\.0\.0\.1.*写入.*400031.*已确认/);
+  await go("variables");
+  await page.setViewportSize({width:390,height:844});
+  await page.locator("tr:has(.point-source) td:nth-child(4) button").first().click();
+  await dialog.getByText("趋势与历史").click();
+  await trend.locator(".muted").filter({hasText:"条"}).waitFor();
+  assert.ok(await trend.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+  await trend.getByText("关闭",{exact:true}).click();
   assert.deepEqual(errors,[]);
 }
 
@@ -342,7 +379,9 @@ async function main() {
     access.hash=pbkdf2Sync(password,access.salt,210000,32,"sha256").toString("hex");
   }
   fs.writeFileSync(file+".access.json",JSON.stringify(access));
-  const host = spawn(exe,["--serve","--project",file],{cwd:dir,windowsHide:true,stdio:"ignore"});
+  const host = spawn(exe,["--serve","--project",file],{cwd:dir,windowsHide:true,stdio:["ignore","ignore","pipe"]});
+  let startup="";
+  host.stderr.on("data",s=>{startup=(startup+s).slice(-2000)});
   let browser;
   try {
     browser = await chromium.launch({executablePath:process.env.CHROME_PATH,args:["--no-proxy-server"]});
@@ -350,12 +389,20 @@ async function main() {
     page.setDefaultTimeout(8000);
     const url = "http://127.0.0.1:"+port+"/";
     for (let i=0;i<80;i++) {
+      if (host.exitCode!==null) throw Error("Test host exited "+host.exitCode+" "+startup);
       if (await fetch(url).then(r=>r.ok,()=>false)) break;
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     await page.goto(url);
-    if(remote)await checkRemoteLogin(page,password);
-    await check(page,plcs);
+    if(remote){
+      await checkRemoteLogin(page,password);
+      await page.locator(".station .commands").first().waitFor();
+      assert.match(await page.locator("#logout").textContent(),/只读巡检/);
+      assert.equal(await page.locator("[data-command]:enabled").count(),0);
+      assert.equal(await page.locator(".line-param-input:enabled").count(),0);
+      await page.locator('#tabs [data-page="variables"]').click();
+      assert.equal(await page.locator(".write-cell input:enabled").count(),0);
+    }else await check(page,plcs);
     console.log("Browser workbench smoke passed");
   } finally {
     plcs.forEach(p=>p.close());

@@ -1,4 +1,5 @@
 #pragma once
+#include "trafficwindow.h"
 
 #include <QObject>
 #include <QHash>
@@ -40,6 +41,7 @@ public:
     Q_INVOKABLE void sendRaw(const QString &deviceId, const QString &key, const QString &payload, bool hex);
     Q_INVOKABLE QStringList availableSerialPorts() const;
 signals:
+    void trafficUpdated(QVariantMap diagnostics);
     void deviceStateChanged(QString deviceId, QString state, QString message);
     void variableResult(QString deviceId, QString key, QString operation, QString value, QString error);
     void rawStateChanged(QString deviceId, QString key, bool active, QString error);
@@ -55,6 +57,7 @@ private:
     void startLink(const QString &id, const QVariantMap &device);
     void cancelRetry(const QString &id);
     ProtocolCatalog m_protocols;
+    QHash<QString,TrafficWindow> m_traffic;
     quint64 m_pluginTransaction = 0;
     QHash<QString,DeviceLink *> m_devices;
     // One QSerialPort per physical port; RS-485 slaves on it take turns.

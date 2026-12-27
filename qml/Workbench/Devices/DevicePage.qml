@@ -313,13 +313,14 @@ Item {
                     id:grid;width:content.width;columnSpacing:10;rowSpacing:10
                     columns:Math.max(1,Math.floor((width+columnSpacing)/(260+columnSpacing)))
                     readonly property real cardWidth:Math.min(308,Math.floor((width-(columns-1)*columnSpacing)/columns))
-                    readonly property int cardHeight: 160
+                    readonly property int cardHeight: 201
                     Repeater {
                         model:page.matching
                         delegate:Rectangle {
                             id:card;required property int modelData
                             objectName:"devCard"+modelData
                             readonly property var record:page.devices[modelData]
+                            readonly property var stats:page.runtime?.diagnostics?.[record?.id]
                             readonly property string statusCode:Status.code(record)
                             readonly property color statusInk:record.online?page.theme.okInk:statusCode==="error"?page.theme.red:statusCode==="offline"?page.theme.muted:page.theme.amber
                             width:grid.cardWidth;height:grid.cardHeight;radius:page.theme.panelRadius;color:page.theme.surface;clip:true
@@ -369,8 +370,19 @@ Item {
                                         Small {visible:!parent.raw;text:"字节序"}
                                         Small {visible:!parent.raw;text:card.record.order ?? "—";color:page.theme.ink;font.family:page.theme.mono}
                                     }
+                                    Small {
+                                        width:parent.width;height:20
+                                        text:card.stats ? "RTT P50 / P95    "+(card.stats.p50<0?"—":card.stats.p50.toFixed(1)+" / "+card.stats.p95.toFixed(1)+" ms") : "通讯诊断 · 暂无采样"
+                                        color:card.stats?page.theme.accentInk:page.theme.muted
+                                    }
+                                    Small {
+                                        width:parent.width;height:20
+                                        text:card.stats ? card.stats.fps.toFixed(1)+" 帧/s   "+card.stats.rps.toFixed(1)+" 寄存器/s" : ""
+                                        color:page.theme.ink
+                                    }
                                     Small {width:parent.width;height:18;maximumLineCount:1;textFormat:Text.PlainText
-                                        text:card.record.online ? "" : card.record.lastError || "";color:card.statusInk
+                                        text:!card.record.online && card.record.lastError ? card.record.lastError : card.stats ? "超时 "+card.stats.timeoutRate.toFixed(1)+"%   失败 "+card.stats.errors+" / "+card.stats.frames+" 帧" : ""
+                                        color:card.stats?.errors?page.theme.amber:card.statusInk
                                         ToolTip.visible:truncated && errorHover.hovered;ToolTip.text:text;HoverHandler{id:errorHover}}
                                 }
                             }

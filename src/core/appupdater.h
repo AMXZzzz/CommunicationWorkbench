@@ -81,6 +81,7 @@ private:
     void parseManifest(const QByteArray &data, const QUrl &sourceUrl, bool silent);
     void abortActive();
     void cleanupTempFile();
+    void resetRelease();
 
     QString m_settingsPath;
     QString m_currentVersion;

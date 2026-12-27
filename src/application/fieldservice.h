@@ -13,7 +13,11 @@ class FieldService final : public QObject
     Q_PROPERTY(QVariantMap protocolOptions READ protocolOptions CONSTANT)
     Q_PROPERTY(QStringList supportedProtocols READ supportedProtocols CONSTANT)
     Q_PROPERTY(QStringList pluginProblems READ pluginProblems CONSTANT)
+    Q_PROPERTY(QVariantMap diagnostics READ diagnostics NOTIFY diagnosticsChanged)
+    Q_PROPERTY(int diagnosticsRevision READ diagnosticsRevision NOTIFY diagnosticsChanged)
 public:
+    QVariantMap diagnostics() const { return m_diagnostics; }
+    int diagnosticsRevision() const { return m_diagnosticsRevision; }
     explicit FieldService(QObject *parent = nullptr);
     ~FieldService() override;
     QVariantMap protocolOptions() const { return m_profiles; }
@@ -37,6 +41,7 @@ public:
     Q_INVOKABLE void sendRaw(const QString &deviceId, const QString &key, const QString &payload, bool hex);
     Q_INVOKABLE QStringList availableSerialPorts() const;
 signals:
+    void diagnosticsChanged();
     void deviceStateChanged(QString deviceId, QString state, QString message);
     void variableResult(QString deviceId, QString key, QString operation, QString value, QString error);
     void rawStateChanged(QString deviceId, QString key, bool active, QString error);
@@ -52,6 +57,7 @@ private:
     QObject *m_host;
     WorkbenchRuntime *m_runtime = nullptr;
     FieldScheduler *m_scheduler = nullptr;
-    QVariantMap m_profiles;
+    QVariantMap m_profiles, m_diagnostics;
+    int m_diagnosticsRevision = 0;
     QStringList m_supported, m_problems;
 };

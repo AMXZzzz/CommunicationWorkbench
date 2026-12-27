@@ -90,6 +90,7 @@ public:
         gap.setSingleShot(true);
         gap.setTimerType(Qt::PreciseTimer);
         connect(&deadline, &QTimer::timeout, this, [this] {
+            recordFrame(true,true);
             // MEWTOCOL has no transaction ID: a late reply would be taken for the next request.
             // Closing clears all outstanding work; the link is then retried.
             if (!online || mew() || driver || !pending) { fail(online ? "通讯超时" : "连接或协商超时"); return; }
@@ -306,6 +307,7 @@ public:
     void release(const QString &reason)
     {
         online = false;
+        recordFrame(true);
         deadline.stop();
         gap.stop();
         if (pending && !serialRecoveryKey.isEmpty())
@@ -356,7 +358,21 @@ public:
                                 : Modbus::adu(protocol,transaction,station,syncFunction
                                         ? QByteArray(1,char(syncFunction)) : pending->request.pdu);
         deadline.start(timeout);
+        frameClock.start();
         if (io->write(frame) != frame.size()) fail("写入通讯通道失败");
+    }
+    QElapsedTimer frameClock;
+    void recordFrame(bool failed, bool timedOut=false)
+    {
+        if (!frameClock.isValid() || !pending) return;
+        int registers=0;
+        const auto &pdu=pending->request.pdu;
+        if (!syncFunction && pdu.size()==5 && (pdu.at(0)==3 || pdu.at(0)==4))
+            registers=qFromBigEndian<quint16>(pdu.constData()+3);
+        if (!pending->write && mew() && !pending->plc.bit) registers=(pending->plc.bytes+1)/2;
+        const int micros=int(frameClock.nsecsElapsed()/1000);
+        frameClock.invalidate();
+        owner->m_traffic[id].record(micros,failed,timedOut,registers);
     }
     void releaseTransaction()
     {
@@ -366,6 +382,7 @@ public:
     void finish(const QString &value, const QString &error, bool timedOut = false)
     {
         deadline.stop();
+        recordFrame(!error.isEmpty(),timedOut);
         if (!timedOut) timeouts = 0;
         syncFunction = 0;
         const auto done = std::move(*pending);
@@ -385,6 +402,7 @@ public:
             // finishes. Each frame still gets a fresh transaction ID and I/O gap.
             deadline.stop();
             timeouts = 0;
+            recordFrame(false);
             pending->lastSample.start();
             queue.prepend(std::move(*pending));
             pending.reset();
@@ -466,6 +484,7 @@ public:
             else owner->m_serialRecovery.remove(key);
             deadline.stop();
             buffer.clear();
+            recordFrame(false);
             syncFunction=0;
             queue.prepend(std::move(*pending));
             pending.reset();
@@ -554,6 +573,18 @@ public:
 WorkbenchRuntime::WorkbenchRuntime(QObject *parent, SerialPortFactory serialPorts)
     : QObject(parent), m_protocols(QCoreApplication::applicationDirPath()+"/plugins"), m_serialPorts(std::move(serialPorts))
 {
+    auto *stats=new QTimer(this);
+    connect(stats,&QTimer::timeout,this,[this] {
+        QVariantMap data;
+        for (auto it=m_traffic.begin(); it!=m_traffic.end();) {
+            if (!m_wanted.contains(it.key())) { it=m_traffic.erase(it); continue; }
+            const auto values=it.value().snapshot();
+            if (!values.isEmpty()) data.insert(it.key(),values);
+            ++it;
+        }
+        emit trafficUpdated(data);
+    });
+    stats->start(1000);
     if (!m_serialPorts) m_serialPorts=[](const QString &name,QObject *owner){ return new QSerialPort(name,owner); };
 }
 bool SerialBus::acquire(DeviceLink *link)
@@ -681,6 +712,7 @@ void WorkbenchRuntime::connectDevice(const QString &id,const QVariantMap &device
     QTimer::singleShot(0,this,[this,id,device]{
         cancelRetry(id);
         m_routeKeys.remove(id);
+        m_traffic.remove(id);
         m_wanted.insert(id,device);
         startLink(id,device);
     });

@@ -80,6 +80,31 @@ async function copyLogText(text){
   draft.readOnly=true;dialog("复制筛选结果",[draft],()=>{},"完成");draft.select();
 }
 let localSession=false, lastEtag="", netLost=false;
+let identity={};
+function useSession(info){
+  localSession=!!info.localSession;
+  csrf=info.csrf;
+  identity=info;
+  el("logout").textContent=info.actor ? (info.canOperate ? info.actor+" · "+info.role : "只读巡检")+" · 退出" : "退出登录";
+  el("logout").title=info.actor ? info.actor+" · "+info.role+" · 退出登录" : "退出登录";
+}
+const canOperate=()=>identity.canOperate!==false;
+const canConfigure=()=>identity.canConfigure!==false;
+function reflectPermissions(){
+  if(canConfigure())return;
+  for(const b of document.querySelectorAll("#content button,#alarms button")){
+    const text=b.textContent.trim();
+    const editing=/^(＋|添加|新增|新建|保存|修改|导入|编辑|移除|删除|配置|复制产线|清空日志|应用模板|批量改|批量设置|启用轮询|停用轮询|启动轮询|停止轮询)/.test(text)
+      || b.matches(".add-card, .poll-period") || b.hasAttribute("draggable") || /^\d+ ms$/.test(text);
+    const operating=/^(连接|断开|取消连接|停止重连|读取|写入|批量读取|全部确认|确认报警|下发|启动|停止|复位|一键|取消保持)/.test(text)
+      || b.hasAttribute("data-command");
+    if(editing || (!canOperate() && operating)){
+      b.disabled=true;
+      b.title=editing?"需要工程师权限":"请登录具有操作权限的个人账号";
+    }
+  }
+  if(!canOperate())for(const input of panel.querySelectorAll(".line-param-input,.write-cell input"))input.disabled=true;
+}
 const mobileTabKeys = [["mes","监控"],["variables","变量"],["devices","设备"],["log","日志"],["settings","设置"]];
 if (/Huawei|HarmonyOS|Mobile|Android|iPhone/i.test(navigator.userAgent)) {
   document.documentElement.classList.add("is-phone");
@@ -102,11 +127,13 @@ function auth(show) {
   if (el("mobileTabs")) el("mobileTabs").hidden = !show;
   if (!show) {
     variableTooltip.hide();
+    el("trendDialog")?.close();
     updateMesOutcome(null);
     csrf = "";
     lastEtag = "";
     setDisconnected(false);
     localSession=false;
+    identity={};
     state = null;
     frozenLog=null;logLevel="";logCategory="";logFollow=true;variableRoute="";variableView="";deviceStatus="";search="";inspectedPoint=null;
     showNav(false);
@@ -131,7 +158,10 @@ async function api(path, body, resume=true, etag="") {
   const opts = { credentials: "same-origin", cache: "no-store", headers: {} };
   if(path==="session")opts.headers["X-Workbench-Client"]="session";
   if(!body && etag) opts.headers["If-None-Match"] = etag;
-  if(path==="state" && etag && state?.cursor) opts.headers["X-Workbench-Cursor"]=state.cursor;
+  if(path==="state" && etag && state?.cursor){
+    opts.headers["X-Workbench-Cursor"]=state.cursor;
+    opts.headers["X-Workbench-Deltas"]="1";
+  }
   if (body) {
     opts.method = "POST";
     opts.headers["Content-Type"] = "application/json";
@@ -144,7 +174,7 @@ async function api(path, body, resume=true, etag="") {
   if (!res.ok) {
     if(res.status===401 && resume && csrf && (path.startsWith("state") || localSession)){
       const current=await api("session",undefined,false);
-      localSession=!!current.localSession;csrf=current.csrf;lastEtag="";
+      useSession(current);lastEtag="";
       // Never replay a device command after renewing a local session.
       if(body)throw Error("本机会话已更新，请核对后重新操作");
       return api(path,body,false);
@@ -155,6 +185,14 @@ async function api(path, body, resume=true, etag="") {
   const nextTag = res.headers.get("ETag");
   if (!body && nextTag) reply.__etag = nextTag;
   return reply;
+}
+function renderTraffic(line,id) {
+  const s=state.diagnostics?.[id];
+  line.dataset.linkStats=id;
+  line.className="link-stats"+(s?.errors?" stop":"");
+  const rtt=s?.p50>=0?s.p50.toFixed(1)+" / "+s.p95.toFixed(1)+" ms":"—";
+  line.textContent=s?"RTT P50 / P95  "+rtt+" · 超时 "+s.timeoutRate.toFixed(1)+"%\n"+
+    s.fps.toFixed(1)+" 帧/s · "+s.rps.toFixed(1)+" 寄存器/s · 失败 "+s.errors+"/"+s.frames:"通讯诊断 · 暂无采样";
 }
 async function refresh(force=false) {
   // Periodic polls can skip a tick. A save must wait for a fresh snapshot before closing the editor.
@@ -181,6 +219,11 @@ async function readSnapshot(force) {
     delete next.__etag;
     // The server only sends sections changed since this client's last applied snapshot.
     const previous = state;
+    if(next.readingPatch && next.partial && previous){
+      const changes=new Map(next.readingPatch.map(row=>[row.key,row]));
+      if(changes.size)next.readings=previous.readings.map(row=>changes.get(row.key)||row);
+      delete next.readingPatch;
+    }
     state = next.partial ? { ...state, ...next } : next;
     // Retire only our own acceptance notice once the final receipt is available.
     if(noticeTicket && state.receipts?.some(r=>r.ticket===noticeTicket && r.status!=="等待应答"))say("");
@@ -229,7 +272,11 @@ function refreshLivePage(previous) {
     return state.logs===previous.logs && state.logSequence===previous.logSequence;
   }
   if(!same(previous.devices,state.devices))return false;
-  if(page==="devices")return true;
+  if(page==="devices"){
+    if(previous.diagnostics!==state.diagnostics)
+      for(const line of document.querySelectorAll("[data-link-stats]")) renderTraffic(line,line.dataset.linkStats);
+    return true;
+  }
   if(page==="settings")return previous.access && same(previous.access,state.access);
   if(page==="mes"){
     const mes=state.mes, prior=previous.mes;
@@ -758,6 +805,9 @@ function devicePage() {
     }
     const msg=node("small",live.online?"":live.error||"",tone);
     msg.title=msg.textContent;
+    const stats=node("div");
+    renderTraffic(stats,d.id);
+    card.append(heading,facts,stats);
     const buttons=actions(
   button(live.status==="重连中"?"停止重连":live.status==="连接中"?"取消连接":open ? "断开" : "连接", () =>
     confirmAction(
@@ -777,7 +827,7 @@ function devicePage() {
   }),
 );
     if(!open)buttons.firstChild.classList.add("primary");
-    card.append(heading,facts,msg,buttons);
+    card.append(msg,buttons);
     grid.append(card);
   }
   if(!filtered.length&&state.config.devices.length)panel.append(actions(node("p","没有匹配的设备","muted"),
@@ -845,13 +895,14 @@ function variableInspector(box,v,device,cells) {
   if(v.templateName)item("寄存器模板",v.templateName);
   box.replaceChildren(node("h3","变量详情"),name);
   if(current.childElementCount)box.append(current);
+  if(canTrend(v))box.append(styledButton("趋势与历史",()=>openTrend(v),"trend-entry"));
   box.append(facts);
   if(v.note)box.append(node("p",v.note,"muted"));
   box.scrollTop=0;
 }
 function writeCell(v,device,online) {
   if(v.kind==="自由协议")return button("收发",()=>openRaw(v));
-  if(v.access==="RO")return node("small","只读");
+  if(!canOperate() || v.access==="RO")return node("small","只读");
   const input=node("input");
   input.id="write-"+v.key;
   input.setAttribute("aria-label","写入 "+v.name);
@@ -1329,7 +1380,7 @@ function lineParameterRow(line, param) {
   send.className = "primary";
   send.title="整线下发 · "+param.name;
   function syncButton() {
-    send.disabled = !input.value.trim() || mesParamSends.has(key) || !!state.mes?.pendingGroups;
+    send.disabled = !canOperate() || !input.value.trim() || mesParamSends.has(key) || !!state.mes?.pendingGroups;
   }
   input.oninput = () => {
     if (input.value) mesParamDrafts.set(key, input.value); else mesParamDrafts.delete(key);
@@ -1421,7 +1472,7 @@ function mesPage() {
         b.prepend(icon(command));
         b.title = target?.commandHints?.[command] || (!bound
           ? "未绑定「"+label+"」点位，请在产线配置中为参与的工站选择可写变量" : "");
-        b.disabled = !!b.title;
+        b.disabled = !canOperate() || !!b.title;
         group.append(b);
       }
       if (station && !group.childElementCount) group.append(node("small","仅监测","muted"));
@@ -1672,7 +1723,15 @@ function logPage(position){
   }
   showFollow();
   el("tools").append(toggle("毫秒",logMs,()=>{logMs=!logMs;render()}));
-  panel.append(title("通讯日志",moreActions(copy,saveView,downloadAll,clear),follow,freeze),pane,status);
+  const audit=button("导出操作审计",()=>{
+    const day=node("input");day.type="date";day.value=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+    day.setAttribute("aria-label","审计日期");
+    dialog("导出操作审计",[node("p","按工作台本机日期，包含账号、来源、变量、上次读值、请求值和结果。"),day],async()=>{
+      const result=await api("action",{kind:"auditCsv",day:day.value,revision:state.revision});
+      download("操作审计-"+day.value+".csv",result.csv);
+    },"导出 CSV");
+  });
+  panel.append(title("通讯日志",moreActions(copy,saveView,downloadAll,...(canConfigure()?[audit,clear]:[])),follow,freeze),pane,status);
   const anchor=position && lines.querySelector('[data-sequence="'+position.sequence+'"]');
   if(anchor)pane.scrollTop=anchor.offsetTop-position.offset;
   else if(logFollow&&!frozenLog)pane.scrollTop=pane.scrollHeight;
@@ -1721,6 +1780,7 @@ function render() {
   else if (page==="log") logPage(previousLog);
   else settingsPage();
   updateShell();
+  reflectPermissions();
   updateMesOutcome(state.mes?.lastOutcome);
   if(page==="mes")paintMesReadings(frozenMes||state);
   if(toolScroll)el("pageHead").querySelector(".actions").scrollLeft=toolScroll;
@@ -1781,9 +1841,8 @@ el("cancel").onclick = () => D.close();
 el("login").onsubmit = async (e) => {
   e.preventDefault();
   try {
-    const r = await api("login", { password: el("password").value });
-    localSession = !!r.localSession;
-    csrf = r.csrf;
+    const r = await api("login", { account:el("account").value.trim(), password: el("password").value });
+    useSession(r);
     el("password").value = "";
     say("");
     await refresh();
@@ -1803,11 +1862,22 @@ el("logout").onclick = async () => {
 (async () => {
   try {
     const r = await api("session");
-    localSession=!!r.localSession;
-    csrf = r.csrf;
+    useSession(r);
     await refresh();
   } catch {
     auth(false);
   }
-  setInterval(() => refresh(false), 500);
+  // Wait for the previous snapshot. Keep raw session leases alive on hidden tabs.
+  let timer;
+  const schedule=()=>{
+    clearTimeout(timer);
+    const fast=page==="variables" || page==="mes" || !!rawVar;
+    const delay=!csrf || netLost || document.hidden ? 3000 : fast ? 180 : page==="log" ? 500 : 1000;
+    timer=setTimeout(async()=>{try{await refresh(false);}finally{schedule();}},delay);
+  };
+  document.addEventListener("visibilitychange",()=>{
+    if (!document.hidden) refresh(false);
+    schedule();
+  });
+  schedule();
 })();

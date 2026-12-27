@@ -7,6 +7,25 @@ QtObject {
     required property var store
     property var runtime: null
     property var journal:null
+    readonly property var trends:journal?.store?.trends||null
+    property var trendWires:new Map()
+    function chartable(row){
+        return !!row && row.access!=="WO" && !["String","StringFp","Hex","自由协议"].includes(row.kind)
+    }
+    function trendChannel(key){
+        const row=store.lookup(key)
+        if(!chartable(row))return null
+        const wire=wireSignature(row)
+        if(!wire)return null
+        return {wire,key,name:row.name,device:device(row)?.name||"",address:row.address,
+                unit:row.unit||"",period:row.poll?Number(row.period)||200:0}
+    }
+    function trendQuery(owner,keys,span,end,csv,file){
+        if(!trends || !Array.isArray(keys) || keys.length<1 || keys.length>4)return ""
+        const series=keys.map(k=>trendChannel(k))
+        if(series.some(s=>!s))return ""
+        return trends.request(owner,series,span,end,csv,file||"")
+    }
     property var devices: []
     readonly property var onlineDevices: devices.filter(d=>d.online && d.id)
     property int serial: 0
@@ -50,7 +69,10 @@ QtObject {
         if(job.op==="write" && journal) {
             const value=job.pulseMs?"脉冲 "+job.pulseMs+" ms，复位 0":String(job.input)
             const result=error?"失败 · "+error:"已确认"
-            journal.record(job.source,"写入",job.deviceName+" · "+job.label+" ← "+value+" · "+result,!!error,job.signature,value)
+            if(trends && job.chartable)trends.push(job.signature,Date.now(),String(job.input),"写入 "+value+" · "+result,2)
+            journal.record(job.source,"写入",job.deviceName+" · "+job.label+" ← "+value+" · "+result,!!error,job.signature,value,
+                           {device:job.deviceName,point:job.key,address:job.address,oldValue:job.oldValue,
+                            observedAt:job.observedAt,newValue:String(job.input),result})
         }
         function finish(cb) {
             if(job.op==="read")cb(error||"",error?"":readValue)
@@ -116,7 +138,10 @@ QtObject {
         job.signature=signature
         if(op==="write"){
             job.source=job.source||{name:"本机手动"}
+            if(journal?.identify)job.source=journal.identify(job.source)
             job.deviceName=d.name
+            job.address=row.address
+            job.chartable=chartable(row)
         }
         l.queue.push(job)
         dispatch(d,l)
@@ -129,6 +154,10 @@ QtObject {
             const q=l.queue.shift(),row=store.lookup(q.key)
             if(!row || q.signature!==wireSignature(row) || (q.receipt?.valid && !q.receipt.valid())){
                 report(q,"已撤销或点位已改变");if(q.op==="write")notice("已取消待发写入");continue
+            }
+            if(q.op==="write" && row.lastReadAt && !row.error){
+                q.oldValue=String(row.lastReadValue??"").slice(0,256)
+                q.observedAt=row.lastReadAt
             }
             q.token="var/"+(++serial); l.active=q
             if(q.op==="read")runtime.readVariable(d.id,q.token,row)
@@ -163,6 +192,7 @@ QtObject {
         Qt.callLater(pump)
     }
     function invalidate() {
+        trendWires.clear()
         lanes.forEach(function(l,id) {
             if(l.active) {
                 const row=store.lookup(l.active.key)
@@ -278,9 +308,15 @@ QtObject {
             value:String(error||value),error:!!error,stale:awaitingRead,awaitingRead:awaitingRead,lastReadAt:error?0:now}
         if(!error)patch.lastReadValue=String(value)
         store.update(row.key,patch)
+        if(trends && chartable(row)){
+            let wire=trendWires.get(row.key)
+            if(!wire){wire=wireSignature(row);trendWires.set(row.key,wire)}
+            trends.push(wire,now,error?"":String(value),error||"",error?1:0)
+        }
         readingApplied(row.key,String(value),error||"",now,polling)
     }
     function syncPolling(){
+        trendWires.clear()
         ++pollGeneration
         if(!runtime || !store || typeof runtime.replacePolling!=="function")return
         const plan=[]

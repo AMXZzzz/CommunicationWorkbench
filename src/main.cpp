@@ -29,6 +29,7 @@
 #include "logbuffermodel.h"
 #include "projectstore.h"
 #include "remoteaccess.h"
+#include "accountsession.h"
 #include "singleinstance.h"
 #include "variabletablemodel.h"
 #include "wallpapercatalog.h"
@@ -120,6 +121,7 @@ int main(int argc, char *argv[])
     }
 
     FieldService runtime;
+    AccountSession accounts;
     RemoteAccess remote(projectStore.filePath() + QStringLiteral(".access.json"));
     if (serving && preview) {
         reportFatalStartup(projectStore.logDirectory(), QStringLiteral("--serve cannot capture a window"), true);
@@ -137,6 +139,7 @@ int main(int argc, char *argv[])
     }
     auto *workspace = engine.rootObjects().constFirst();
     remote.setBridge(workspace);
+    remote.setAccounts(&accounts);
     if (serving) {
         remote.restore();
         if (!remote.isListening()) {
@@ -155,6 +158,7 @@ int main(int argc, char *argv[])
         initialScan.exec();
     }
     QVariantMap initial;
+    initial.insert("accessGate",QVariant::fromValue(&accounts));
     initial.insert(QStringLiteral("wallpaperCatalog"), QVariant::fromValue(&wallpapers));
     initial.insert(QStringLiteral("remoteAccess"), QVariant::fromValue(&remote));
     initial.insert(QStringLiteral("appUpdater"), QVariant::fromValue(&updater));

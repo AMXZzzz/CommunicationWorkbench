@@ -14,6 +14,8 @@
     <script src="variable-tooltip.js" defer></script>
     <script src="engineering.js" defer></script>
     <script src="settings.js" defer></script>
+    <script src="trend-plot.js" defer></script>
+    <script src="trends.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -33,9 +35,11 @@
     <main>
       <form id="login" hidden>
         <h1>登录工作台</h1>
-        <p id="loginHint">远程访问需要口令。请在电脑端「系统设置 → 访问口令」中设置。</p>
+        <p id="loginHint">共享口令仅供巡检。要操作设备或修改配置，请使用工作台个人账号和密码。</p>
         <label
-          >访问口令<input
+          >个人账号（选填）<input id="account" maxlength="32" placeholder="留空使用共享口令" autocomplete="username" /></label>
+        <label
+          >密码或共享口令<input
             id="password"
             type="password"
             aria-describedby="loginHint"
@@ -63,6 +67,7 @@
       <p id="notice" role="status"></p>
     </main>
     <nav id="mobileTabs" class="mobile-tabbar" aria-label="移动端快捷导航" hidden></nav>
+    <dialog id="trendDialog" aria-label="变量趋势"></dialog>
     <dialog id="alarms" aria-label="报警记录"></dialog>
     <dialog id="dialog">
       <form id="dialogForm">

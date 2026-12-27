@@ -47,6 +47,8 @@ QString Plc::prepareMew(const QVariantMap &row,int station,const QString &order,
         const bool registerArea=!name.startsWith('W');
         const int width=registerArea ? 5 : 4;
         if (!ok || offset>uint((registerArea ? 100000 : 10000)-count)) return "松下地址范围越界";
+        r.blockPrefix=name;
+        r.byteOffset=int(offset)*2;
         code=QByteArray(1,rw)+(registerArea ? "D" : "CC");
         static const QHash<QString,QByteArray> codes{{"DT","D"},{"LD","L"},{"FL","F"},{"SV","S"},{"EV","K"}};
         const QByteArray area=registerArea ? codes.value(name) : name.right(1).toLatin1();

@@ -1,0 +1,50 @@
+#pragma once
+#include <QObject>
+#include <QThread>
+#include <QThreadPool>
+#include <QTimer>
+#include <QUrl>
+#include <QVariantMap>
+#include <QTemporaryDir>
+#include <QFile>
+
+// A project owns one bounded write queue. Readers use independent read-only SQLite
+// connections so a day-long export cannot stall polling or the UI.
+class TrendStore final : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QString problem READ problem NOTIFY problemChanged)
+public:
+    explicit TrendStore(QString path,QObject *parent=nullptr);
+    ~TrendStore() override;
+    QString problem() const {return m_problem;}
+    Q_INVOKABLE void push(const QString &wire,qint64 stamp,const QString &value,const QString &note,int kind);
+    Q_INVOKABLE QString request(const QString &owner,const QVariantList &channels,int seconds,qint64 until,
+                                bool csv,const QUrl &saveTo);
+    Q_INVOKABLE QVariantMap take(const QString &owner,const QString &id);
+    Q_INVOKABLE void discard(const QString &owner,const QString &ticket);
+    Q_INVOKABLE void flush();
+signals:
+    void problemChanged();
+private:
+    struct Sample {QString wire; qint64 stamp; QString value,note; int kind;};
+    struct Job {
+        QString owner;
+        qint64 expires=0;
+        QVariantMap result;
+        bool abandoned=false;
+        QSharedPointer<QTemporaryDir> directory;
+        QSharedPointer<QFile> download;
+    };
+    class Writer;
+    void setProblem(const QString &text);
+    void expire();
+    QThread m_thread;
+    QThreadPool m_readers;
+    QTimer m_timer;
+    Writer *m_writer;
+    QString m_path,m_problem;
+    QList<Sample> m_batch;
+    QHash<QString,Job> m_jobs;
+    int m_pending=0;
+};

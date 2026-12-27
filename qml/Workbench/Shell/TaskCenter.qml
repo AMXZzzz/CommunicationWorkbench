@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs
 import Workbench.Primitives
 
 Popup {
@@ -11,6 +12,18 @@ Popup {
     required property var journal
     property var studio:null
     property bool canOperate:true
+    property bool canExport:false
+    property string exportMessage:""
+    FileDialog {
+        id:exportAudit
+        title:"导出操作审计";fileMode:FileDialog.SaveFile;defaultSuffix:"csv";nameFilters:["CSV (*.csv)"]
+        onAccepted:{
+            center.journal.flush()
+            const store=center.journal.store
+            const result=store.auditCsv(auditDate.text.trim())
+            center.exportMessage=result.error||store.writeText(selectedFile,result.csv)||("已导出 "+result.count+" 条记录")
+        }
+    }
     readonly property var engine:studio?.engine||null
     readonly property var tasks:studio && engine ? studio.projects.map((p,index)=>({
         id:p.id,index,info:studio.info(index),phase:engine.status(p.id)
@@ -120,8 +133,16 @@ Popup {
         RowLayout {
             LabelText {text:"操作记录";font.bold:true;font.pixelSize:15}
             Sub {Layout.fillWidth:true;text:center.selection||"全部来源 · 最近 300 条"}
+            TextField {
+                id:auditDate;visible:center.canExport;Layout.preferredWidth:118
+                text:Qt.formatDate(new Date(),"yyyy-MM-dd");placeholderText:"yyyy-MM-dd"
+                Accessible.name:"审计日期";color:center.theme.ink;selectByMouse:true
+                background:Rectangle {radius:5;color:center.theme.surface;border.color:center.theme.borderStrong}
+            }
+            ShellButton {visible:center.canExport;text:"导出审计 CSV";theme:center.theme;onClicked:exportAudit.open()}
             ShellButton {visible:!!center.selection;theme:center.theme;text:"显示全部";onClicked:center.selection=""}
         }
+        Sub {visible:center.exportMessage!=="";text:center.exportMessage;Layout.fillWidth:true}
         LabelText {visible:!!center.journal.error;text:"记录保存失败 · "+center.journal.error;color:center.theme.red;Layout.fillWidth:true}
         ListView {
             id:logList
@@ -134,6 +155,10 @@ Popup {
                 required property string stamp
                 required property string project
                 required property string source
+                required property string actor
+                required property string ip
+                required property string oldValue
+                required property string newValue
                 required property string kind
                 required property string message
                 required property bool failed
@@ -144,9 +169,9 @@ Popup {
                 RowLayout {
                     id:logRow;anchors.left:parent.left;anchors.right:parent.right;anchors.leftMargin:6;anchors.rightMargin:6;y:8;spacing:10
                     Sub {text:row.stamp.slice(5,19);font.family:center.theme.mono}
-                    LabelText {Layout.preferredWidth:Math.min(205,row.width*0.24);text:row.source;wrapMode:Text.Wrap;elide:Text.ElideNone}
+                    LabelText {Layout.preferredWidth:Math.min(205,row.width*0.24);text:row.source+(row.ip && row.ip!=="本机"?" · "+row.ip:row.actor && !row.source.includes(row.actor)?" · "+row.actor:"");wrapMode:Text.Wrap;elide:Text.ElideNone}
                     LabelText {Layout.preferredWidth:66;text:row.kind;color:row.failed?center.theme.red:center.theme.accentInk}
-                    LabelText {Layout.fillWidth:true;text:row.message;wrapMode:Text.Wrap;elide:Text.ElideNone}
+                    LabelText {Layout.fillWidth:true;text:row.newValue?(row.oldValue||"未知")+" → "+row.newValue+"   "+row.message:row.message;wrapMode:Text.Wrap;elide:Text.ElideNone}
                 }
             }
         }

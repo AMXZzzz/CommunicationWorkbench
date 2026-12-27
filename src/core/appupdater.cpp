@@ -12,13 +12,25 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QHostAddress>
+#include <QUuid>
 #include <QVersionNumber>
 
 #ifndef WORKBENCH_APP_VERSION
-#define WORKBENCH_APP_VERSION "1.0.42"
+#define WORKBENCH_APP_VERSION "1.0.45"
 #endif
 
 namespace {
+bool trustedTransport(const QUrl &url)
+{
+    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty() || url.hasFragment()) return false;
+    return url.scheme()=="https" || (url.scheme()=="http" && QHostAddress(url.host()).isLoopback());
+}
+bool validDigest(const QString &digest)
+{
+    static const QRegularExpression pattern("^[a-f0-9]{64}$");
+    return digest.size()==64 && pattern.match(digest).hasMatch();
+}
 QString cleanVersionString(QString v)
 {
     v = v.trimmed();
@@ -72,6 +84,8 @@ void AppUpdater::setFeedUrl(const QString &url)
     const QString trimmed = url.trimmed();
     if (m_feedUrl == trimmed) return;
     m_feedUrl = trimmed;
+    resetRelease();
+    setState("idle",{});
     persistSettings();
     emit configChanged();
 }
@@ -87,9 +101,14 @@ void AppUpdater::setAutoCheck(bool enabled)
 void AppUpdater::saveSettings(const QString &feedUrl, bool autoCheck)
 {
     const QString trimmed = feedUrl.trimmed();
-    const bool changed = (m_feedUrl != trimmed) || (m_autoCheck != autoCheck);
+    const bool sourceChanged = m_feedUrl != trimmed;
+    const bool changed = sourceChanged || m_autoCheck != autoCheck;
     m_feedUrl = trimmed;
     m_autoCheck = autoCheck;
+    if (sourceChanged) {
+        resetRelease();
+        setState("idle",{});
+    }
     persistSettings();
     if (changed) emit configChanged();
 }
@@ -115,7 +134,7 @@ QUrl AppUpdater::resolveFeedUrl(const QString &raw)
         return QUrl(QStringLiteral("https://github.com/") + repo + QStringLiteral("/releases/latest/download/latest.json"));
     }
     const QUrl url(s, QUrl::StrictMode);
-    if (!url.isValid() || (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https")) || url.host().isEmpty())
+    if (!trustedTransport(url))
         return {};
     return url;
 }
@@ -166,7 +185,7 @@ void AppUpdater::cancel()
     setState(updateAvailable() ? QStringLiteral("available") : QStringLiteral("idle"), QStringLiteral("已取消"));
 }
 
-void AppUpdater::checkForUpdates(bool silent)
+void AppUpdater::resetRelease()
 {
     abortActive();
     cleanupTempFile();
@@ -177,10 +196,15 @@ void AppUpdater::checkForUpdates(bool silent)
     m_expectedSha256.clear();
     m_downloadedPath.clear();
     emit releaseChanged();
+}
+
+void AppUpdater::checkForUpdates(bool silent)
+{
+    resetRelease();
     const QUrl url = resolveFeedUrl(m_feedUrl);
     if (!url.isValid()) {
         if (!silent)
-            setState(QStringLiteral("error"), QStringLiteral("请填写有效的更新地址（http/https 清单链接，或 github:用户名/仓库名）"));
+            setState(QStringLiteral("error"), QStringLiteral("请填写有效的更新地址（HTTPS 清单链接，或 github:用户名/仓库名）"));
         return;
     }
     QUrl fallbackUrl;
@@ -196,11 +220,17 @@ void AppUpdater::checkForUpdates(bool silent)
 void AppUpdater::fetchFeed(const QUrl &url, const QUrl &fallbackUrl, bool silent)
 {
     QNetworkRequest req(url);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, url.scheme()=="http" ? QNetworkRequest::SameOriginRedirectPolicy : QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setRawHeader("User-Agent", ("CommunicationWorkbench/" + m_currentVersion).toUtf8());
     req.setRawHeader("Accept", "application/vnd.github+json, application/json");
 
     m_reply = m_nam.get(req);
+    connect(m_reply,&QNetworkReply::readyRead,this,[this] {
+        if (m_reply && m_reply->bytesAvailable()>2*1024*1024) {
+            abortActive();
+            setState("error","更新清单过大，已停止读取");
+        }
+    });
     QTimer::singleShot(15000, m_reply.data(), [this, reply=m_reply] {
         if (reply && reply == m_reply) reply->abort();
     });
@@ -216,7 +246,7 @@ void AppUpdater::fetchFeed(const QUrl &url, const QUrl &fallbackUrl, bool silent
         const QUrl finalUrl = r->url().isValid() ? r->url() : url;
         r->deleteLater();
 
-        if (err != QNetworkReply::NoError || (httpStatus >= 400 && httpStatus != 0)) {
+        if (err != QNetworkReply::NoError || httpStatus!=200 || !trustedTransport(finalUrl) || payload.size()>2*1024*1024) {
             if (fallbackUrl.isValid()) {
                 fetchFeed(fallbackUrl, {}, silent);
                 return;
@@ -286,7 +316,8 @@ void AppUpdater::parseManifest(const QByteArray &data, const QUrl &sourceUrl, bo
         sha256 = obj.value(QStringLiteral("sha256")).toString().trimmed().toLower();
     }
 
-    if (version.isEmpty() || QVersionNumber::fromString(version).isNull()) {
+    static const QRegularExpression releaseNumber(R"(^[0-9]+(?:\.[0-9]+){1,3}$)");
+    if (!releaseNumber.match(version).hasMatch() || QVersionNumber::fromString(version).isNull()) {
         if (!silent) setState(QStringLiteral("error"), QStringLiteral("更新清单缺少有效的版本号"));
         else setState(QStringLiteral("idle"), {});
         return;
@@ -294,12 +325,17 @@ void AppUpdater::parseManifest(const QByteArray &data, const QUrl &sourceUrl, bo
 
     // Resolve relative installer URLs against the manifest URL (great for LAN static hosting!)
     QUrl resolved = sourceUrl.resolved(QUrl(urlStr));
-    if (!urlStr.isEmpty() && (!resolved.isValid() || (resolved.scheme() != QLatin1String("http") && resolved.scheme() != QLatin1String("https")))) {
+    if (!urlStr.isEmpty() && (!trustedTransport(resolved) || (sourceUrl.scheme()=="https" && resolved.scheme()!="https")
+        || !resolved.path().endsWith(".exe",Qt::CaseInsensitive))) {
         if (!silent) setState(QStringLiteral("error"), QStringLiteral("安装包下载地址无效"));
         else setState(QStringLiteral("idle"), {});
         return;
     }
 
+    if (!urlStr.isEmpty() && isNewerVersion(version,m_currentVersion) && !validDigest(sha256)) {
+        setState("error","更新清单缺少有效的 SHA-256，已停止下载");
+        return;
+    }
     m_latestVersion = version;
     m_publishedAt = published;
     m_releaseNotes = notes;
@@ -329,8 +365,8 @@ void AppUpdater::downloadUpdate()
         return;
     }
     const QUrl url(m_downloadUrl);
-    if (!url.isValid()) {
-        setState(QStringLiteral("error"), QStringLiteral("下载地址无效"));
+    if (!trustedTransport(url) || !validDigest(m_expectedSha256)) {
+        setState(QStringLiteral("error"), QStringLiteral("下载地址或 SHA-256 无效"));
         return;
     }
 
@@ -342,15 +378,11 @@ void AppUpdater::downloadUpdate()
         setState(QStringLiteral("error"), QStringLiteral("无法创建临时下载目录"));
         return;
     }
-    QString fileName = QFileInfo(url.path()).fileName();
-    if (!fileName.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive))
-        fileName = QStringLiteral("CommunicationWorkbench-Setup-") + m_latestVersion + QStringLiteral(".exe");
-    const QString finalPath = tempDir.filePath(fileName);
-    m_tempFilePath = finalPath + QStringLiteral(".part");
-    QFile::remove(m_tempFilePath);
-
+    const QString finalPath = tempDir.filePath("CommunicationWorkbench-"+m_latestVersion+"-"+
+            QUuid::createUuid().toString(QUuid::Id128)+".exe");
+    m_tempFilePath = finalPath + ".part";
     m_downloadFile.setFileName(m_tempFilePath);
-    if (!m_downloadFile.open(QIODevice::WriteOnly)) {
+    if (!m_downloadFile.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
         setState(QStringLiteral("error"), QStringLiteral("无法写入临时安装包：") + m_downloadFile.errorString());
         return;
     }
@@ -364,7 +396,7 @@ void AppUpdater::downloadUpdate()
     setState(QStringLiteral("downloading"), QStringLiteral("正在下载 v") + m_latestVersion + QStringLiteral("…"));
 
     QNetworkRequest req(url);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, url.scheme()=="http" ? QNetworkRequest::SameOriginRedirectPolicy : QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setRawHeader("User-Agent", ("CommunicationWorkbench/" + m_currentVersion).toUtf8());
 
     m_reply = m_nam.get(req);
@@ -375,6 +407,12 @@ void AppUpdater::downloadUpdate()
         m_timeout.start(30000);
         const QByteArray chunk = m_reply->readAll();
         if (chunk.isEmpty()) return;
+        if (m_downloadFile.size()+chunk.size()>1024LL*1024*1024) {
+            abortActive();
+            cleanupTempFile();
+            setState("error","安装包超过 1 GiB，已停止下载");
+            return;
+        }
         if (m_downloadFile.write(chunk) != chunk.size()) {
             const QString err = m_downloadFile.errorString();
             abortActive();
@@ -403,12 +441,13 @@ void AppUpdater::downloadUpdate()
         const QByteArray tail = r->readAll();
         r->deleteLater();
 
-        if (!tail.isEmpty() && m_downloadFile.isOpen()) {
-            m_downloadFile.write(tail);
+        bool saved=m_downloadFile.isOpen();
+        if (saved && !tail.isEmpty()) {
+            saved=m_downloadFile.write(tail)==tail.size();
             m_hasher.addData(tail);
         }
         if (m_downloadFile.isOpen()) {
-            m_downloadFile.flush();
+            saved=m_downloadFile.flush() && saved && m_downloadFile.size()>0 && m_downloadFile.size()<=1024LL*1024*1024;
             m_downloadFile.close();
         }
 
@@ -418,14 +457,18 @@ void AppUpdater::downloadUpdate()
             return;
         }
 
+        if (!saved || httpStatus!=200) {
+            cleanupTempFile();
+            setState("error","安装包下载或保存不完整");
+            return;
+        }
         const QString actualSha = QString::fromLatin1(m_hasher.result().toHex()).toLower();
-        if (!m_expectedSha256.isEmpty() && actualSha != m_expectedSha256) {
+        if (!validDigest(m_expectedSha256) || actualSha != m_expectedSha256) {
             cleanupTempFile();
             setState(QStringLiteral("error"), QStringLiteral("安装包 SHA-256 校验失败，已删除损坏文件"));
             return;
         }
 
-        QFile::remove(finalPath);
         if (!QFile::rename(m_tempFilePath, finalPath)) {
             cleanupTempFile();
             setState(QStringLiteral("error"), QStringLiteral("无法重命名已下载的安装包"));
@@ -436,9 +479,7 @@ void AppUpdater::downloadUpdate()
         m_progress = 1.0;
         emit progressChanged();
         setState(QStringLiteral("ready"),
-                 m_expectedSha256.isEmpty()
-                     ? QStringLiteral("v") + m_latestVersion + QStringLiteral(" 下载完成，可立即安装更新")
-                     : QStringLiteral("v") + m_latestVersion + QStringLiteral(" 下载并通过 SHA-256 校验，可立即安装更新"));
+                 QStringLiteral("v") + m_latestVersion + QStringLiteral(" 下载并通过 SHA-256 校验，可立即安装更新"));
     });
 }
 
@@ -450,6 +491,15 @@ QString AppUpdater::installAndRestart()
     if (installGuard) {
         const auto problem = installGuard();
         if (!problem.isEmpty()) return problem;
+    }
+    QFile installer(m_downloadedPath);
+    QCryptographicHash check(QCryptographicHash::Sha256);
+    if (!validDigest(m_expectedSha256) || QFileInfo(installer).isSymLink() ||
+        !installer.open(QIODevice::ReadOnly) || !check.addData(&installer) ||
+        QString::fromLatin1(check.result().toHex())!=m_expectedSha256) {
+        m_downloadedPath.clear();
+        setState("error","安装前 SHA-256 复核失败，请重新下载");
+        return m_statusMessage;
     }
     // Launch Inno Setup silently with /RESTARTAPP so the upgraded version relaunches automatically.
     const QStringList args{

@@ -1,4 +1,7 @@
 #include "remoteaccess.h"
+#include "accountsession.h"
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QAbstractHttpServer>
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -133,13 +136,22 @@ QStringList proxies(const QString &setting)
 class RemoteHttpServer final : public QAbstractHttpServer
 {
   public:
-    using Handler = std::function<Response(const QHttpServerRequest &)>;
+    using Handler = std::function<Response(const QHttpServerRequest &,RemoteAccess::Deferred &)>;
     explicit RemoteHttpServer(Handler handler) : m_handler(std::move(handler))
     {
     }
     bool handleRequest(const QHttpServerRequest &req, QHttpServerResponder &tx) override
     {
-        auto reply = m_retired ? Response(Code::Gone) : m_handler(req);
+        RemoteAccess::Deferred deferred;
+        auto reply = m_retired ? Response(Code::Gone) : m_handler(req,deferred);
+        if (deferred) {
+            auto responder=std::make_shared<QHttpServerResponder>(std::move(tx));
+            deferred([responder](Response result){ send(*responder,std::move(result)); });
+        } else send(tx,std::move(reply));
+        return true;
+    }
+    static void send(QHttpServerResponder &tx,Response reply)
+    {
         auto h = reply.headers();
         h.replaceOrAppend("Cache-Control", "no-store");
         h.replaceOrAppend("X-Content-Type-Options", "nosniff");
@@ -149,7 +161,6 @@ class RemoteHttpServer final : public QAbstractHttpServer
                           "'none'; base-uri 'none'; form-action 'self'");
         reply.setHeaders(h);
         tx.sendResponse(reply);
-        return true;
     }
     void missingHandler(const QHttpServerRequest &, QHttpServerResponder &tx) override
     {
@@ -382,9 +393,12 @@ QString RemoteAccess::validate(const QJsonObject &o) const
 }
 std::unique_ptr<RemoteAccess::Listener> RemoteAccess::makeListener(const QJsonObject &o, QString &error)
 {
-    auto result = std::make_unique<Listener>([this](const QHttpServerRequest &r) {
+    auto result = std::make_unique<Listener>([this](const QHttpServerRequest &r,Deferred &pending) {
         const bool hsts=m_options["https"].toBool()&&forwardedSecure(r);
-        auto reply=handle(r);
+        auto reply=handle(r,pending);
+        if (hsts && pending) pending=[start=std::move(pending)](Send done) {
+            start([done](Response result){ done(withHeader(std::move(result),"Strict-Transport-Security","max-age=2592000")); });
+        };
         return hsts?withHeader(std::move(reply),"Strict-Transport-Security","max-age=2592000"):std::move(reply);
     });
     QHttpServerConfiguration cfg;
@@ -599,7 +613,31 @@ bool RemoteAccess::forwardedSecure(const QHttpServerRequest &r) const
         if(peersMatch(r.remoteAddress(),QHostAddress(ip)))return true;
     return false;
 }
-Response RemoteAccess::handle(const QHttpServerRequest &r)
+void RemoteAccess::setAccounts(AccountSession *accounts)
+{
+    m_accounts=accounts;
+    connect(accounts,&AccountSession::credentialsChanged,this,[this] {
+        ++m_accountEpoch;
+        for (const auto &key:m_sessions.keys())
+            if (!m_sessions.value(key).local) endSession(key);
+    });
+}
+QJsonObject RemoteAccess::Session::info() const
+{
+    return {{"csrf",QString::fromLatin1(csrf)},{"localSession",local},{"actor",actor},{"role",role},
+            {"canOperate",permits("write")},{"canConfigure",permits("configure")}};
+}
+bool RemoteAccess::Session::permits(const QString &kind) const
+{
+    if (local || role=="管理员" || kind=="trendQuery" || kind=="trendResult") return true;
+    if (kind=="accessSettings") return false;
+    if (role=="工程师") return true;
+    static const QSet<QString> operations{"read","write","batchConnection","connect","disconnect",
+        "startPreview","resetPreview","command","parameter","ack","cancelHold"};
+    return role=="操作员" && operations.contains(kind);
+}
+
+Response RemoteAccess::handle(const QHttpServerRequest &r,Deferred &defer)
 {
     if (r.url().toEncoded().size() > 2048)
         return json("请求地址过长", Code::UriTooLong);
@@ -641,7 +679,7 @@ Response RemoteAccess::handle(const QHttpServerRequest &r)
     }
     if (r.method() == Method::Get &&
         (path == "/" || path == "/app.js" || path == "/app.css" || path == "/shell.js" || path == "/engineering.js" || path=="/settings.js" ||
-         path=="/palettes.js" || path=="/appearance.js" || path=="/endpoints.js" || path=="/monitors.js" || path=="/variable-tooltip.js" ||
+         path=="/palettes.js" || path=="/appearance.js" || path=="/endpoints.js" || path=="/monitors.js" || path=="/variable-tooltip.js" || path=="/trend-plot.js" || path=="/trends.js" ||
          path=="/workbench.svg" || path=="/favicon.svg" ||
          path=="/wallpapers/blue-collage.png" || path=="/wallpapers/sakura-station.png" || path=="/wallpapers/comet-sky.jpg" ||
          path=="/wallpapers/street-graffiti.jpg" || path=="/wallpapers/azure-gaze.jpg" || path=="/wallpapers/asuka-shadow.jpg" ||
@@ -698,23 +736,51 @@ Response RemoteAccess::handle(const QHttpServerRequest &r)
         if(!openingLocal && local)return json("本机浏览器可直接打开工作台",Code::Forbidden);
         if (!openingLocal && m_attempts.value(peer).count >= 8)
             return json("连续登录失败，请稍后重试", Code::TooManyRequests);
-        const auto password = body["password"].toString();
-        if (!openingLocal && (password.isEmpty() || password.size() > 4096 ||
-            !equal(verifier(password, m_options["salt"].toString().toLatin1()),
-                   m_options["hash"].toString().toLatin1())))
-        {
-            auto &failed = m_attempts[peer];
-            failed.count++;
-            failed.expires = now + 60000;
-            return json("口令不正确", Code::Unauthorized);
-        }
-        if(!openingLocal)m_attempts.remove(peer);
-        endSession(key);
-        key = nonce();
-        const auto csrf = nonce();
-        m_sessions.insert(key, {csrf, now + 8LL * 3600000,local});
-        return withHeader(Response(QJsonObject{{"csrf", QString::fromLatin1(csrf)},{"localSession",local}}), "Set-Cookie",
-                          cookieName + key + cookieTail);
+        const auto actor=body.value("account").toString().trimmed();
+        const auto password=body.value("password").toString();
+        const auto open=[this,local,key,cookieName,cookieTail,peer](QString name,QString role) {
+            endSession(key);
+            const auto id=nonce();
+            Session session{nonce(),QDateTime::currentMSecsSinceEpoch()+8LL*3600000,local,name,role};
+            m_sessions.insert(id,session);
+            invoke("audit",{{"actor",name},{"role",role},{"ip",peer.toString()},{"action","登录"}});
+            return withHeader(Response(session.info()),"Set-Cookie",cookieName+id+cookieTail);
+        };
+        if (openingLocal) return open("本机浏览器","本机");
+        if (password.isEmpty() || password.size()>4096 || actor.size()>32)
+            return json("账号或口令无效",Code::Unauthorized);
+        if (m_verifying.contains(peer) || m_verifying.size()>=4) return json("正在验证，请稍后重试",Code::TooManyRequests);
+        const auto epoch=m_accountEpoch;
+        const auto revision=m_revision;
+        const auto options=m_options;
+        const auto verify=!actor.isEmpty() && m_accounts ? m_accounts->remoteLogin(actor,password) :
+            std::function<QVariantMap()>([options,password,actor]()->QVariantMap {
+                if (!actor.isEmpty() || !equal(verifier(password,options["salt"].toString().toLatin1()),
+                        options["hash"].toString().toLatin1())) return {};
+                return {{"actor","共享巡检"},{"role","员工"}};
+            });
+        m_verifying.insert(peer);
+        defer=[this,verify,peer,epoch,revision,open](Send done) {
+            auto *watcher=new QFutureWatcher<QVariantMap>(this);
+            connect(watcher,&QFutureWatcher<QVariantMap>::finished,this,[=] {
+                const auto identity=watcher->result();
+                watcher->deleteLater();
+                m_verifying.remove(peer);
+                if (m_revision!=revision || epoch!=m_accountEpoch || !m_listener)
+                    return done(json("登录设置已变更，请重试",Code::Unauthorized));
+                if (identity.isEmpty()) {
+                    auto &failed=m_attempts[peer];
+                    ++failed.count;
+                    failed.expires=QDateTime::currentMSecsSinceEpoch()+60000;
+                    invoke("audit",{{"actor","未登录"},{"ip",peer.toString()},{"action","身份验证失败"},{"failed",true}});
+                    return done(json("账号或口令不正确，或账号已停用",Code::Unauthorized));
+                }
+                m_attempts.remove(peer);
+                done(open(identity["actor"].toString(),identity["role"].toString()));
+            });
+            watcher->setFuture(QtConcurrent::run(verify));
+        };
+        return Response(Code::Accepted);
     }
     auto session = m_sessions.find(key);
     if (session == m_sessions.end() || session->expires <= now)
@@ -725,13 +791,25 @@ Response RemoteAccess::handle(const QHttpServerRequest &r)
     if (post && !equal(session->csrf, r.value("x-workbench-csrf")))
         return json("会话校验失败，请刷新", Code::Forbidden);
     if (path == "/api/session" && !post && r.method() == Method::Get)
-        return Response(QJsonObject{{"csrf", QString::fromLatin1(session->csrf)},{"localSession",local}});
+        return Response(session->info());
+    const QJsonObject identity{{"request",QString::fromLatin1(nonce().left(16))},{"actor",session->actor},{"role",session->role},{"ip",r.remoteAddress().toString()}};
+    const auto audit=[this,identity](const QString &action,bool failed=false) {
+        auto entry=identity;
+        entry["action"]=action;
+        entry["failed"]=failed;
+        invoke("audit",entry);
+    };
     if (path == "/api/logout" && post)
     {
+        audit("退出登录");
         endSession(key);
         return withHeader(Response(QJsonObject{{"ok", true}}), "Set-Cookie", cookieName+"; Max-Age=0" + cookieTail);
     }
     if(path=="/api/settings" && post){
+        if(!session->permits("accessSettings")) {
+            audit("拒绝修改访问设置",true);
+            return json("访问设置仅限管理员",Code::Forbidden);
+        }
         if(local)return json("本机免登录时，请在 Qt 工作台桌面管理访问设置",Code::Forbidden);
         if(body["revision"].toString()!=m_revision)return json("访问设置已被修改，请重新打开后核对",Code::Conflict);
         QVariantMap changes;
@@ -745,20 +823,31 @@ Response RemoteAccess::handle(const QHttpServerRequest &r)
         for(const auto &name:keys)if(fields.contains(name))changes.insert(name,fields[name].toVariant());
         if(section=="password" && fields["password"].toString().isEmpty())return json("请输入新口令",Code::BadRequest);
         const auto error=apply(changes,section=="password"?fields["password"].toString():QString{});
+        audit("修改访问设置 · "+section,!error.isEmpty());
         if(!error.isEmpty())return json(error,Code::Conflict);
         return Response(QJsonObject{{"settings",overview(local)},{"relogin",!m_sessions.contains(key)}});
     }
     if ((path == "/api/state" && r.method() == Method::Get) || (path == "/api/action" && post))
     {
+        const auto kind=body.value("kind").toString();
+        if (post && !session->permits(kind)) {
+            audit("拒绝未授权操作 · "+kind.left(40),true);
+            return json("当前账号无此权限，请使用有权限的个人账号登录",Code::Forbidden);
+        }
+        body["identity"]=identity;
         body["owner"] = QString::fromLatin1(QCryptographicHash::hash(key, QCryptographicHash::Sha256).toHex());
         if (!post) {
             body["watchRaw"] = r.query().queryItemValue("raw");
+            body["deltas"] = r.value("x-workbench-deltas") == "1";
             const auto cursor = r.value("x-workbench-cursor");
             if (r.query().isEmpty() && !r.value("if-none-match").isEmpty() && !cursor.isEmpty() && cursor.size() <= 256)
                 body["cursor"] = QString::fromLatin1(cursor);
         }
         auto result = invoke(post ? "action" : "state", body);
-        if (!post && r.query().queryItemValue("settings") == "1")
+        if (post && kind!="trendResult" && (kind!="trendQuery" || body["csv"].toBool()) && !kind.endsWith("Preview") && !kind.startsWith("parse") && !kind.endsWith("Pack")
+            && kind!="inspectAddress" && kind!="deviceFormOptions")
+            audit(kind.left(40)+(result.contains("error")?" · 已拒绝":result.contains("ticket")?" · 已受理":" · 已完成"),result.contains("error"));
+        if (!post && (local || session->role=="管理员") && r.query().queryItemValue("settings") == "1")
             result["access"] = overview(local);
         if (!post && !result.contains("error")) {
             // Compare section versions before marshaling large point tables and logs.

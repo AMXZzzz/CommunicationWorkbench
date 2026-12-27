@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <functional>
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QVariantList>
@@ -40,6 +41,8 @@ public:
     bool canOperate() const { return canConfigure() || m_role=="操作员"; }
     bool busy() const { return m_busy; }
     QVariantList accounts() const;
+    // Snapshot a verifier for the HTTP worker without changing the desktop identity.
+    std::function<QVariantMap()> remoteLogin(const QString &name,const QString &password) const;
     Q_INVOKABLE void login(QString name,QString password);
     Q_INVOKABLE void setup(QString name,QString password);
     Q_INVOKABLE void logout();
@@ -50,6 +53,7 @@ public:
     Q_INVOKABLE void removeAccount(QString name);
 signals:
     void changed();
+    void credentialsChanged();
     void result(QString error);
     // Delivered only to the active form, once, after the account file commits.
     void recoveryCodeIssued(QString code);

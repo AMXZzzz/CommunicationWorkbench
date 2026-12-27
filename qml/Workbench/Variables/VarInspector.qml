@@ -23,6 +23,7 @@ Rectangle {
     property string message: ""
     signal dismiss()
     signal editRequested()
+    signal trendRequested()
     signal readRequested()
     signal writeRequested(string value)
     signal removeRequested()
@@ -117,6 +118,11 @@ Rectangle {
                             }
                         }
                     }
+                }
+                VarAction {
+                    objectName:"variableTrend";text:"趋势与历史";theme:panel.theme;Layout.fillWidth:true
+                    visible:!!panel.entry && panel.entry.access!=="WO" && !panel.isRaw && !["String","StringFp","Hex"].includes(panel.entry.kind)
+                    onClicked:panel.trendRequested()
                 }
                 ColumnLayout {
                     Layout.topMargin:7;Layout.fillWidth:true;spacing:6

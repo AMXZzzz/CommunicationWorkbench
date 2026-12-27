@@ -32,7 +32,7 @@ ScrollView {
         if (secure) return phoneUrl ? "远程访问请通过已配置的 HTTPS 入口登录。" : "已启用强制 HTTPS，请检查监听状态和「反向代理」中的外部 HTTPS 入口。"
         if (!network) return "未检测到局域网 IPv4 地址。请连接 Wi-Fi 或网线后刷新网卡。"
         if (!phoneUrl) return "请填写 1 至 65535 之间的监听端口。"
-        if (phoneListening) return "在同一局域网的手机或电脑上，用浏览器打开上方网址，输入访问口令登录。"
+        if (phoneListening) return "在同一局域网打开上方网址，用共享口令巡检或用个人账号操作。"
         if (needsPassword) return "请先在「访问口令」中设置口令并保存，再回到这里填入监听 IP。本机仍可免登录。"
         return (matchesDraft ? "" : "点击「填入监听 IP」，") + (serve.checked ? "" : "勾选「启用监听」，")
             + "保存设置后，再用其他设备访问。"
@@ -172,7 +172,7 @@ ScrollView {
             visible:root.section===1; columns:2; Layout.fillWidth:true; Layout.margins:14
             Caption{text:"本机访问"} Info{objectName:"localAccessStatus";text:"免登录";color:root.theme.okInk;font.bold:true}
             Caption{text:"远程访问"} Info{objectName:"remoteAccessStatus";text:root.needsPassword?"未设置口令，远程访问不可用":"必须验证口令 · 已设置";color:root.needsPassword?root.theme.amber:root.theme.okInk}
-            Info{Layout.columnSpan:2;secondary:true;text:"通过「浏览器访问」中的本机地址直接打开。局域网、反向代理和内网穿透均需口令。"}
+            Info{Layout.columnSpan:2;secondary:true;text:"本机直连免登录。远程共享口令仅供巡检，操作和配置请用个人账号登录。"}
             Caption{text:"新远程口令"} Input{id:secret;objectName:"newRemotePassword";Accessible.name:"新远程口令";enabled:!erase.checked;echoMode:TextInput.Password;placeholderText:root.needsPassword?"至少 4 个字符":"留空沿用现有口令"}
             Caption{text:"再次输入"} Input{id:again;objectName:"confirmRemotePassword";Accessible.name:"再次输入口令";enabled:!erase.checked;echoMode:TextInput.Password}
             Caption{text:"清除口令"} WorkbenchCheckBox{id:erase;objectName:"clearRemotePassword";theme:root.theme;text:"清除已保存的远程口令";enabled:!root.needsPassword && !root.remoteEnabled}

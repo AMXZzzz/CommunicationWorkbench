@@ -1,4 +1,5 @@
 #include <QtTest>
+#include "accountsession.h"
 #include <QLockFile>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
@@ -26,6 +27,14 @@ private slots:
         reserve.close();
         const auto file=folder.filePath("isolated.access.json");
         RemoteAccess web(file);
+        AccountSession accounts(folder.filePath("accounts.json"));
+        web.setAccounts(&accounts);
+        accounts.setup("Admin","test-only-345");
+        QTRY_VERIFY(accounts.administrator());
+        accounts.saveAccount("shift","操作员","test-only-456",true,true);
+        QTRY_COMPARE(accounts.accounts().size(),2);
+        accounts.saveAccount("tech","工程师","test-only-789",true,true);
+        QTRY_COMPARE(accounts.accounts().size(),3);
         QNetworkAccessManager client;
         client.setProxy(QNetworkProxy::NoProxy);
         int status=0;
@@ -82,6 +91,37 @@ private slots:
         QCOMPARE(remote["localSession"],QJsonValue(false));
         QVERIFY(!remote["csrf"].toString().isEmpty());
         QCOMPARE(call(primary)["csrf"],remote["csrf"]);
+        QCOMPARE(remote["canOperate"].toBool(),false);
+        call(primary,"action",{{"kind","write"},{"role","管理员"}},remote["csrf"].toString().toLatin1());
+        QCOMPARE(status,403);
+        auto login=[&](QString name,QString password) {
+            return call(primary,"login",{{"account",name},{"password",password}});
+        };
+        auto shift=login("shift","test-only-456");
+        QCOMPARE(status,200);
+        QCOMPARE(shift["role"].toString(),"操作员");
+        QVERIFY(shift["canOperate"].toBool() && !shift["canConfigure"].toBool());
+        call(primary,"action",{{"kind","configure"}},shift["csrf"].toString().toLatin1());
+        QCOMPARE(status,403);
+        call(primary,"action",{{"kind","rawSend"}},shift["csrf"].toString().toLatin1());
+        QCOMPARE(status,403);
+        call(primary,"action",{{"kind","command"}},shift["csrf"].toString().toLatin1());
+        QCOMPARE(status,409); // Passed authorization. No project bridge in this test.
+        auto tech=login("tech","test-only-789");
+        QCOMPARE(status,200);
+        QVERIFY(tech["canConfigure"].toBool());
+        call(primary,"settings",{{"section","password"}},tech["csrf"].toString().toLatin1());
+        QCOMPARE(status,403);
+        accounts.saveAccount("tech","员工","",false,false);
+        QTRY_VERIFY(!accounts.busy());
+        call(primary);
+        QCOMPARE(status,401);
+        login("tech","test-only-789");
+        QCOMPARE(status,401);
+        QCOMPARE(accounts.user(),"Admin");
+        auto admin=login("Admin","test-only-345");
+        QCOMPARE(admin["role"].toString(),"管理员");
+        QCOMPARE(status,200);
         QCOMPARE(call(local)["csrf"],localInfo["csrf"]);
         QVERIFY(!web.apply({{"clearPassword",true}},{}).isEmpty());
         QVERIFY(web.apply({},"temporary-two").isEmpty());
@@ -267,7 +307,7 @@ private:
         }
 
         std::array<int,count> visits{};
-        int answered=0;
+        int answered=0,observations=0;
         peer->setSocketOption(QAbstractSocket::LowDelayOption,1);
         const auto responder=connect(peer,&QTcpSocket::readyRead,peer,[&]{
             while(peer->bytesAvailable()>=12){
@@ -275,10 +315,14 @@ private:
                 const int address=qFromBigEndian<quint16>(request.data()+8);
                 QVERIFY(address<count);
                 QCOMPARE(request.mid(6,2).toHex(),"0103");
-                QCOMPARE(request.mid(10,2).toHex(),"0001");
-                // The counter cycles in the high byte. The low byte identifies the register.
-                auto reply=request.left(4)+QByteArray::fromHex("0005010302");
-                reply.append(char(++visits[address])).append(char(address));
+                const int words=qFromBigEndian<quint16>(request.data()+10);
+                QCOMPARE(words,qMin(120,count-address));
+                QVERIFY(address==0 || address==120 || address==240);
+                auto reply=request.left(4);
+                reply.append(char(0)).append(char(3+2*words)).append(char(1)).append(char(3)).append(char(2*words));
+                for(int i=address;i<address+words;++i)
+                    reply.append(char(++visits[i])).append(char(i));
+                observations+=words;
                 peer->write(reply);
                 ++answered;
             }
@@ -295,7 +339,7 @@ private:
         runFor(1000);
         const auto first=call("state");
         QCOMPARE(first["readings"].toArray().size(),count);
-        const int start=answered;
+        const int start=answered,baseline=observations;
         QElapsedTimer elapsed;
         elapsed.start();
         QJsonArray readings;
@@ -307,7 +351,11 @@ private:
             readings=update["readings"].toArray();
         }
         qInfo("Loopback Modbus TCP: %d points, 200 ms, %d responses, %lld ms, %.1f points/s",
-              count,answered-start,elapsed.elapsed(),(answered-start)*1000.0/elapsed.elapsed());
+              count,answered-start,elapsed.elapsed(),(observations-baseline)*1000.0/elapsed.elapsed());
+        QVERIFY(observations-baseline>(answered-start)*60);
+        const auto metrics=call("state")["diagnostics"].toObject()["local"].toObject();
+        QVERIFY(metrics["frames"].toInt()>0);
+        QVERIFY(metrics["p95"].toDouble()>=metrics["p50"].toDouble());
         QCOMPARE(readings.size(),count);
         for(int i=0;i<count;++i){
             const auto sample=readings.at(i).toObject();

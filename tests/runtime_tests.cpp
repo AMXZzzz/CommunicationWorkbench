@@ -42,6 +42,78 @@ class RuntimeTests : public QObject
 {
     Q_OBJECT
 private slots:
+    void continuousReadPlan()
+    {
+        auto row=[](QString a,QString kind="UInt16",int period=200) {
+            return QVariantMap{{"deviceId","D"},{"address",a},{"key",a},{"kind",kind},{"period",period},{"poll",true}};
+        };
+        auto target=row("432481","Int32");
+        target["decimals"]=1;
+        const auto blocks=Polling::plan({row("400031.4","Bool"),row("400031"),target,row("432483","Int32"),
+            row("432485","Int32"),row("432487","UInt16",2400),row("300031"),row("400035")},"modbus-tcp","CDAB");
+        QCOMPARE(blocks.size(),5);
+        for (const auto &block:blocks) {
+            if (block.parts.size()==2) {
+                QCOMPARE(block.row["address"].toString(),"holding:30");
+                QCOMPARE(block.parts[0].decode(QByteArray::fromHex("0011")),"ON");
+                QCOMPARE(block.parts[1].decode(QByteArray::fromHex("0011")),"17");
+            }
+            if (block.parts.size()==3) {
+                QCOMPARE(block.row["byteLength"].toInt(),12);
+                QCOMPARE(block.parts[0].decode(QByteArray::fromHex("064000000000000000000000")),"160.0");
+            }
+        }
+        QVariantList points;
+        for(int i=0;i<150;++i) points.append(row(QString::number(400001+i)));
+        const auto ranges=Polling::plan(points,"modbus-rtu","ABCD");
+        QCOMPARE(ranges.size(),2);
+        QCOMPARE(ranges.first().parts.size(),120);
+        QCOMPARE(Polling::plan({row("DT10"),row("DT11"),row("LD12")},"panasonic-mewtocol","ABCD").size(),2);
+        const auto s7=Polling::plan({row("DB3.DBW0"),row("DB3.DBX1.7","Bool"),row("DB4.DBW2")},"siemens-s7-1200","ABCD");
+        QCOMPARE(s7.size(),2);
+        QCOMPARE(s7[0].parts.at(1).decode(QByteArray::fromHex("0080")),"ON");
+
+        FieldScheduler scheduler;
+        scheduler.configureRoute("D","modbus-tcp","ABCD");
+        QSignalSpy reads(&scheduler,&FieldScheduler::readRequested);
+        QSignalSpy samples(&scheduler,&FieldScheduler::pollResult);
+        auto paused=row("400033");
+        paused["poll"]=false;
+        scheduler.replacePolling({row("400031"),row("400032"),paused},1);
+        scheduler.linkState("D","online");
+        QTRY_COMPARE(reads.size(),1);
+        QCOMPARE(reads[0][2].toMap()["byteLength"].toInt(),4);
+        scheduler.complete("D",reads[0][1].toString(),"read","00 01 00 02",{});
+        QCOMPARE(samples.size(),2);
+        QCOMPARE(samples[1][3].toString(),"2");
+        QCOMPARE(samples[0][5],samples[1][5]);
+        QTRY_COMPARE(reads.size(),2);
+        scheduler.complete("D",reads[1][1].toString(),"read",{},"unsupported");
+        QTRY_COMPARE(reads.size(),3);
+        QCOMPARE(reads[2][2].toMap()["address"].toString(),"400031");
+        scheduler.complete("D",reads[2][1].toString(),"read","1",{});
+        QTRY_COMPARE(reads.size(),4);
+        QCOMPARE(reads[3][2].toMap()["address"].toString(),"400032");
+        scheduler.replacePolling({row("400034")},1);
+        scheduler.complete("D",reads[3][1].toString(),"read","old",{});
+        QCOMPARE(samples.size(),3);
+        QTRY_COMPARE(reads.size(),5);
+        QCOMPARE(reads.last()[2].toMap()["address"].toString(),"400034");
+    }
+
+    void trafficQuantiles()
+    {
+        TrafficWindow stats;
+        for(int i=1;i<=100;++i) stats.record(i*1000,false,false,3);
+        stats.record(2000000,true,true,0);
+        auto data=stats.snapshot();
+        QCOMPARE(data["p50"].toDouble(),50.);
+        QCOMPARE(data["p95"].toDouble(),95.);
+        QCOMPARE(data["frames"].toInt(),101);
+        QCOMPARE(data["timeouts"].toInt(),1);
+        QCOMPARE(data["rps"].toDouble(),300.);
+    }
+
     void largePollingPlanAndGenerationFence()
     {
         FieldScheduler scheduler;

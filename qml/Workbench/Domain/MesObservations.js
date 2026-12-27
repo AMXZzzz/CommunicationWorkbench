@@ -211,7 +211,7 @@ function observations(catalog,lines,previous,now) {
             const last=prior && definition===prior.definition?prior:null
             if(last && hit===false){ended.push(Object.assign({},last,{endedAt:now,reason:"条件已恢复",value:current}));continue}
             if(!last && hit!==true)continue
-            active.push({key:key,definition:definition,lineId:line.id,lineName:line.name,stationId:owner.id,deviceId:owner.deviceId,stationName:stationName(catalog,owner),
+            active.push({key:key,variableKey:rule.variableKey,definition:definition,lineId:line.id,lineName:line.name,stationId:owner.id,deviceId:owner.deviceId,stationName:stationName(catalog,owner),
                 name:rule.name||stationName(catalog,owner)+" · "+(point?.name || "报警"),code:rule.code||"",severity:rule.severity,advice:rule.advice||"",raisedAt:last?.raisedAt??Math.max(now,(prior?.raisedAt||0)+1),
                 ackedAt:last?.ackedAt||0,waiting:hit===null,value:current??last?.value,variable:point?.name||rule.variableKey,
                 device:device?.name||owner.deviceId,endpoint:device?.endpoint||"",address:point?.address||"",

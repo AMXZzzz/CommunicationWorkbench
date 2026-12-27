@@ -257,7 +257,23 @@ private slots:
         QCOMPARE(updater.installAndRestart(),QStringLiteral("脉冲复位尚未确认"));
         QCOMPARE(started.size(),0);
         QCOMPARE(updater.state(),"ready");
-        QFile::remove(updater.downloadedPath());
+        const auto packagePath=updater.downloadedPath();
+        QFile changed(packagePath);
+        QVERIFY(changed.open(QIODevice::Append));
+        changed.write("changed");
+        changed.close();
+        updater.installGuard={};
+        QVERIFY(updater.installAndRestart().contains("SHA-256"));
+        QCOMPARE(started.count(),0);
+        QFile::remove(packagePath);
+        for (const auto digest:QStringList{"","00","not-a-digest"}) {
+            manifestBody=QString(R"({"version":"1.1.1","url":"Setup.exe","sha256":"%1"})").arg(digest).toUtf8();
+            updater.checkForUpdates(false);
+            QTRY_COMPARE_WITH_TIMEOUT(updater.state(),"error",3000);
+            QVERIFY(!updater.updateAvailable());
+            QVERIFY(updater.statusMessage().contains("SHA-256"));
+        }
+        QVERIFY(!AppUpdater::resolveFeedUrl("http://example.org/release.json").isValid());
 
         // 2. SHA-256 mismatch -> rejected and temp file deleted
         manifestBody = QString(R"({"version":"1.1.1","url":"Test-Setup-1.1.1.exe","sha256":"%1"})").arg(badSha).toUtf8();
@@ -278,6 +294,10 @@ private slots:
         QVERIFY(updater.downloadUrl().endsWith("App-Setup-1.2.0.exe"));
 
         QCOMPARE(updater.expectedSha256(),badSha);
+        updater.saveSettings(base+"/other-feed.json",true);
+        QVERIFY(!updater.updateAvailable() && updater.state()=="idle");
+        QVERIFY(updater.latestVersion().isEmpty() && updater.expectedSha256().isEmpty());
+        updater.setFeedUrl(base + "/github.json");
         manifestBody = "invalid";
         updater.checkForUpdates(false);
         QTRY_COMPARE_WITH_TIMEOUT(updater.state(), "error", 3000);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.42 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.45 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -8,7 +8,7 @@ if(NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/out/$<CONFIG>")
 endif()
 
-find_package(Qt6 6.10 REQUIRED COMPONENTS Quick QuickControls2 Network SerialPort HttpServer Widgets Concurrent)
+find_package(Qt6 6.10 REQUIRED COMPONENTS Quick QuickControls2 Network SerialPort HttpServer Widgets Concurrent Sql)
 qt_standard_project_setup()
 
 # ============================================================================
@@ -26,6 +26,7 @@ target_link_libraries(workbench_core PUBLIC Qt6::Core Qt6::Network Qt6::SerialPo
 
 add_library(workbench_application STATIC
     src/application/fieldservice.h src/application/fieldservice.cpp
+    src/application/readplan.h src/application/readplan.cpp
     src/application/fieldscheduler.h src/application/fieldscheduler.cpp
 )
 target_include_directories(workbench_application PUBLIC src/application)
@@ -33,11 +34,12 @@ target_link_libraries(workbench_application PUBLIC workbench_core)
 
 add_library(workbench_storage STATIC
     src/platform/accountsession.cpp src/platform/accountsession.h
-    src/core/projectstore.h src/core/projectstore.cpp
+    src/core/projectstore.cpp src/core/projectstore.h
+    src/core/trendstore.cpp src/core/trendstore.h src/core/csv.h
     src/platform/singleinstance.h src/platform/singleinstance.cpp
 )
 target_include_directories(workbench_storage PUBLIC src/core src/platform)
-target_link_libraries(workbench_storage PUBLIC Qt6::Core Qt6::Network Qt6::Concurrent)
+target_link_libraries(workbench_storage PUBLIC Qt6::Core Qt6::Network Qt6::Concurrent Qt6::Sql)
 
 add_library(workbench_models STATIC
     src/models/variabletablemodel.h src/models/variabletablemodel.cpp
@@ -134,6 +136,7 @@ if(MSVC)
 endif()
 
 set(remote_assets
+    remote/trend-plot.js remote/trends.js
     remote/index.html remote/app.css remote/app.js remote/shell.js remote/engineering.js remote/settings.js
     remote/palettes.js remote/appearance.js remote/endpoints.js remote/monitors.js remote/variable-tooltip.js
     remote/workbench.svg remote/favicon.svg
@@ -237,7 +240,7 @@ if(WORKBENCH_BUILD_TESTS)
 
     # End-to-end HTTP tests run the packaged entry point with a temporary project and loopback only.
     qt_add_executable(workbench_remote_tests tests/remote_tests.cpp src/remote/remoteaccess.cpp src/remote/remoteaccess.h)
-    target_link_libraries(workbench_remote_tests PRIVATE Qt6::Network Qt6::Test Qt6::Qml Qt6::HttpServer)
+    target_link_libraries(workbench_remote_tests PRIVATE workbench_storage Qt6::Network Qt6::Test Qt6::Qml Qt6::HttpServer)
     if(WIN32)
         target_link_libraries(workbench_remote_tests PRIVATE iphlpapi)
     endif()

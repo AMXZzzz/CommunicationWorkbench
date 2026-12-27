@@ -4,6 +4,13 @@ import QtQml.Models
 QtObject {
     id: journal
     property var store:null
+    property var desktop:null
+    property var web:null
+    function identify(source){
+        const s=source||web||{name:"本机"}
+        const actor=s.actor || (s.id?s.name:desktop?.user||"本机")
+        return Object.assign({},s,{actor,role:s.role||(s.id?"扩展":desktop?.role||""),ip:s.ip||"本机"})
+    }
     readonly property ListModel records:ListModel {}
     property var queue:[]
     property var latest:new Map()
@@ -32,17 +39,21 @@ QtObject {
         }
         return names
     }
-    function record(source,kind,message,failed=false,signature="",input=""){
+    function record(source,kind,message,failed=false,signature="",input="",fields={}){
+        const identity=identify(source)
         const stamp=Qt.formatDateTime(new Date(),"yyyy-MM-dd HH:mm:ss.zzz")
         const text=String(message??"").replace(/[\r\n\t]+/g," ").slice(0,1024)
-        const row={stamp,source:String(source.name),project:String(source.id||""),kind,message:text,
-            failed:!!failed,signature,input:String(input).slice(0,128)}
+        const row={stamp,source:String(identity.name),project:String(identity.id||""),kind,message:text,
+            actor:identity.actor,role:identity.role,ip:identity.ip,request:String(identity.request||""),
+            device:fields.device||"",point:fields.point||"",address:fields.address||"",
+            oldValue:fields.oldValue??"",observedAt:String(fields.observedAt||""),newValue:fields.newValue??"",
+            result:fields.result||(failed?"失败":"成功"),failed:!!failed,signature,input:String(input).slice(0,128)}
         add(row,true)
     }
     function add(row,persist) {
         if(row.project)latest.set(row.project,row)
         if(row.signature&&!row.failed&&row.kind==="写入")writes.set(row.signature,row)
-        records.insert(0,row)
+        records.insert(0,Object.assign({actor:"",ip:"",role:"",point:"",oldValue:"",newValue:""},row))
         if(records.count>300)records.remove(300)
         ++revision
         if(!persist||!store?.appendActions)return
