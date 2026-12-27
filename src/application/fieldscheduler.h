@@ -7,7 +7,9 @@
 #include <QVariantMap>
 #include <functional>
 #include <queue>
+#include <array>
 #include "readplan.h"
+#include "pulseguard.h"
 
 // All deadlines and wire completions belong to the transport event loop.
 // Only snapshots, correlation tokens and outcomes cross the thread boundary.
@@ -25,6 +27,10 @@ public:
                               const QString &value, const QString &error);
     Q_INVOKABLE void linkState(const QString &id, const QString &state);
     void cancelPulse(const QString &id);
+    PulseGuard guard;
+    void diagnostics(QVariantMap &links,QVariantMap &periods) const;
+    Q_INVOKABLE void manualRead(const QString &id,const QString &token,const QVariantMap &row);
+    void manualWrite(const QString &id,const QString &token,const QVariantMap &row,const QString &input);
 
 signals:
     void readRequested(QString id, QString token, QVariantMap row);
@@ -37,11 +43,24 @@ private:
     struct Poll {
         qint64 due = 0;
         Polling::Read read;
+        // Temporary single-register probes never become permanent schedules.
+        bool once=false;
         bool operator<(const Poll &other) const {
             return due == other.due ? read.index > other.read.index : due > other.due;
         }
     };
+    struct Intervals {
+        qint64 last=-1;
+        std::array<int,16> ms{};
+        int count=0,cursor=0;
+        void sample(qint64 now);
+        QVariantMap stats() const;
+    };
+    struct Volume {qint64 second=-1;int points=0,frames=0;};
     struct Route {
+        QHash<QString,Intervals> timings;
+        std::array<Volume,10> volume{};
+        QHash<int,QString> degraded;
         std::priority_queue<Poll> points;
         QString pending;
         Poll active;
@@ -69,4 +88,5 @@ private:
     QHash<QString, Route> m_routes;
     QHash<QString, Pulse> m_pulses;
     QSet<QString> m_online;
+    QMap<QPair<QString,QString>,QVariantMap> m_manual;
 };

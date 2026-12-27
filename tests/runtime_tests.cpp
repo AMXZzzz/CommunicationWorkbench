@@ -3,6 +3,8 @@
 #include "workbenchruntime.h"
 #include "fieldservice.h"
 #include "fieldscheduler.h"
+#include "pulseguard.h"
+#include <QTemporaryDir>
 #include <QSignalSpy>
 #include <QProcess>
 #include <QScopeGuard>
@@ -42,6 +44,69 @@ class RuntimeTests : public QObject
 {
     Q_OBJECT
 private slots:
+    void uncertainPulseSurvivesRenameAndRestart()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path=dir.filePath("pulse.json");
+        const QVariantMap device{{"protocol","modbus-tcp"},{"endpoint","127.0.0.1:1502"},{"station",1}};
+        QVariantMap bit{{"kind","Bool"},{"address","400031.3"},{"byteLength",1}};
+        {
+            PulseGuard guard;
+            guard.open(path);
+            guard.route("old",device);
+            guard.uncertain("old",bit);
+            QVERIFY(!guard.status("old").isEmpty());
+        }
+        PulseGuard guard;
+        guard.open(path);
+        guard.route("new",device);
+        auto neighbor=bit;
+        neighbor["address"]="400031.2";
+        QVERIFY(guard.blocked("new",neighbor).isEmpty());
+        QVERIFY(!guard.blocked("new",{{"kind","UInt16"},{"address","holding:30"}}).isEmpty());
+        guard.observe("new",neighbor,"OFF");
+        guard.observe("new",bit,"ON");
+        QVERIFY(!guard.blocked("new",bit).isEmpty());
+        bit["address"]="holding:30.3";
+        QVERIFY(!guard.blocked("new",bit).isEmpty());
+        guard.observe("new",bit,"OFF");
+        QVERIFY(guard.blocked("new",bit).isEmpty());
+        PulseGuard recovered;
+        recovered.open(path);
+        QVERIFY(!recovered.active());
+    }
+
+    void transientBlockFailureRecoversAndReportsIntervals()
+    {
+        FieldScheduler scheduler;
+        scheduler.configureRoute("D","modbus-tcp","ABCD");
+        QSignalSpy reads(&scheduler,&FieldScheduler::readRequested);
+        auto row=[](QString a) {
+            return QVariantMap{{"deviceId","D"},{"address",a},{"key",a},{"kind","UInt16"},{"period",120},{"poll",true}};
+        };
+        scheduler.replacePolling({row("400031"),row("400032")},1);
+        scheduler.linkState("D","online");
+        QTRY_COMPARE(reads.size(),1);
+        scheduler.complete("D",reads.last()[1].toString(),"read",{},"通讯超时");
+        QVariantMap links{{"D",QVariantMap()}},stats;
+        scheduler.diagnostics(links,stats);
+        QVERIFY(links["D"].toMap().contains("degraded"));
+        for (int i=0;i<2;++i) {
+            QTRY_COMPARE(reads.size(),i+2);
+            QCOMPARE(reads.last()[2].toMap()["kind"].toString(),"UInt16");
+            scheduler.complete("D",reads.last()[1].toString(),"read","1",{});
+        }
+        QTRY_COMPARE(reads.size(),4);
+        QCOMPARE(reads.last()[2].toMap()["byteLength"].toInt(),4);
+        scheduler.complete("D",reads.last()[1].toString(),"read","00010002",{});
+        links["D"]=QVariantMap();
+        scheduler.diagnostics(links,stats);
+        QVERIFY(!links["D"].toMap().contains("degraded"));
+        QCOMPARE(links["D"].toMap()["mergeRate"].toDouble(),20.);
+        QCOMPARE(stats["400032"].toMap()["count"].toInt(),1);
+    }
+
     void continuousReadPlan()
     {
         auto row=[](QString a,QString kind="UInt16",int period=200) {
@@ -169,12 +234,18 @@ private slots:
         service.pulseVariable("d","bad",row,"1",40);
         QTRY_COMPARE(results.size(),1);
         QVERIFY(!results.last()[4].toString().isEmpty());
-        service.pulseVariable("d","valid",row,"0001",40);
+        row["_desktopCommand"]=true;
+        QSignalSpy notices(&service,&FieldService::pulseNotice);
+        service.pulseVariable("d","valid",row,"0001",200);
         for(const auto &pdu:{"06001f0001","06001f0000"}){
             QTRY_VERIFY(peer->bytesAvailable()>=12);
             const auto request=peer->read(12);
             QCOMPARE(request.mid(7),QByteArray::fromHex(pdu));
             peer->write(request);
+            if (notices.isEmpty()) {
+                QTRY_VERIFY(!notices.isEmpty());
+                service.revokeDesktopWrites(); // Logout must not cancel the already acknowledged reset.
+            }
         }
         QTRY_COMPARE(results.size(),2);
         QVERIFY(results.last()[4].toString().isEmpty());
@@ -830,6 +901,30 @@ private slots:
         QCOMPARE(Modbus::prepare(bit,"CDAB",true,"1",request,true),QString());
         QCOMPARE(request.pdu.toHex(),"067ee60001");
     }
+    void revokedDesktopCommandStopsDuringBitRead()
+    {
+        FieldService service;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QSignalSpy states(&service,&FieldService::deviceStateChanged);
+        QSignalSpy results(&service,&FieldService::variableResult);
+        service.connectDevice("d",{{"protocol","modbus-tcp"},{"bitWriteMode","rmw"},
+            {"endpoint",QString("127.0.0.1:%1").arg(server.serverPort())}});
+        QTRY_VERIFY(server.hasPendingConnections());
+        const auto peer=server.nextPendingConnection();
+        QTRY_VERIFY(!states.isEmpty() && states.last()[1].toString()=="online");
+        QVariantMap row{{"kind","Bool"},{"address","400031.3"},{"access","RW"},{"_desktopCommand",true}};
+        service.writeVariable("d","old",row,"1");
+        QTRY_VERIFY(peer->bytesAvailable()>=12);
+        const auto first=peer->read(12);
+        QCOMPARE(first.mid(7),QByteArray::fromHex("03001e0001"));
+        service.revokeDesktopWrites();
+        peer->write(first.left(5)+QByteArray::fromHex("050103020010"));
+        QTRY_COMPARE(results.size(),1);
+        QVERIFY(results.last()[4].toString().contains("账号"));
+        QCOMPARE(peer->bytesAvailable(),0);
+    }
+
     void guardedBitQueueAndPulse()
     {
         FieldService service;
@@ -907,11 +1002,19 @@ private slots:
         QCOMPARE(notices.size(),3);
         QTest::qWait(275);
         QCOMPARE(peer->bytesAvailable(),0);
+        service.writeVariable("d","blocked",reset,"1");
+        QTRY_COMPARE(results.size(),7);
+        QVERIFY(results.last()[4].toString().contains("归零"));
+        QCOMPARE(peer->bytesAvailable(),0);
+        service.readVariable("d","check",reset);
+        frame(read,"03020010");
+        QTRY_COMPARE(results.size(),8);
+        QCOMPARE(results.last()[3].toString(),"OFF");
         service.writeVariable("d","disconnect",reset,"1");
         frame(read,"03020000");
         frame(read,nullptr);
         peer->abort();
-        QTRY_COMPARE(results.size(),7);
+        QTRY_COMPARE(results.size(),9);
         QVERIFY(!results.last()[4].toString().isEmpty());
         QCOMPARE(results.last()[2].toString(),"write");
     }

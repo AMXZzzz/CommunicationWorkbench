@@ -14,6 +14,7 @@ Rectangle {
     required property var theme
     property var entry: null
     property var lastWrite:null
+    property var cadence:null
     property bool online: false
     property bool canDismiss: false
     property string deviceName: ""
@@ -132,6 +133,9 @@ Rectangle {
                         ink:!panel.entry?panel.theme.ink:panel.entry.access==="RO"?panel.theme.accentInk:panel.entry.access==="WO"?panel.theme.amber:panel.entry.access==="RAW"?(panel.theme.dark?"#b79cf8":"#6d48b3"):panel.theme.okInk}
                     DetailRow {label:panel.isRaw?"接收起止符":"轮询周期";value:!panel.entry?"—":panel.isRaw?(panel.entry.rxStart||"无")+" / "+(panel.entry.rxEnd||"无"):panel.entry.access==="WO"?"只写不轮询":panel.entry.period+" ms（"+(panel.entry.poll?"开启":"已关")+"）"
                         ink:!panel.entry||panel.isRaw||panel.entry.access==="WO"?panel.theme.ink:panel.entry.poll?panel.theme.okInk:panel.theme.muted}
+                    DetailRow {visible:!!panel.entry?.poll && !panel.isRaw && panel.entry.access!=="WO"
+                        label:"实测均值 / 最慢";value:panel.cadence?.count?panel.cadence.mean+" / "+panel.cadence.max+" ms":"等待连续采样"
+                        ink:panel.theme.accentInk}
                     DetailRow {label:"最近读取";value:panel.entry?panel.entry.updated||"—":"—"}
                     DetailRow {visible:panel.writable;label:"最后写入来源";value:panel.lastWrite?.source||"暂无记录";ink:panel.theme.accentInk}
                     DetailRow {visible:panel.writable&&!!panel.lastWrite;label:"写入时间";value:panel.lastWrite?.stamp.slice(5,19)||""}

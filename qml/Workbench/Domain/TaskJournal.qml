@@ -57,7 +57,7 @@ QtObject {
     function add(row,persist) {
         if(row.project)latest.set(row.project,row)
         if(row.signature&&!row.failed&&row.kind==="写入")writes.set(row.signature,row)
-        records.insert(0,Object.assign({actor:"",ip:"",role:"",point:"",oldValue:"",newValue:""},row))
+        records.insert(0,Object.assign({actor:"",ip:"",role:"",point:"",oldValue:"",newValue:"",request:""},row))
         if(records.count>300)records.remove(300)
         ++revision
         if(!persist||!store?.appendActions)return

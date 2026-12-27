@@ -23,6 +23,7 @@
 #include <QProcessEnvironment>
 #include <QSet>
 #include <QTcpServer>
+#include <QTcpSocket>
 #include <functional>
 #include <algorithm>
 #ifdef Q_OS_WIN
@@ -206,6 +207,31 @@ class RemoteHttpServer final : public QAbstractHttpServer
     Handler m_handler;
     bool m_retired=false;
 };
+// QHttpServerResponder has no peer-disconnected signal. Keep non-owning
+// references to accepted TCP sockets so a closed tab releases its stream slot.
+class ClientServer final : public QTcpServer
+{
+    QSet<QTcpSocket*> peers;
+    void incomingConnection(qintptr descriptor) override
+    {
+        auto *peer=new QTcpSocket(this);
+        if (!peer->setSocketDescriptor(descriptor)) {delete peer;return;}
+        peers.insert(peer);
+        connect(peer,&QObject::destroyed,this,[this,peer]{peers.remove(peer);});
+        addPendingConnection(peer);
+    }
+public:
+    QTcpSocket *match(const QHttpServerRequest &request) const
+    {
+        for (auto *peer:peers)
+            if (peer->state()==QAbstractSocket::ConnectedState &&
+                peer->peerPort()==request.remotePort() && peer->localPort()==request.localPort() &&
+                peer->peerAddress()==request.remoteAddress() && peer->localAddress()==request.localAddress())
+                return peer;
+        return nullptr;
+    }
+};
+
 struct RemoteAccess::Listener
 {
     explicit Listener(RemoteHttpServer::Handler handler) : http(std::move(handler))
@@ -214,7 +240,7 @@ struct RemoteAccess::Listener
     RemoteHttpServer http;
     // QAbstractHttpServer owns the sockets. Remember their original endpoints for rollback.
     struct Endpoint {
-        QTcpServer *socket;
+        ClientServer *socket;
         QHostAddress address;
         quint16 port;
     };
@@ -224,7 +250,7 @@ struct RemoteAccess::Listener
 
     bool listen(const QHostAddress &address, quint16 port, QString &error)
     {
-        auto socket=std::make_unique<QTcpServer>();
+        auto socket=std::make_unique<ClientServer>();
         if(!socket->listen(address,port)){
             error=socket->errorString();
             return false;
@@ -654,6 +680,7 @@ void RemoteAccess::closeStreams(const QByteArray &key)
 {
     for(auto it=m_subscribers.begin();it!=m_subscribers.end();) {
         if (!key.isEmpty() && it->key!=key) {++it;continue;}
+        QObject::disconnect(it->disconnect);
         it->tx->writeEndChunked({});
         it=m_subscribers.erase(it);
     }
@@ -666,6 +693,7 @@ void RemoteAccess::publish()
     for(auto it=m_subscribers.begin();it!=m_subscribers.end();) {
         auto session=m_sessions.constFind(it->key);
         if (session==m_sessions.cend() || session->expires<=now || it->deadline<=now || it->bytes>=2*1024*1024) {
+            QObject::disconnect(it->disconnect);
             it->tx->writeEndChunked({});
             it=m_subscribers.erase(it);
         } else ++it;
@@ -904,7 +932,12 @@ Response RemoteAccess::handle(const QHttpServerRequest &r,Deferred &defer,Stream
         if (m_subscribers.size()>=32 || std::count_if(m_subscribers.cbegin(),m_subscribers.cend(),
                 [&key](const Subscriber &s){return s.key==key;})>=6)
             return json("实时连接已满，请使用增量轮询",Code::TooManyRequests);
-        stream=[this,key,now,secure](QHttpServerResponder &&response){
+        QPointer<QTcpSocket> peer;
+        if (m_listener) for (const auto &ep:m_listener->endpoints) {
+            peer=ep.socket->match(r);
+            if (peer) break;
+        }
+        stream=[this,key,now,secure,peer](QHttpServerResponder &&response){
             auto tx=std::make_shared<QHttpServerResponder>(std::move(response));
             QHttpHeaders headers;
             headers.append("Content-Type","text/event-stream");
@@ -914,7 +947,17 @@ Response RemoteAccess::handle(const QHttpServerRequest &r,Deferred &defer,Stream
             if (secure) headers.append("Strict-Transport-Security","max-age=2592000");
             tx->writeBeginChunked(headers);
             tx->writeChunk(": ready\n\n");
-            m_subscribers.append(Subscriber{key,now+20000,0,tx});
+            Subscriber subscriber{key,now+20000,0,tx,{}};
+            if (peer) {
+                std::weak_ptr<QHttpServerResponder> target=tx;
+                subscriber.disconnect=connect(peer,&QTcpSocket::disconnected,this,[this,target]{
+                    if (const auto closed=target.lock()) {
+                        m_subscribers.removeIf([&](const Subscriber &s){return s.tx==closed;});
+                        if (m_subscribers.isEmpty()) m_publish.stop();
+                    }
+                },Qt::QueuedConnection);
+            }
+            m_subscribers.append(std::move(subscriber));
             if (!m_publish.isActive()) {m_lastRevision.clear();m_publish.start();}
         };
         return Response(Code::Ok);
@@ -968,6 +1011,8 @@ Response RemoteAccess::handle(const QHttpServerRequest &r,Deferred &defer,Stream
         if (!post) {
             body["watchRaw"] = r.query().queryItemValue("raw");
             body["deltas"] = r.value("x-workbench-deltas") == "1";
+            const auto point=r.value("x-workbench-point");
+            if (!point.isEmpty() && point.size()<=1024) body["point"]=QUrl::fromPercentEncoding(point);
             const auto cursor = r.value("x-workbench-cursor");
             if (r.query().isEmpty() && !r.value("if-none-match").isEmpty() && !cursor.isEmpty() && cursor.size() <= 256)
                 body["cursor"] = QString::fromLatin1(cursor);

@@ -43,3 +43,14 @@ jobs:
         shell: pwsh
         run: |
           ctest --test-dir build -C Release --output-on-failure
+
+      - name: Verify browser layout
+        shell: pwsh
+        run: |
+          $deps = Join-Path $env:RUNNER_TEMP 'workbench-browser'
+          npm install --prefix "$deps" --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:NODE_PATH = Join-Path $deps 'node_modules'
+          $env:CHROME_PATH = Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'
+          node tests/browser_layout.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -164,6 +164,8 @@ function isRawProtocol(id) { return !!protocolProfile(id).raw; }
 
 async function api(path, body, resume=true, etag="") {
   const opts = { credentials: "same-origin", cache: "no-store", headers: {} };
+  if(path==="state" && page==="variables" && selectedVariable)
+    opts.headers["X-Workbench-Point"]=encodeURIComponent(selectedVariable);
   if(path==="session")opts.headers["X-Workbench-Client"]="session";
   if(!body && etag) opts.headers["If-None-Match"] = etag;
   if(path==="state" && etag && state?.cursor){
@@ -197,10 +199,17 @@ async function api(path, body, resume=true, etag="") {
 function renderTraffic(line,id) {
   const s=state.diagnostics?.[id];
   line.dataset.linkStats=id;
-  line.className="link-stats"+(s?.errors?" stop":"");
+  line.className="link-stats"+(s?.errors || s?.degraded || s?.pulseWarning?" stop":"");
   const rtt=s?.p50>=0?s.p50.toFixed(1)+" / "+s.p95.toFixed(1)+" ms":"—";
-  line.textContent=s?"RTT P50 / P95  "+rtt+" · 超时 "+s.timeoutRate.toFixed(1)+"%\n"+
-    s.fps.toFixed(1)+" 帧/s · "+s.rps.toFixed(1)+" 寄存器/s · 失败 "+s.errors+"/"+s.frames:"通讯诊断 · 暂无采样";
+  const saved=s?.mergeRate===undefined?"—":s.mergeRate.toFixed(0)+"%";
+  const stats=s?.frames?["RTT P50 / P95  "+rtt+" · 超时 "+s.timeoutRate.toFixed(1)+"%",
+    s.fps.toFixed(1)+" 帧/s · "+s.rps.toFixed(1)+" 寄存器/s · 失败 "+s.errors+"/"+s.frames,
+    "合并节省 "+saved+" · 排队均值 / 最长 "+(s.queueMs||0).toFixed(1)+" / "+(s.maxQueueMs||0)+" ms"]:["通讯诊断 · 暂无采样"];
+  line.textContent=[...stats,s?.pulseWarning,s?.degraded].filter(Boolean).join("\n");
+}
+function intervalText(key) {
+  const p=state.cadence;
+  return p?.key===key && p.count?p.mean+" / "+p.max+" ms":"等待连续采样";
 }
 function mergeReadings(rows,patch) {
   const changes=new Map(patch.map(row=>[row.key,row]));
@@ -337,6 +346,12 @@ function refreshLivePage(previous) {
     return true;
   }
   if(page!=="variables" || rawVar || !same(previous.receipts,state.receipts))return false;
+  const timing=variableCells.get(selectedVariable)?.detail?.timing;
+  if(previous.cadence!==state.cadence){
+    if(timing)timing.textContent=intervalText(selectedVariable);
+    const detail=D.open && D.querySelector("[data-period-key]");
+    if(detail && detail.dataset.periodKey===selectedVariable)detail.textContent=intervalText(selectedVariable);
+  }
   if(previous.readings!==state.readings){
     const latest=new Map(state.readings.map(r=>[r.key,r]));
     if(variableView==="error"){
@@ -939,7 +954,8 @@ function variableInspector(box,v,device,cells) {
     const age=node("span"),value=node("strong");
     current.append(actions(node("span","当前值"),age),value);
     item("轮询周期",v.poll?v.period+" ms":"已关闭");
-    cells.detail={box:current,value,age,updated:item("最近更新","—")};
+    const timing=v.poll?item("实测均值 / 最慢",intervalText(v.key)):null;
+    cells.detail={box:current,value,age,timing,updated:item("最近更新","—")};
     paintReading(cells,cells.reading);
   }
   if(v.templateName)item("寄存器模板",v.templateName);
@@ -1086,7 +1102,12 @@ function variablePage() {
         const name=node("strong",v.name);
         if(inspectedPoint?.key===v.key && inspectedPoint.deviceId===v.deviceId)name.className="inspected-variable";
         const readable=v.kind!=="自由协议" && v.access!=="WO";
-        const value=readable ? button("",()=>variableTooltip.details(value)) : node("strong");
+        const value=readable ? button("",()=>{
+          if(!v.poll)return variableTooltip.details(value);
+          const stat=node("strong",intervalText(v.key),"mono");
+          stat.dataset.periodKey=v.key;
+          variableTooltip.details(value,actions(node("span","实测均值 / 最慢"),stat));
+        }) : node("strong");
         const cells={value,age:node("span"),online:onlineIds.has(v.deviceId),unit:v.unit};
         variableCells.set(v.key,cells);
         paintReading(cells,r);

@@ -33,6 +33,9 @@ void FieldScheduler::rebuild(const QString &id,Route &route)
 {
     const auto config=m_config.value(id);
     // A reconnect or new plan supersedes any outstanding sample, even for the same generation.
+    route.timings.clear();
+    route.degraded.clear();
+    route.volume={};
     route.points={};
     route.active={};
     for (const auto &read:Polling::plan(route.rows,config.protocol,config.order,config.gap))
@@ -59,6 +62,49 @@ void FieldScheduler::replacePolling(const QVariantList &rows, int generation)
     }
     m_routes.swap(next);
     arm(0);
+}
+
+void FieldScheduler::Intervals::sample(qint64 now)
+{
+    if (last>=0) {
+        ms[cursor]=int(qMin<qint64>(now-last,INT_MAX));
+        cursor=(cursor+1)%ms.size();
+        count=qMin(int(ms.size()),count+1);
+    }
+    last=now;
+}
+
+QVariantMap FieldScheduler::Intervals::stats() const
+{
+    if (!count) return {};
+    qint64 sum=0;
+    int peak=0;
+    for (int i=0;i<count;++i) {sum+=ms[i];peak=qMax(peak,ms[i]);}
+    return {{"mean",qRound(double(sum)/count)},{"max",peak},{"count",count}};
+}
+
+void FieldScheduler::diagnostics(QVariantMap &links,QVariantMap &periods) const
+{
+    const auto second=m_clock.elapsed()/1000;
+    for (auto it=m_routes.cbegin();it!=m_routes.cend();++it) {
+        int points=0,frames=0;
+        for (const auto &b:it->volume)
+            if (second-b.second<10) {points+=b.points;frames+=b.frames;}
+        for (auto t=it->timings.cbegin();t!=it->timings.cend();++t)
+            if (t->count) periods.insert(t.key(),t->stats());
+        if (!links.contains(it.key())) continue;
+        auto stats=links.value(it.key()).toMap();
+        if (points) stats["mergeRate"]=100.0*(points-frames)/points;
+        if (!it->degraded.isEmpty()) stats["degraded"]=it->degraded.cbegin().value();
+        links[it.key()]=stats;
+    }
+    if (guard.active()) for (auto it=m_config.cbegin();it!=m_config.cend();++it) {
+        const auto message=guard.status(it.key());
+        if (message.isEmpty()) continue;
+        auto stats=links.value(it.key()).toMap();
+        stats["pulseWarning"]=message;
+        links[it.key()]=stats;
+    }
 }
 
 void FieldScheduler::pump()
@@ -88,11 +134,29 @@ void FieldScheduler::pump()
     }
 }
 
+void FieldScheduler::manualRead(const QString &id,const QString &token,const QVariantMap &row)
+{
+    if (guard.active()) m_manual.insert({id,token},row);
+    emit readRequested(id,token,row);
+}
+
+void FieldScheduler::manualWrite(const QString &id,const QString &token,const QVariantMap &row,const QString &input)
+{
+    const auto blocked=guard.blocked(id,row);
+    if (blocked.isEmpty()) emit writeRequested(id,token,row,input);
+    else emit variableResult(id,token,"write",{},blocked);
+}
+
 void FieldScheduler::pulse(const QString &id, const QString &ticket, const QVariantMap &row,
                            const QString &value, int milliseconds)
 {
     if (milliseconds <= 0 || m_pulses.contains(id)) {
         emit variableResult(id,ticket,"write",{},"脉冲时长无效或上一次脉冲尚未完成");
+        return;
+    }
+    const auto blocked=guard.blocked(id,row);
+    if (!blocked.isEmpty()) {
+        emit variableResult(id,ticket,"write",{},blocked);
         return;
     }
     Values::Format format;
@@ -111,6 +175,7 @@ void FieldScheduler::pulse(const QString &id, const QString &ticket, const QVari
         return;
     }
     Pulse p{ticket,nextToken("pulse/"),reset,row,milliseconds};
+    p.row.remove("_lease"); // An acknowledged pulse must reset even after logout.
     m_pulses.insert(id,p);
     emit writeRequested(id,p.token,row,value);
 }
@@ -126,21 +191,40 @@ void FieldScheduler::complete(const QString &id, const QString &token, const QSt
             const auto task=route->active;
             const auto &read=task.read;
             const auto stamp=QDateTime::currentMSecsSinceEpoch();
+            const auto now=m_clock.elapsed(),second=now/1000;
+            auto &bucket=route->volume[second%10];
+            if (bucket.second!=second) bucket={second};
+            ++bucket.frames;
+            ++bucket.points;
             if (read.parts.isEmpty()) {
-                route->points.push(task);
+                if (!task.once) route->points.push(task);
+                if (error.isEmpty()) {
+                    guard.observe(id,read.row,value);
+                    route->timings[read.row.value("key").toString()].sample(m_clock.elapsed());
+                }
                 emit pollResult(id,read.row.value("key").toString(),m_generation,value,error,stamp);
             } else {
                 const auto bytes=QByteArray::fromHex(value.toLatin1());
                 if (!error.isEmpty() || bytes.size()!=read.row.value("byteLength").toInt()) {
-                    // Isolate a rejected range until reconfiguration. Timeouts still obey the normal gap.
-                    int index=route->rows.size();
+                    const bool temporary=error.contains("超时") || error.contains("timeout",Qt::CaseInsensitive)
+                        || error.contains("异常码 06") || error.contains("繁忙");
+                    route->degraded[read.index]=temporary ? "通讯超时或忙，单点补采后重试合并" :
+                        "块读取被拒，已拆分 · "+(error.isEmpty()?QString("长度异常"):error.left(64));
+                    int index=route->rows.size()+read.index;
                     for (const auto &part:read.parts)
-                        route->points.push({0,{index++,read.period,part.row,{}}});
+                        route->points.push({now,{index++,read.period,part.row,{}},temporary});
+                    if (temporary)route->points.push({now+read.period,read});
                 } else {
+                    route->degraded.remove(read.index);
+                    bucket.points+=int(read.parts.size())-1;
                     route->points.push(task);
                     const auto generation=m_generation;
-                    for (const auto &part:read.parts)
-                        emit pollResult(id,part.row.value("key").toString(),generation,part.decode(bytes),{},stamp);
+                    for (const auto &part:read.parts) {
+                        const auto observation=part.decode(bytes);
+                        guard.observe(id,part.row,observation);
+                        route->timings[part.row.value("key").toString()].sample(now);
+                        emit pollResult(id,part.row.value("key").toString(),generation,observation,{},stamp);
+                    }
                 }
             }
         }
@@ -148,6 +232,10 @@ void FieldScheduler::complete(const QString &id, const QString &token, const QSt
         return;
     }
     if (!token.startsWith("pulse/")) {
+        if (operation=="read" && !m_manual.isEmpty()) {
+            const auto row=m_manual.take({id,token});
+            if (!row.isEmpty() && error.isEmpty()) guard.observe(id,row,value);
+        }
         emit variableResult(id,token,operation,value,error);
         return;
     }
@@ -173,9 +261,14 @@ void FieldScheduler::complete(const QString &id, const QString &token, const QSt
         return;
     }
     const bool asserted = p.stage != Pulse::Asserting;
+    // A local validation failure or explicit protocol rejection is not a lost acknowledgement.
+    const bool refused=error.contains("未写入") || error.contains("未发送") ||
+        error.startsWith("Modbus 异常码") || error.startsWith("读改写冲突");
+    if (!error.isEmpty() && (asserted || !refused)) guard.uncertain(id,p.row);
+    const auto blocked=guard.blocked(id,p.row);
     m_pulses.erase(it);
     const auto outcome = error.isEmpty() ? QString() :
-        (asserted ? "脉冲复位未确认：" : "脉冲置位未确认：") + error + "，请核对现场";
+        (asserted ? "脉冲复位未确认：" : "脉冲置位未确认：") + error + (blocked.isEmpty()?QString("，请核对现场"):" · "+blocked);
     emit variableResult(id,ticket,"write",value,outcome);
     arm(0);
 }
@@ -184,6 +277,7 @@ void FieldScheduler::cancelPulse(const QString &id)
 {
     if (!m_pulses.contains(id)) return;
     const auto p = m_pulses.take(id);
+    guard.uncertain(id,p.row);
     emit variableResult(id,p.ticket,"write",{},"脉冲复位未确认，请核对现场");
     arm(0);
 }

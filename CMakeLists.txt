@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.49 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.52 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -29,6 +29,7 @@ add_library(workbench_application STATIC
     src/application/stationcommands.h src/application/stationcommands.cpp
     src/application/readplan.h src/application/readplan.cpp
     src/application/fieldscheduler.h src/application/fieldscheduler.cpp
+    src/application/pulseguard.h src/application/pulseguard.cpp
 )
 target_include_directories(workbench_application PUBLIC src/application)
 target_link_libraries(workbench_application PUBLIC workbench_core)

@@ -1234,7 +1234,7 @@ tr[aria-current] .inspected-variable {color:var(--accentInk)}
   .reconnect-dot {animation:none}
 }
 
-.link-stats { margin:0 10px; color:var(--accentInk); white-space:pre-line; font-variant-numeric:tabular-nums; line-height:1.6; min-height:3.2em; font-size:.88em; }
+.link-stats { margin:0 10px; color:var(--accentInk); white-space:pre-line; font-variant-numeric:tabular-nums; line-height:1.6; overflow-wrap:anywhere; min-height:4.8em; font-size:.88em; }
 
 #logout { max-width:18em; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 @media(max-width:720px) { #logout {max-width:8em} }

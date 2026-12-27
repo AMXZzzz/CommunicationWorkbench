@@ -155,7 +155,14 @@ Item {
         if(!current)return false
         return requestWrite(current.key,input)
     }
-    function requestWrite(key,input){return canOperate && workspace.requestCommand(key,input,0,null,{name:actor?"本机 · "+actor:"本机手动"})}
+    property int loginEpoch:0
+    onActorChanged:++loginEpoch
+    onCanOperateChanged:if(!canOperate)++loginEpoch
+    function requestWrite(key,input){
+        const epoch=loginEpoch
+        return canOperate && workspace.requestCommand(key,input,0,null,
+            {name:actor?"本机 · "+actor:"本机手动",actor,desktop:true,valid:()=>view.canOperate && epoch===view.loginEpoch})
+    }
     function openRaw(key){
         if(!canConfigure)return
         var row=store.lookup(key || (current?current.key:""))
@@ -323,6 +330,11 @@ Item {
     }
     TrendDialog {id:trend;theme:view.theme;workspace:view.workspace}
     VarInspector {
+        cadence:{
+            const runtime=view.workspace.runtime
+            void runtime?.diagnosticsRevision
+            return entry && online && runtime?.pollStats ? runtime.pollStats(entry.key) : null
+        }
         lastWrite:entry && view.workspace.journal ? view.workspace.journal.lastWrite(view.workspace.live.wireSignature(entry)) : null
         id:inspector;canOperate:view.canOperate;canConfigure:view.canConfigure;objectName:"variableInspector";theme:view.theme;anchors.right:parent.right;anchors.rightMargin:14;y:panes.y;height:panes.height
         width:view.floating?Math.min(304,view.width*.72):view.compact?239:Math.min(304,Math.max(281,view.width*.249))

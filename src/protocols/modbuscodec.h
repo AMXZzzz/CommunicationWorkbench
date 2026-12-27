@@ -6,6 +6,7 @@
 #include <QVariantMap>
 
 namespace Modbus {
+bool parseAddress(const QString &text,int &function,int &offset,int &bit);
 QVariantMap describeAddress(const QString &address);
 constexpr quint8 ReportServerId = 0x11;
 constexpr quint8 GetCommEventCounter = 0x0b;

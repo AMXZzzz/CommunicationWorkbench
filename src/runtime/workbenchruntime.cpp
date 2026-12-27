@@ -13,6 +13,8 @@
 #include <QUrl>
 #include <QtEndian>
 #include <optional>
+#include <atomic>
+#include <memory>
 
 namespace {
 constexpr int maxFrame = 1024 * 1024;
@@ -22,7 +24,9 @@ struct Pending {
     Plc::Request plc;
     WorkbenchProtocolRequest extension;
     bool write=false;
-    QElapsedTimer lastSample;
+    QElapsedTimer lastSample,queuedAt;
+    int queueMs=0;
+    std::shared_ptr<std::atomic_bool> lease;
 };
 struct RawSession {
     QString key;
@@ -343,6 +347,12 @@ public:
         }
         if (bus && !bus->acquire(this)) return;
         pending = queue.dequeue();
+        pending->queueMs=pending->queuedAt.isValid()?int(pending->queuedAt.elapsed()):0;
+        // RMW pre-reads also re-enter pump. A pulse reset has no operator lease.
+        if (pending->lease && !pending->lease->load()) {
+            finish({},"账号已改变，未写入");
+            return;
+        }
         if (pending->lastSample.isValid() && pending->lastSample.hasExpired(timeout)) {
             finish({},"读改写预读已过期，未写入");
             return;
@@ -372,7 +382,7 @@ public:
         if (!pending->write && mew() && !pending->plc.bit) registers=(pending->plc.bytes+1)/2;
         const int micros=int(frameClock.nsecsElapsed()/1000);
         frameClock.invalidate();
-        owner->m_traffic[id].record(micros,failed,timedOut,registers);
+        owner->m_traffic[id].record(micros,failed,timedOut,registers,pending->queueMs);
     }
     void releaseTransaction()
     {
@@ -404,6 +414,7 @@ public:
             timeouts = 0;
             recordFrame(false);
             pending->lastSample.start();
+            pending->queuedAt.start();
             queue.prepend(std::move(*pending));
             pending.reset();
             releaseTransaction();
@@ -486,6 +497,7 @@ public:
             buffer.clear();
             recordFrame(false);
             syncFunction=0;
+            pending->queuedAt.start();
             queue.prepend(std::move(*pending));
             pending.reset();
             releaseTransaction();
@@ -750,6 +762,7 @@ void WorkbenchRuntime::enqueue(const QString &id,const QString &key,const QVaria
     auto *link = m_devices.value(id);
     QString error;
     Pending entry;entry.key=key;entry.write=write;
+    if (write) entry.lease=row.value("_lease").value<std::shared_ptr<std::atomic_bool>>();
     if (!link || !link->online) error = "设备未连接";
     else if (rawOwnsTransport(id)) error = "自由协议占用通讯通道，常规读写已暂停";
     else if (link->rawOnly()) error = "此设备只支持自由协议收发";
@@ -757,7 +770,9 @@ void WorkbenchRuntime::enqueue(const QString &id,const QString &key,const QVaria
         error = write ? "此变量只读" : "此变量只写";
     else if (link->queue.size() >= 256) error = "通讯请求队列已满";
     else if (link->driver) {
-        entry.extension=link->driver->request(link->config,row,write,input,++m_pluginTransaction);
+        auto point=row;
+        point.remove("_lease");
+        entry.extension=link->driver->request(link->config,point,write,input,++m_pluginTransaction);
         error=entry.extension.error;
         if (error.isEmpty() && (entry.extension.wire.isEmpty() || entry.extension.wire.size()>maxFrame))
             error=QStringLiteral("协议插件生成了空报文或报文超长");
@@ -766,6 +781,7 @@ void WorkbenchRuntime::enqueue(const QString &id,const QString &key,const QVaria
     else if (link->mew()) error=Plc::prepareMew(row,link->station,link->order,write,input,entry.plc);
     else error = Modbus::prepare(row,link->order,write,input,entry.request,link->readModifyWrite);
     if (!error.isEmpty()) {emit variableResult(id,key,write ? "write" : "read",{},error);return;}
+    entry.queuedAt.start();
     link->queue.enqueue(std::move(entry));
     link->pump();
 }

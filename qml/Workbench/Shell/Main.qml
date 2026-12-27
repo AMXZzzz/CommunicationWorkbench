@@ -79,6 +79,8 @@ ApplicationWindow {
     readonly property bool canConfigure: transientPreview || accessGate.canConfigure
     readonly property bool canOperate: transientPreview || accessGate.canOperate
     property AccountSession accessGate:AccountSession {}
+    readonly property string operatorSession: canOperate ? accessGate.user : ""
+    onOperatorSessionChanged: if(runtime?.revokeDesktopWrites)runtime.revokeDesktopWrites()
     Connections {
         target:win.accessGate
         function onAudit(actor,action){win.workspace.journal.record({name:"本机 · "+actor,actor},"账号",action,action==="身份验证失败")}

@@ -15,11 +15,15 @@ class TrendStore final : public QObject
     Q_OBJECT
     Q_PROPERTY(QVariantMap policy READ policy NOTIFY policyChanged)
     Q_PROPERTY(QVariantMap usage READ usage NOTIFY usageChanged)
+    Q_PROPERTY(int pendingRetry READ pendingRetry NOTIFY problemChanged)
+    Q_PROPERTY(qint64 dropped READ dropped NOTIFY problemChanged)
     Q_PROPERTY(QString problem READ problem NOTIFY problemChanged)
 public:
     explicit TrendStore(QString path,QObject *parent=nullptr);
     ~TrendStore() override;
     QString problem() const {return m_problem;}
+    int pendingRetry() const {return m_pendingRetry;}
+    qint64 dropped() const {return m_dropped;}
     QVariantMap policy() const { return m_policy; }
     QVariantMap usage() const { return m_usage; }
     Q_INVOKABLE QString configure(const QVariantMap &options);
@@ -67,5 +71,8 @@ private:
     QString m_path,m_problem;
     QList<Sample> m_batch;
     QHash<QString,Job> m_jobs;
-    int m_pending=0;
+    int m_pending=0,m_pendingRetry=0;
+    qint64 m_dropped=0;
+    bool m_retryPosted=false;
+    void postBatch(QList<Sample> batch,bool shutdown=false);
 };

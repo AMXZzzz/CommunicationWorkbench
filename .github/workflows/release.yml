@@ -9,7 +9,7 @@ on:
       version:
         description: '发布版本号（不带 v，例如 1.0.1）'
         required: true
-        default: '1.0.49'
+        default: '1.0.52'
       notes:
         description: '本次更新说明（将显示在 Release 与软件在线更新弹窗中）'
         required: false
@@ -84,6 +84,19 @@ jobs:
           cmake --build build --config Release --target deploy workbench_model_tests workbench_runtime_tests workbench_project_tests workbench_qml_tests workbench_remote_tests workbench_studio_tests -- /m /v:minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir build -C Release --output-on-failure
+
+      - name: Verify browser layout and live updates
+        shell: pwsh
+        run: |
+          $deps = Join-Path $env:RUNNER_TEMP 'workbench-browser'
+          npm install --prefix "$deps" --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:NODE_PATH = Join-Path $deps 'node_modules'
+          $env:CHROME_PATH = Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'
+          node tests/browser_layout.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/browser_smoke.cjs out/Release/CommunicationWorkbench.exe --stream
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Package Portable Zip & Windows Setup Installer
         shell: pwsh

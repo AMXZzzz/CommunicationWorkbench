@@ -24,7 +24,7 @@ bool StationCommands::finish(const QString &id, int serial, bool retry, bool suc
     auto it=m_items.find(id);
     if (it==m_items.end() || it->serial!=serial || it->stage!=(retry ? Repeating : Initial))
         return false;
-    if (!it->hold || (!retry && !success)) {
+    if (!it->hold || !success) {
         m_items.erase(it);
         return false;
     }

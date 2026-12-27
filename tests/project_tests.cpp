@@ -6,6 +6,8 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QSettings>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -19,6 +21,81 @@ class ProjectTests final : public QObject {
             {"variables",QVariantList{variable}},{"lines",QVariantList{}},{"templates",QVariantList{}}};
     }
 private slots:
+    void bracketNamesStayLiteral() {
+        QTemporaryDir root;
+        ProjectStore a(root.filePath("line1.json")),b(root.filePath("line[1].json"));
+        const auto today=QDate::currentDate().toString(Qt::ISODate);
+        auto row=[](QString id){return QVariantMap{{"auditId",id},{"message",id}};};
+        QCOMPARE(a.stageActions({row("original")}),QString());
+        QCOMPARE(b.stageActions({row("copy-1")}),QString());
+        QCOMPARE(b.stageActions({row("copy-2")}),QString());
+        QCOMPARE(b.appendActions({row("copy-3")}),QString());
+        QCOMPARE(b.recentActions().size(),3);
+        QVERIFY(!b.auditCsv(today)["csv"].toString().contains("original"));
+        QCOMPARE(a.recoverActions(),QString());
+        QCOMPARE(a.auditCsv(today)["count"].toInt(),1);
+        QVERIFY(a.auditCsv(today)["csv"].toString().contains("original"));
+    }
+    void damagedHistoryCheckpointDoesNotStopNewSamples() {
+        QTemporaryDir dir;
+        const auto path=dir.filePath("archive.sqlite");
+        QFile broken(path+".pending");
+        QVERIFY(broken.open(QIODevice::WriteOnly));
+        broken.write("{");
+        broken.close();
+        TrendStore store(path);
+        const auto now=QDateTime::currentMSecsSinceEpoch();
+        store.push("A",now,"123","",0);
+        store.inspect();
+        QTRY_COMPARE(store.usage()["latest"].toLongLong(),now);
+        QVERIFY(store.problem().contains("已保留"));
+        QCOMPARE(store.pendingRetry(),0);
+        QCOMPARE(store.dropped(),0);
+        QCOMPARE(QDir(dir.path()).entryList({"*.pending.invalid-*"}).size(),1);
+    }
+    void archiveRecoversLockAndOutOfOrderExtrema() {
+        QTemporaryDir root;
+        const auto path=root.filePath("transient.sqlite");
+        TrendStore store(path);
+        const auto t=QDateTime::currentMSecsSinceEpoch()-10000;
+        store.push("A",t,"10","",0);
+        store.inspect();
+        QTRY_COMPARE(store.usage()["latest"].toLongLong(),t);
+        const QString connection="archive-observer";
+        {
+            auto db=QSqlDatabase::addDatabase("QSQLITE",connection);
+            db.setDatabaseName(path);
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY(query.exec("BEGIN IMMEDIATE"));
+            store.push("A",t+100,"11","",0);
+            store.push("A",t+200,"12","write",2);
+            store.flush();
+            QTRY_COMPARE_WITH_TIMEOUT(store.pendingRetry(),2,6000);
+            QVERIFY(!store.problem().isEmpty());
+            QVERIFY(query.exec("ROLLBACK"));
+            store.push("A",t+300,"13","",0);
+            store.flush();
+            QTRY_COMPARE_WITH_TIMEOUT(store.pendingRetry(),0,6000);
+            QCOMPARE(store.problem(),QString());
+            QCOMPARE(store.dropped(),0);
+            QVERIFY(query.exec("SELECT v,k FROM samples ORDER BY t"));
+            for(int i=0;i<4;++i) {
+                QVERIFY(query.next());
+                QCOMPARE(query.value(0).toInt(),10+i);
+                QCOMPARE(query.value(1).toInt(),i==2 ? 2:0);
+            }
+            QVERIFY(!query.next());
+        }
+        QSqlDatabase::removeDatabase(connection);
+        QCOMPARE(store.configure({{"intervalMs",5000},{"capacityMiB",64},{"onChange",true},{"heartbeatMs",60000}}),QString());
+        store.push("B",t+1000,"10","",0);
+        store.push("B",t+1010,"99","",0);
+        store.push("C",t+5000,"200","",0);
+        store.push("B",t+6100,"99","",0);
+        store.inspect();
+        QTRY_COMPARE(store.usage()["latest"].toLongLong(),t+5000);
+    }
     void stagedAuditSurvivesRestartAndTornAppend() {
         QTemporaryDir root;
         const auto path=root.filePath("test.json");

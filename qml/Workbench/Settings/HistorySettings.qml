@@ -37,7 +37,8 @@ ScrollView {
             Info {font.bold:true;text:root.store?"已用 "+((root.usage.bytes||0)/1048576).toFixed(1)+" MiB  /  "+(root.store?.policy?.capacityMiB||512)+" MiB":"历史记录不可用"}
             Info {text:root.usage.error||(root.usage.oldest?
                 "库内记录范围  "+Qt.formatDateTime(new Date(root.usage.oldest),"MM-dd HH:mm:ss")+"  至  "+Qt.formatDateTime(new Date(root.usage.latest),"MM-dd HH:mm:ss"):"暂无历史记录")}
-            Info {visible:!!root.store?.problem;color:root.theme.red;text:root.store?.problem||""}
+            Info {visible:!!root.store?.problem;color:root.theme.red;text:(root.store?.problem||"")+(root.store?.pendingRetry?" · 待补写 "+root.store.pendingRetry+" 条":"")}
+            Info {visible:!!root.store?.dropped;color:root.theme.red;text:"本次运行历史队列溢出，未保存 "+(root.store?.dropped||0)+" 条"}
             Rectangle {Layout.fillWidth:true;implicitHeight:1;color:root.theme.line}
             GridLayout {
                 columns:2;rowSpacing:10;Layout.fillWidth:true

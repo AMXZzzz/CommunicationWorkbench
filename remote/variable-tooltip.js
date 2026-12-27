@@ -59,10 +59,11 @@ const variableTooltip = (() => {
   document.addEventListener("pointerdown",hide,true);
   document.addEventListener("scroll",hide,true);
   window.addEventListener("resize",hide);
-  return {bind,hide,update(){if(!bubble.hidden)refresh()},details(target){
+  return {bind,hide,update(){if(!bubble.hidden)refresh()},details(target,extra=null){
     const info=sources.get(target)();
     hide();
     const fields=[content(info)];
+    if(extra)fields.push(extra);
     if(canTrend(info.point))fields.push(button("趋势与历史",()=>{D.close();openTrend(info.point);}));
     dialog("变量详情",fields,null);
   }};

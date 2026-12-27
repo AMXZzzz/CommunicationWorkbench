@@ -423,6 +423,22 @@ async function main() {
         unblock();
         await page.unroute("**/api/state",block);
       }
+      // More short-lived streams than the per-session limit, well inside one heartbeat.
+      const statuses=await page.evaluate(async()=>{
+        const out=[];
+        for(let i=0;i<10;i++){
+          const controller=new AbortController();
+          const response=await fetch("api/events",{signal:controller.signal,
+            headers:{"X-Workbench-CSRF":csrf,Accept:"text/event-stream"}});
+          out.push(response.status);
+          if(!response.ok)break;
+          await response.body.getReader().read();
+          controller.abort();
+          await new Promise(resolve=>setTimeout(resolve,80));
+        }
+        return out;
+      });
+      assert.deepEqual(statuses,Array(10).fill(200));
       await page.route("**/api/events",route=>route.abort());
       await page.reload();
       await page.waitForFunction(()=>!liveFeed.active() && state?.readings.find(r=>r.key==="n")?.value==="514");
@@ -431,6 +447,16 @@ async function main() {
       assert.equal(plcs[0].writes.length,0);
       await page.unroute("**/api/events");
       assert.equal(await page.evaluate(async()=>(await fetch("api/events")).status),403);
+      await page.locator(".station-readings>button").first().click();
+      await page.waitForFunction(()=>state.cadence?.key==="n" && state.cadence.count>0,null,{timeout:10000});
+      await page.setViewportSize({width:390,height:844});
+      await page.locator("tr:has(.inspected-variable) td:nth-child(4) button").first().click();
+      await page.locator("dialog[open] [data-period-key=n]").waitFor();
+      assert.match(await page.locator("dialog[open] [data-period-key=n]").textContent(),/^\d+ \/ \d+ ms$/);
+      await page.keyboard.press("Escape");
+      await page.setViewportSize({width:1780,height:920});
+      await page.locator("dt",{hasText:"实测均值"}).first().waitFor();
+      assert.match(await page.locator("dt",{hasText:"实测均值"}).first().evaluate(el=>el.nextElementSibling.textContent),/^\d+ \/ \d+ ms$/);
     }else if(remote){
       await checkRemoteLogin(page,password);
       await page.locator(".station .commands").first().waitFor();

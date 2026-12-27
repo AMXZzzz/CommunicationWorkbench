@@ -38,6 +38,8 @@ function fixture() {
   const logs=Array.from({length:120},(_,i)=>["2026-12-25 10:15:"+String(i%60).padStart(2,"0")+".025",
     i%9?"INF":"WRN", i%9?"变量采集":"通讯诊断",i%9?devices[i%2].name+" · "+points[i%7][0]+" 读取成功":"等待上次请求返回，暂缓本轮采集"]);
   return {revision:1,config:{devices,variables,lines,templates},devices:devices.map(d=>({id:d.id,online:true,status:"在线"})),
+    diagnostics:{d0:{frames:25,fps:2.5,rps:8,errors:1,p50:5,p95:10,timeoutRate:0,queueMs:3,maxQueueMs:12,mergeRate:36,
+      degraded:"通讯超时或忙，单点补采后重试合并"},d1:{pulseWarning:"脉冲待核对 · 400031.3 · 需读回零值"}},
     protocols:["modbus-tcp"],readings,receipts:[],logs,logSequence:logs.length,
     access:{qtVersion:"6",status:"已启动",bind:"127.0.0.1",port:8000,addresses:[],hasPassword:false,remoteConfigured:false},
     mes:{activeAlarms:[],history:[],holds:[],pendingGroups:0,
@@ -64,6 +66,8 @@ async function run(browser) {
       delta=null;
       return route.fulfill({json:data,headers:{etag:'"'+version+'"'}});
     }
+    // The layout fixture provides snapshots only. The stream has its own live-host tests.
+    if(file==="api/events" && route.request().method()==="GET")return route.abort();
     if(file.startsWith("api/"))actions.push(file);
     if(!/^(wallpapers\/)?[\w.-]+\.(css|js|html|png|jpg|svg)$/.test(file))return route.abort();
     return route.fulfill({path:path.join(__dirname,"../remote",file)});

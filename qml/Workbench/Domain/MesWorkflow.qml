@@ -17,6 +17,7 @@ QtObject {
     property var submitWrite: null
     property var hooks: null
     property var requestConnection: null
+    signal trace(var source,string request,string message,bool failed)
     signal alarmRaised(var alarm)
     signal alarmEnded(var alarm)
     // Only dispatch results carry a serial. Holds and alarms remain independent notices.
@@ -60,6 +61,19 @@ QtObject {
     }
     function lineBy(id){return lines.find(l=>l.id===id)}
     function stationBy(line,id){return line?.stations?.find(s=>s.id===id)}
+    function authorized(t){
+        return t.actor?.active!==false && (!t.actor?.valid || t.actor.valid()) && (!t.authorized || t.authorized())
+    }
+    function revokeExpired(){
+        const owned=h=>!authorized(h)
+        const removed=holds.filter(owned)
+        for(const h of removed)commands.cancel(h.identity)
+        if(removed.length)holds=holds.filter(h=>!removed.includes(h))
+        const cancelled=initialConnections.filter(w=>owned(w.target))
+        initialConnections=initialConnections.filter(w=>!cancelled.includes(w))
+        for(const w of cancelled)w.done("授权已失效，未下发")
+        for(const h of removed)trace(h.actor,h.request,h.name+" · 授权已失效，已撤销保持",true)
+    }
     function observe(now){
         if(!activeWorkspace)return
         if(!loaded){history=Observations.mergeHistory(historyStore?Array.from(historyStore.loadAlarmHistory()||[]):[],historySeed);loaded=true}
@@ -75,6 +89,7 @@ QtObject {
         const clocks=Object.create(null)
         for(const l of lines)clocks[l.id]=Observations.clock(downtime[l.id],Observations.lineState(catalog,l,now),now)
         downtime=clocks
+        revokeExpired()
         const retained=holds.filter(h=>{
             const line=lineBy(h.lineId),station=stationBy(line,h.stationId)
             if(!station || !sameTarget(h))return false
@@ -146,7 +161,10 @@ QtObject {
     }
     function cancelHold(lineId,stationId){
         const removed=holds.filter(h=>h.lineId===lineId && (!stationId || h.stationId===stationId))
-        for(const h of removed)commands.cancel(h.identity)
+        for(const h of removed){
+            commands.cancel(h.identity)
+            trace(h.actor,h.request,h.name+" · 已撤销保持",false)
+        }
         holds=holds.filter(h=>!removed.includes(h))
         if(removed.length)notify((lineBy(lineId)?.name||lineId)+" · 已撤销保持","INF",0)
     }
@@ -313,9 +331,10 @@ QtObject {
         const serial=++sequence
         const scope=(lineBy(lineId).stations||[]).filter(s=>!stationId || s.id===stationId)
         for(const s of scope)commands.cancel(stationIdentity(lineId,s.id))
+        const request=actor?.request||commands.newRequest()
         const next=holds.filter(h=>h.lineId!==lineId || (stationId && h.stationId!==stationId))
         for(const t of list){
-            t.actor=actor;t.intent=serial;t.authorized=permit?.valid;commands.begin(t.identity,serial,false)
+            t.actor=actor;t.request=request;t.intent=serial;t.authorized=permit?.valid;commands.begin(t.identity,serial,false)
             // Line commands are one-shot. Only an individual station can request state-based retries.
             if(!stationId || command==="reset" || !t.wire || !t.stateWire)continue
             const l=lineBy(lineId),state=Observations.stationState(catalog,l,stationBy(l,t.stationId),Date.now())
@@ -338,18 +357,20 @@ QtObject {
         const list=targets(lineId,"","",value,paramId)
         if(!list.some(t=>t.wire))return "没有为此参数绑定可写变量"
         if(!permit && hooks && intercept(lineId,"","",p,value,list,confirmed,null,actor,onComplete))return ""
-        for(const t of list){t.actor=actor;t.authorized=permit?.valid}
+        const request=actor?.request||commands.newRequest()
+        for(const t of list){t.actor=actor;t.request=request;t.authorized=permit?.valid}
         const title=p.name+" = "+value
         runGroup(list.filter(t=>t.key),title,++sequence,onComplete,
                  title+(p.unit?" "+p.unit:"")+" · "+lineBy(lineId).name)
         return ""
     }
     function runGroup(list,title,serial,onComplete,caption){
-        const group={serial:serial,title:title,total:list.length,complete:0,success:0,details:[],generation:generation}
+        const group={request:list[0]?.request||"",serial:serial,title:title,total:list.length,complete:0,success:0,details:[],generation:generation}
         let firstError=""
         const outcomeSnapshot=()=>Object.assign({},group,{caption,firstError,details:group.details.slice()})
         pendingGroups++
         lastOutcome=outcomeSnapshot()
+        if(list.length)trace(list[0].actor,group.request,title+" · 受理 "+list.length+" 项",false)
         const items=[]
         for(const [index,t] of list.entries()){
             const done=error=>{
@@ -361,6 +382,7 @@ QtObject {
                                              : holds.filter((_,i)=>i!==index)
                 }
                 group.complete++;if(!error)group.success++
+                if(error)trace(t.actor,t.request,t.name+" · "+error,true)
                 if(onComplete)items[index]={stationId:t.stationId,name:t.name,deviceId:t.owner,variableId:t.key,value:t.value,error:error||""}
                 const detail=t.name+" · "+(error||"已确认")
                 group.details.push(detail)
@@ -384,8 +406,7 @@ QtObject {
     }
     function send(t,done,repeating){
         const version=generation
-        const valid=()=>activeWorkspace && (!t.expiresAt || commands.tick()<t.expiresAt) && t.actor?.active!==false && (!t.actor?.valid || t.actor.valid()) &&
-            (!t.authorized || t.authorized()) && generation===version && sameTarget(t) && (!t.intent || commands.current(t.identity,t.intent))
+        const valid=()=>activeWorkspace && (!t.expiresAt || commands.tick()<t.expiresAt) && authorized(t) && generation===version && sameTarget(t) && (!t.intent || commands.current(t.identity,t.intent))
             && (!repeating || holds.some(h=>h.identity===t.identity && h.intent===t.intent) && retryDue(t,Date.now()))
             && (t.command!=="reset" || !pendingReset(t.lineId,t.stationId))
         if(!valid()){done("指令已撤销或配置已改变");return}
@@ -396,6 +417,8 @@ QtObject {
             done(error||"")
         }
         receipt.valid=valid
+        receipt.request=t.request
+        receipt.round=t.round||0
         if(!submitWrite || !submitWrite(t.key,t.value,t.pulseMs,receipt,t.actor))receipt("写入未受理")
     }
     function retryDue(t,now){
@@ -417,13 +440,21 @@ QtObject {
             else if(decision===StationCommands.Dispatch)send(t,w.done,false)
             else initialConnections.push(w)
         }
-        for(const h of holds){
+        for(const h of holds.slice()){
             if(!commands.takeRetry(h.identity,h.intent,now,retryDue(h,now)))continue
             h.round++
             send(h,error=>{
-                if(!commands.finish(h.identity,h.intent,true,!error,Date.now()))return
-                if(!error || h.lastError!==error)notify(h.name+" · 保持"+labels[h.command]+(error?"未确认："+error:"已补发"),error?"WRN":"INF",0)
-                h.lastError=error
+                if(!commands.current(h.identity,h.intent))return
+                const armed=commands.finish(h.identity,h.intent,true,!error,Date.now())
+                const title=h.name+" · 保持"+labels[h.command]+" · 第 "+h.round+" 次补发"
+                if(armed){notify(title+"已确认","INF",0);return}
+                holds=holds.filter(item=>item!==h)
+                const reason=error||"保持已失效"
+                trace(h.actor,h.request,title+"未确认，已暂停 · "+reason,true)
+                const serial=++sequence
+                lastOutcome={serial,request:h.request,title,caption:title,complete:1,total:1,success:0,
+                    firstError:reason,details:["已退出保持，请核对后重新操作 · "+reason]}
+                notify(title+"未确认，已退出保持 · "+reason,"ERR",serial)
             },true)
         }
     }

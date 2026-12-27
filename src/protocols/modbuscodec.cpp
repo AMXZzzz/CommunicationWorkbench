@@ -63,6 +63,12 @@ bool address(QString text, int &function, int &offset, int &bit)
 
 }
 
+bool parseAddress(const QString &text,int &function,int &offset,int &bit)
+{
+    function=0;
+    return address(text,function,offset,bit);
+}
+
 QVariantMap describeAddress(const QString &input)
 {
     const QString raw=input.trimmed();

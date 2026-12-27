@@ -1,5 +1,6 @@
 #pragma once
 #include <QObject>
+#include <QUuid>
 #include <QElapsedTimer>
 #include <QHash>
 
@@ -10,6 +11,7 @@ class StationCommands : public QObject
     Q_OBJECT
 public:
     explicit StationCommands(QObject *parent=nullptr):QObject(parent){m_clock.start();}
+    Q_INVOKABLE QString newRequest() const {return QUuid::createUuid().toString(QUuid::Id128).left(16);}
     Q_INVOKABLE qint64 tick() const {return m_clock.elapsed();}
     enum Decision { Cancelled, Expired, Wait, Dispatch };
     Q_ENUM(Decision)

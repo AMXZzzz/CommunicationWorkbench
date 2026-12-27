@@ -192,6 +192,53 @@ TestCase {
         flow.service(Date.now()+13000)
         compare(sent.length,3)
     }
+    function test_logout_invalidates_pending_and_held_start() {
+        const win=windowType.createObject(null)
+        try{
+            const field=findChild(win.contentItem,"field"),dialog=findChild(field,"fieldConfirm")
+            field.requestConnection=id=>test.connected.push(id)
+            field.actor="Operator"
+            function start(){
+                field.perform(flow.lines[0],flow.lines[0].stations[0],"start")
+                tryCompare(dialog,"opened",true)
+                mouseClick(findChild(dialog,"fieldConfirmAccept"))
+                tryCompare(dialog,"visible",false)
+            }
+            flow.devices=flow.devices.map(d=>Object.assign({},d,{online:false}))
+            start()
+            compare(connected.length,1)
+            field.resetView();field.actor="";field.canOperate=false
+            flow.devices=flow.devices.map(d=>Object.assign({},d,{online:true}))
+            field.workflow.service(Date.now())
+            compare(sent.length,0)
+            compare(field.workflow.pendingGroups,0)
+            field.actor="Operator";field.canOperate=true
+            start()
+            compare(sent.length,1)
+            sent[0].receipt("")
+            compare(field.workflow.holds.length,1)
+            field.actor="Other"
+            field.workflow.service(Date.now()+6000)
+            compare(field.workflow.holds.length,0)
+            compare(sent.length,1)
+        }finally{win.close();win.destroy()}
+    }
+    function test_ambiguous_retry_is_terminal_and_traceable() {
+        compare(flow.execute("L","A","start",true),"")
+        sent[0].receipt("")
+        const request=flow.lastOutcome.request
+        verify(!!request)
+        flow.service(Date.now()+5100)
+        compare(sent.length,2)
+        compare(sent[1].receipt.request,request)
+        sent[1].receipt("脉冲复位未确认")
+        compare(flow.holds.length,0)
+        compare(flow.lastOutcome.request,request)
+        compare(flow.lastOutcome.success,0)
+        verify(flow.lastOutcome.firstError.includes("复位未确认"))
+        flow.service(Date.now()+11000)
+        compare(sent.length,2)
+    }
     function test_only_single_station_retries_when_state_does_not_follow() {
         const lines=clone(flow.lines)
         lines[0].stations[1].commands.start.value="7"

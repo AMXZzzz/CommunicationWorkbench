@@ -73,6 +73,8 @@ TestCase {
     function init() {
         scheduler.linkState("line","offline")
         scheduler.linkState("line","online")
+        scheduler.manualRead("line","verify-zero",{kind:"UInt16",address:"40002"})
+        scheduler.complete("line","verify-zero","read","0","")
         session.reset()
         points.load([record("speed","Int16","40001"),record("start","UInt16","40002"),record("raw","自由协议","")])
         transport.calls=[];notices.clear();samples.clear()
@@ -304,6 +306,11 @@ TestCase {
         acknowledge(2,"","通讯超时")
         wait(300);compare(transport.calls.length,3)
         verify(notices.signalArguments.some(args=>args[0].includes("复位未确认")))
+        // A second request stays inhibited until a fresh zero is measured.
+        session.request(points.lookup("start"),"write","1",false,40)
+        compare(transport.calls.length,3)
+        scheduler.manualRead("line","verify-zero",points.lookup("start"))
+        scheduler.complete("line","verify-zero","read","0","")
         // A drop during the pulse keeps the reset for the automatic reconnect.
         verify(session.request(points.lookup("start"),"write","1",false,5000));acknowledge(3,"1")
         transport.deviceStateChanged("line","reconnecting","远端已断开连接")

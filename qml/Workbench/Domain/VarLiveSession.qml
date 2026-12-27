@@ -140,6 +140,7 @@ QtObject {
         if(op==="write"){
             job.source=job.source||{name:"本机手动"}
             if(journal?.identify)job.source=journal.identify(job.source)
+            if(!job.source.request)job.source=Object.assign({},job.source,{request:Date.now().toString(36)+"-"+(++serial).toString(36)})
             job.deviceName=d.name
             job.address=row.address
             job.chartable=chartable(row)
@@ -153,7 +154,7 @@ QtObject {
         const channel=rawChannels.get(d.id)
         while(l.queue.length) {
             const q=l.queue.shift(),row=store.lookup(q.key)
-            if(!row || q.signature!==wireSignature(row) || (q.receipt?.valid && !q.receipt.valid())){
+            if(!row || q.signature!==wireSignature(row) || (q.source?.valid && !q.source.valid()) || (q.receipt?.valid && !q.receipt.valid())){
                 report(q,"已撤销或点位已改变");if(q.op==="write")notice("已取消待发写入");continue
             }
             if(q.op==="write" && row.lastReadAt && !row.error){
@@ -162,8 +163,12 @@ QtObject {
             }
             q.token="var/"+(++serial); l.active=q
             if(q.op==="read")runtime.readVariable(d.id,q.token,row)
-            else if(q.pulseMs>0)runtime.pulseVariable(d.id,q.token,row,q.input,q.pulseMs)
-            else runtime.writeVariable(d.id,q.token,row,q.input)
+            else {
+                const point=q.source?.desktop ? Object.assign({},row,{_desktopCommand:true}) : row
+                if(q.receipt?.request)journal?.record(q.source,"指令",q.label+" · "+(q.receipt.round?"补发 "+q.receipt.round:"首次下发"))
+                if(q.pulseMs>0)runtime.pulseVariable(d.id,q.token,point,q.input,q.pulseMs)
+                else runtime.writeVariable(d.id,q.token,point,q.input)
+            }
             return
         }
         if(channel?.phase!=="waiting")return
@@ -345,7 +350,10 @@ QtObject {
         function onRawBytesReceived(id,token,size){if(session.terminal?.id===id && session.terminal.token===token)session.terminalBytes(size)}
         function onPulseNotice(id,token,message){
             const q=session.lanes.get(id)?.active
-            if(q && q.token===token)session.notice(q.label+" · "+message)
+            if(q && q.token===token){
+                session.notice(q.label+" · "+message)
+                session.journal?.record(q.source,"脉冲",q.label+" · "+message,message.includes("未确认"))
+            }
         }
         function onPollResult(id,key,generation,value,error,sampledAt){
             if(generation!==session.pollGeneration)return

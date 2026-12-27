@@ -122,7 +122,7 @@ int main(int argc, char *argv[])
         }
     }
 
-    FieldService runtime;
+    FieldService runtime(nullptr,preview ? QString() : projectStore.filePath()+".pulse-pending.json");
     AccountSession accounts;
     RemoteAccess remote(projectStore.filePath() + QStringLiteral(".access.json"));
     if (serving && preview) {

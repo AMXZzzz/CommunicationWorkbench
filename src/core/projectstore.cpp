@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
+#include <algorithm>
 #include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
@@ -196,10 +197,29 @@ QString siblingDirectory(const QString &projectPath, const QString &name)
 {
     return QDir(QFileInfo(projectPath).absolutePath()).filePath(name);
 }
-void prune(const QDir &dir, const QString &pattern, int keep)
+// Only the generated numeric suffix is a pattern. Project names (including
+// brackets) are literal, and another project's prefix can never match.
+QStringList projectFiles(const QDir &dir,const QString &prefix,const QString &suffix,bool newestFirst=false)
 {
-    const auto old = dir.entryInfoList({pattern}, QDir::Files, QDir::Name | QDir::Reversed);
-    for (int i = keep; i < old.size(); ++i) QFile::remove(old[i].absoluteFilePath());
+    QStringList names;
+    for (const auto &file:dir.entryList(QDir::Files|QDir::NoSymLinks|QDir::Hidden,QDir::Name)) {
+        if (file.size()!=prefix.size()+suffix.size() || !file.startsWith(prefix)) continue;
+        bool match=true;
+        for (qsizetype i=0; i<suffix.size(); ++i) {
+            const auto c=file.at(prefix.size()+i);
+            if (suffix.at(i)=='?' ? c<'0' || c>'9' : c!=suffix.at(i)) {match=false;break;}
+        }
+        if (match) names.append(file);
+    }
+    if (newestFirst) std::reverse(names.begin(),names.end());
+    return names;
+}
+const QString batchSuffix=QString(18,'?')+".json";
+
+void prune(const QDir &dir,const QString &prefix,const QString &suffix,int keep)
+{
+    const auto old=projectFiles(dir,prefix,suffix,true);
+    for (int i=keep;i<old.size();++i) QFile::remove(dir.filePath(old[i]));
 }
 // The first save of each day keeps a copy of the previous state; the newest 10 copies are kept.
 void backupBeforeSave(const QString &projectPath)
@@ -208,10 +228,10 @@ void backupBeforeSave(const QString &projectPath)
     const QString stem = QFileInfo(projectPath).completeBaseName();
     QDir dir(siblingDirectory(projectPath, QStringLiteral("backups")));
     const QString today = QDate::currentDate().toString(QStringLiteral("yyyyMMdd"));
-    if (dir.exists() && !dir.entryList({stem + QLatin1Char('-') + today + QStringLiteral("-*.json")}, QDir::Files).isEmpty()) return;
+    if (dir.exists() && !projectFiles(dir,stem+"-"+today,"-??????.json").isEmpty()) return;
     if (!dir.mkpath(QStringLiteral("."))) return;
     const QString name = stem + QLatin1Char('-') + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")) + QStringLiteral(".json");
-    if (QFile::copy(projectPath, dir.filePath(name))) prune(dir, stem + QStringLiteral("-????????-??????.json"), 10);
+    if (QFile::copy(projectPath, dir.filePath(name))) prune(dir,stem,"-????????-??????.json",10);
 }
 }
 
@@ -377,7 +397,7 @@ QString ProjectStore::appendLog(const QString &level, const QString &source, con
     const QString day = now.toString(QStringLiteral("yyyy-MM-dd"));
     if (day != m_lastLogDay) {
         m_lastLogDay = day;
-        prune(dir, stem + QStringLiteral("-????-??-??.log"), 30);
+        prune(dir,stem,"-????-??-??.log",30);
     }
     QFile file(dir.filePath(stem + QLatin1Char('-') + day + QStringLiteral(".log")));
     if (!file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) return file.errorString();
@@ -396,7 +416,7 @@ QString ProjectStore::stageActions(const QVariantList &rows)
     QDir dir(logDirectory());
     if (!dir.mkpath(".")) return "无法创建运行记录目录";
     const QString prefix=QFileInfo(m_path).fileName()+".audit-pending-";
-    const auto files=dir.entryList({prefix+"*.json"},QDir::Files,QDir::Name);
+    const auto files=projectFiles(dir,prefix,batchSuffix);
     const qint64 seq=files.isEmpty() ? 1 : files.last().mid(prefix.size(),18).toLongLong()+1;
     QJsonArray batch;
     for (const auto &v:rows) {
@@ -448,7 +468,7 @@ QString ProjectStore::recoverActions()
     QDir dir(logDirectory());
     const auto base=QFileInfo(m_path).fileName();
     const auto stem=base+".tasks-";
-    const auto batches=dir.entryList({base+".audit-pending-*.json"},QDir::Files,QDir::Name);
+    const auto batches=projectFiles(dir,base+".audit-pending-",batchSuffix);
     for (const auto &name:batches) {
         QFile file(dir.filePath(name));
         if (!file.open(QIODevice::ReadOnly)) return file.errorString();
@@ -473,7 +493,7 @@ QString ProjectStore::recoverActions()
     const auto today=QDate::currentDate().toString(Qt::ISODate);
     if (!batches.isEmpty() && today!=m_lastActionDay) {
         m_lastActionDay=today;
-        prune(dir,stem+"????-??-??.jsonl",30);
+        prune(dir,stem,"????-??-??.jsonl",30);
     }
     return {};
 }
@@ -512,7 +532,7 @@ QVariantList ProjectStore::recentActions() const
 {
     QVariantList result;
     const QDir dir(logDirectory());
-    const auto files=dir.entryList({QFileInfo(m_path).fileName()+".tasks-????-??-??.jsonl"},QDir::Files,QDir::Name|QDir::Reversed);
+    const auto files=projectFiles(dir,QFileInfo(m_path).fileName()+".tasks-","????-??-??.jsonl",true);
     for(const auto &name:files){
         QFile file(dir.filePath(name));
         if(!file.open(QIODevice::ReadOnly))continue;

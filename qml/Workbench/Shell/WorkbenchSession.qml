@@ -54,7 +54,13 @@ QtObject {
             const channel=live.trendChannel(alarm.variableKey)
             if(channel && live.trends)live.trends.push(channel.wire,alarm.raisedAt,"",alarm.name,3)
         }
-        submitWrite:(key,value,pulseMs,receipt,actor)=>session.variables.requestCommand(key,value,pulseMs,receipt,actor?.actor?actor:actor?.id?{id:actor.id,name:actor.name}:{name:actor?"MES · "+actor:"MES 控制",actor:actor||""},true)
+        function origin(actor,request){
+            const source=actor && typeof actor==="object"?actor:{name:actor?"MES · "+actor:"MES 控制",actor:actor||""}
+            return Object.assign({},source,{request})
+        }
+        onTrace:(source,request,message,failed)=>session.journal.record(origin(source,request),"MES 控制",message,failed)
+        submitWrite:(key,value,pulseMs,receipt,actor)=>session.variables.requestCommand(
+            key,value,pulseMs,receipt,origin(actor,receipt.request),true)
         requestConnection:id=>session.connection(session.devicesData.findIndex(d=>d.id===id),true)
         onNotify:(message,level,receiptSerial)=>session.showNotice(message,level,"MES 控制",receiptSerial)
     }

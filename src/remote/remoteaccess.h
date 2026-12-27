@@ -77,6 +77,7 @@ class RemoteAccess final : public QObject
         qint64 deadline;
         qint64 bytes=0;
         std::shared_ptr<QHttpServerResponder> tx;
+        QMetaObject::Connection disconnect;
     };
     void publish();
     void closeStreams(const QByteArray &key={});

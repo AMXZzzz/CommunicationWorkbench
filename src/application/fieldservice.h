@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QThread>
+#include <atomic>
+#include <memory>
 #include <QVariantMap>
 
 class FieldScheduler;
@@ -17,12 +19,14 @@ class FieldService final : public QObject
     Q_PROPERTY(int diagnosticsRevision READ diagnosticsRevision NOTIFY diagnosticsChanged)
 public:
     QVariantMap diagnostics() const { return m_diagnostics; }
+    Q_INVOKABLE QVariantMap pollStats(const QString &key) const {return m_periods.value(key).toMap();}
     int diagnosticsRevision() const { return m_diagnosticsRevision; }
-    explicit FieldService(QObject *parent = nullptr);
+    explicit FieldService(QObject *parent = nullptr,const QString &pulseFile = {});
     ~FieldService() override;
     QVariantMap protocolOptions() const { return m_profiles; }
     QStringList supportedProtocols() const { return m_supported; }
     QStringList pluginProblems() const { return m_problems; }
+    Q_INVOKABLE void revokeDesktopWrites();
     Q_INVOKABLE void replacePolling(const QVariantList &rows, int generation);
     Q_INVOKABLE void pulseVariable(const QString &id, const QString &ticket, const QVariantMap &row,
                                    const QString &value, int duration);
@@ -53,11 +57,13 @@ signals:
     void pulseNotice(QString id, QString ticket, QString message);
 
 private:
+    QVariantMap attachLease(QVariantMap row) const;
+    std::shared_ptr<std::atomic_bool> m_desktop=std::make_shared<std::atomic_bool>(true);
     QThread m_thread;
     QObject *m_host;
     WorkbenchRuntime *m_runtime = nullptr;
     FieldScheduler *m_scheduler = nullptr;
-    QVariantMap m_profiles, m_diagnostics;
+    QVariantMap m_profiles, m_diagnostics, m_periods;
     int m_diagnosticsRevision = 0;
     QStringList m_supported, m_problems;
 };

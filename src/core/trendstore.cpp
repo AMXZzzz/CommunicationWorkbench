@@ -3,6 +3,9 @@
 
 #include <QDateTime>
 #include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QDir>
 #include <QFileInfo>
@@ -148,7 +151,82 @@ class TrendStore::Writer final : public QObject
     QHash<QString,int> ids;
     qint64 nextPrune=0;
     int capacity=0;
+    QList<Sample> retained;
+    QString failureText,checkpoint;
+    QElapsedTimer elapsed;
+    int attempts=0;
+    bool restored=false,damaged=false;
+    QString recoveryWarning;
+    // Keep a recoverable copy on storage errors only. A transactional receipt
+    // covers process termination between COMMIT and removing the checkpoint.
+    bool persist(const QString &file) {
+        QJsonArray rows;
+        for (const auto &s:std::as_const(retained))
+            rows.append(QJsonArray{s.wire,s.stamp,s.value,s.note,s.kind});
+        const auto key=token();
+        const auto bytes=QJsonDocument(QJsonObject{{"key",key},{"rows",rows}}).toJson(QJsonDocument::Compact);
+        QSaveFile saving(file);
+        if (!saving.open(QIODevice::WriteOnly) || saving.write(bytes)!=bytes.size() || !saving.commit()) return false;
+        checkpoint=key;
+        return true;
+    }
+    int restore(const QString &file) {
+        if (restored) return 0;
+        restored=true;
+        QFile f(file);
+        if (!f.exists()) return 0;
+        damaged=true;
+        if (!f.open(QIODevice::ReadOnly)) return 0;
+        const auto doc=QJsonDocument::fromJson(f.readAll()).object();
+        const auto rows=doc["rows"].toArray();
+        checkpoint=doc["key"].toString();
+        if (checkpoint.isEmpty() || rows.isEmpty() || rows.size()>maxPending) return 0;
+        QList<Sample> result;
+        for (auto v:rows) {
+            const auto a=v.toArray();
+            if (a.size()!=5 || a[0].toString().isEmpty() || a[1].toInteger()<=0 ||
+                a[4].toInt(-1)<0 || a[4].toInt()>3) return 0;
+            result.append({a[0].toString(),a[1].toInteger(),a[2].toString(),a[3].toString(),a[4].toInt()});
+        }
+        damaged=false;
+        retained=std::move(result);
+        return retained.size();
+    }
 public:
+    struct Status {int added,done,pending; QString error; int dropped=0;};
+    Status submit(const QString &path,QList<Sample> batch,int capacityMiB,bool shutdown) {
+        const auto file=path+".pending";
+        const int restoredCount=restore(file);
+        if (damaged && recoveryWarning.isEmpty()) {
+            checkpoint.clear();
+            const auto backup=file+".invalid-"+token();
+            if (QFile::rename(file,backup)) {
+                damaged=false;
+                recoveryWarning="历史待写文件损坏，已保留副本 "+backup;
+            } else recoveryWarning="历史待写文件无法读取，已保留原文件，请检查 "+file;
+        }
+        // A previous session's backlog may arrive after new samples have already been queued.
+        const int overflow=int(qMax<qsizetype>(0,retained.size()+batch.size()-maxPending));
+        if (overflow) batch.resize(batch.size()-overflow);
+        retained.append(std::move(batch));
+        if (retained.isEmpty()) return {0,0,0,recoveryWarning,overflow};
+        // Bounded fast retries, then probe at most once per 30 seconds.
+        const int backoff=attempts>4 ? 30000 : 500 << qBound(0,attempts-1,3);
+        if (!shutdown && attempts && elapsed.elapsed()<backoff)
+            return {restoredCount,0,int(retained.size()),failureText,overflow};
+        failureText=write(path,retained,capacityMiB);
+        if (!failureText.isEmpty()) {
+            attempts=qMin(5,attempts+1);
+            elapsed.start();
+            if (damaged || !persist(file)) failureText+=" · 待写副本保存失败";
+            return {restoredCount,0,int(retained.size()),failureText,overflow};
+        }
+        attempts=0;
+        if (!checkpoint.isEmpty()) {QFile::remove(file);checkpoint.clear();}
+        const int done=retained.size();
+        retained.clear();
+        return {restoredCount,done,0,recoveryWarning,overflow};
+    }
     QString open(const QString &path) {
         if (connection) return {};
         if (!QDir().mkpath(QFileInfo(path).absolutePath())) return "无法创建历史目录";
@@ -161,7 +239,9 @@ public:
         for (auto sql:{"PRAGMA journal_mode=WAL","PRAGMA synchronous=NORMAL","PRAGMA journal_size_limit=8388608",
                 "CREATE TABLE IF NOT EXISTS series(id INTEGER PRIMARY KEY, wire TEXT UNIQUE NOT NULL)",
                 "CREATE TABLE IF NOT EXISTS samples(s INTEGER,t INTEGER,v TEXT,n TEXT,k INTEGER)",
-                "CREATE INDEX IF NOT EXISTS series_time ON samples(s,t)"})
+                "CREATE INDEX IF NOT EXISTS series_time ON samples(s,t)",
+                "CREATE INDEX IF NOT EXISTS samples_time ON samples(t)",
+                "CREATE TABLE IF NOT EXISTS replay(id INTEGER PRIMARY KEY, token TEXT NOT NULL, n INTEGER NOT NULL)"})
             if (!q.exec(sql)) return q.lastError().text();
         connection=std::move(handle);
         return {};
@@ -171,8 +251,8 @@ public:
         if (const auto error=open(path);!error.isEmpty()) return {{"error",error}};
         QSqlQuery q(connection->db);
         if (!q.exec("SELECT (page_count-freelist_count)*page_size, "
-                    "(SELECT t FROM samples ORDER BY rowid LIMIT 1), "
-                    "(SELECT t FROM samples ORDER BY rowid DESC LIMIT 1) "
+                    "(SELECT MIN(t) FROM samples), "
+                    "(SELECT MAX(t) FROM samples) "
                     "FROM pragma_page_count,pragma_freelist_count,pragma_page_size") || !q.next())
             return {{"error",q.lastError().text()}};
         return {{"bytes",q.value(0)},{"oldest",q.value(1)},{"latest",q.value(2)}};
@@ -185,11 +265,23 @@ public:
         const auto abort=[&](const QString &error) {
             db.rollback(); ids.clear(); return error;
         };
+        int skip=0;
+        if (!checkpoint.isEmpty()) {
+            QSqlQuery ack(db);
+            if (!ack.exec("SELECT token,n FROM replay WHERE id=1")) return abort(ack.lastError().text());
+            if (ack.next() && ack.value(0).toString()==checkpoint) skip=ack.value(1).toInt();
+            ack.finish();
+            ack.prepare("INSERT OR REPLACE INTO replay VALUES(1,?,?)");
+            ack.addBindValue(checkpoint);
+            ack.addBindValue(batch.size());
+            if (!ack.exec()) return abort(ack.lastError().text());
+        }
         QSqlQuery insert(db),series(db),lookup(db);
         insert.prepare("INSERT INTO samples(s,t,v,n,k) VALUES(?,?,?,?,?)");
         series.prepare("INSERT OR IGNORE INTO series(wire) VALUES(?)");
         lookup.prepare("SELECT id FROM series WHERE wire=?");
         for (const auto &sample:batch) {
+            if (skip>0) {--skip;continue;}
             int id=ids.value(sample.wire);
             if (!id) {
                 series.bindValue(0,sample.wire);
@@ -210,13 +302,13 @@ public:
         const qint64 now=QDateTime::currentMSecsSinceEpoch();
         if (now>=nextPrune) {
             QSqlQuery q(db);
-            // Append order follows observation time. Reuse free pages rather than vacuuming a live database.
+            // Buffered extrema may arrive out of order. Evict by sample time.
             if (!q.exec("SELECT (page_count-freelist_count)*page_size FROM pragma_page_count,pragma_freelist_count,pragma_page_size") || !q.next())
                 return abort(q.lastError().text());
             const bool full=q.value(0).toLongLong()>qint64(capacity)*1024*1024;
             q.finish();
             const auto where=full ? QString() : QString(" AND t<%1").arg(now-day-60000);
-            if (!q.exec("DELETE FROM samples WHERE rowid IN (SELECT rowid FROM samples ORDER BY rowid LIMIT 32768)"+where))
+            if (!q.exec("DELETE FROM samples WHERE rowid IN (SELECT rowid FROM samples ORDER BY t,rowid LIMIT 32768)"+where))
                 return abort(q.lastError().text());
             nextPrune=now+(q.numRowsAffected()>=32768?0:60000);
         }
@@ -283,6 +375,7 @@ TrendStore::TrendStore(QString path,QObject *parent)
     connect(&m_thread,&QThread::finished,m_writer,&QObject::deleteLater);
     m_thread.start();
     m_readers.setMaxThreadCount(2);
+    if (QFile::exists(m_path+".pending")) postBatch({});
     connect(&m_timer,&QTimer::timeout,this,[this]{
         // Polling may be stopped or the device unplugged before the next interval.
         if (m_interval) {
@@ -291,6 +384,7 @@ TrendStore::TrendStore(QString path,QObject *parent)
                 if (w.latest.stamp && now-w.latest.stamp>=m_interval) drain(w,true);
         }
         flush();
+        if (m_pendingRetry && !m_retryPosted) {m_retryPosted=true;postBatch({});}
         expire();
     });
     m_timer.start(750);
@@ -299,7 +393,7 @@ TrendStore::TrendStore(QString path,QObject *parent)
 TrendStore::~TrendStore()
 {
     finishWindows();
-    flush();
+    postBatch(std::exchange(m_batch,{}),true);
     QMetaObject::invokeMethod(m_writer,[]{},Qt::BlockingQueuedConnection);
     m_thread.quit();
     m_thread.wait();
@@ -373,20 +467,35 @@ void TrendStore::finishWindows()
 
 void TrendStore::append(const Sample &sample)
 {
-    if (m_pending+m_batch.size()>=maxPending) {setProblem("历史队列已满，部分采样未记录");return;}
+    if (m_pending+m_batch.size()>=maxPending) {
+        ++m_dropped;
+        if (m_dropped==1 || !(m_dropped%256)) emit problemChanged();
+        return;
+    }
     m_batch.append(sample);
     if (m_batch.size()>=1024) flush();
 }
 
 void TrendStore::flush()
 {
-    if (m_batch.isEmpty()) return;
-    m_pending+=m_batch.size();
-    QMetaObject::invokeMethod(m_writer,[this,batch=std::exchange(m_batch,QList<Sample>{}),capacity=m_policy["capacityMiB"].toInt()]{
-        const auto error=m_writer->write(m_path,batch,capacity);
-        QMetaObject::invokeMethod(this,[this,count=batch.size(),error]{
-            m_pending-=count;
-            if (!error.isEmpty()) setProblem(error);
+    if (!m_batch.isEmpty()) postBatch(std::exchange(m_batch,{}));
+}
+
+void TrendStore::postBatch(QList<Sample> batch,bool shutdown)
+{
+    m_pending+=batch.size();
+    const bool probe=batch.isEmpty();
+    QMetaObject::invokeMethod(m_writer,[this,batch=std::move(batch),capacity=m_policy["capacityMiB"].toInt(),probe,shutdown]() mutable {
+        const auto status=m_writer->submit(m_path,std::move(batch),capacity,shutdown);
+        QMetaObject::invokeMethod(this,[this,status,probe]{
+            if (probe) m_retryPosted=false;
+            m_pending+=status.added-status.done-status.dropped;
+            m_dropped+=status.dropped;
+            const bool changed=m_pendingRetry!=status.pending || status.dropped;
+            const bool recovering=m_pendingRetry>0;
+            m_pendingRetry=status.pending;
+            if ((!status.error.isEmpty() || recovering) && status.error!=m_problem) setProblem(status.error);
+            else if (changed) emit problemChanged();
         });
     });
 }

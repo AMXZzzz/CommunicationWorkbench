@@ -33,13 +33,15 @@ Popup {
     readonly property int errors:tasks.filter(t=>t.phase==="失败" || (t.phase==="运行中" && journal.lastTask(t.id)?.failed)).length
     readonly property int active:tasks.filter(t=>t.phase!=="已停止" && t.phase!=="失败").length
     property string selection:""
+    property string requestFilter:""
+    onRequestFilterChanged:logList.positionViewAtBeginning()
     property string pending:""
     property string pendingPhase:""
     modal:true;focus:true;anchors.centerIn:parent
     width:Math.min(970,parent.width-36);height:Math.min(710,parent.height-48);padding:18
     background:Rectangle {color:center.theme.surface;border.color:center.theme.borderStrong;radius:10}
-    onOpened:{selection="";pending="";logList.positionViewAtBeginning()}
-    onSelectionChanged:logList.positionViewAtBeginning()
+    onOpened:{selection="";requestFilter="";pending="";logList.positionViewAtBeginning()}
+    onSelectionChanged:{requestFilter="";logList.positionViewAtBeginning()}
     component LabelText:Text {
         textFormat:Text.PlainText;font.family:center.theme.font;font.pixelSize:13
         color:center.theme.ink;elide:Text.ElideRight;verticalAlignment:Text.AlignVCenter
@@ -133,7 +135,7 @@ Popup {
         }
         RowLayout {
             LabelText {text:"操作记录";font.bold:true;font.pixelSize:15}
-            Sub {Layout.fillWidth:true;text:center.selection||"全部来源 · 最近 300 条"}
+            Sub {Layout.fillWidth:true;text:center.requestFilter?"同一请求 · #"+center.requestFilter:center.selection||"全部来源 · 最近 300 条"}
             TextField {
                 id:auditDate;visible:center.canExport;Layout.preferredWidth:118
                 text:Qt.formatDate(new Date(),"yyyy-MM-dd");placeholderText:"yyyy-MM-dd"
@@ -141,7 +143,7 @@ Popup {
                 background:Rectangle {radius:5;color:center.theme.surface;border.color:center.theme.borderStrong}
             }
             ShellButton {visible:center.canExport;text:"导出审计 CSV";theme:center.theme;onClicked:exportAudit.open()}
-            ShellButton {visible:!!center.selection;theme:center.theme;text:"显示全部";onClicked:center.selection=""}
+            ShellButton {visible:!!center.selection||!!center.requestFilter;theme:center.theme;text:"显示全部";onClicked:{center.selection="";center.requestFilter=""}}
         }
         Sub {visible:center.exportMessage!=="";text:center.exportMessage;Layout.fillWidth:true}
         LabelText {visible:!!center.journal.error;text:"记录保存失败 · "+center.journal.error+(center.journal.unsaved?" · 待写 "+center.journal.unsaved+" 条":"");color:center.theme.red;Layout.fillWidth:true}
@@ -154,6 +156,7 @@ Popup {
             delegate:Rectangle {
                 id:row
                 required property string stamp
+                required property string request
                 required property string project
                 required property string source
                 required property string actor
@@ -163,7 +166,7 @@ Popup {
                 required property string kind
                 required property string message
                 required property bool failed
-                visible:!center.selection||center.selection===project
+                visible:center.requestFilter?center.requestFilter===request:!center.selection||center.selection===project
                 width:logList.width-10;height:visible?logRow.implicitHeight+16:0
                 color:failed?center.theme.redSoft:"transparent"
                 Rectangle {width:parent.width;height:1;color:center.theme.line}
@@ -172,7 +175,11 @@ Popup {
                     Sub {text:row.stamp.slice(5,19);font.family:center.theme.mono}
                     LabelText {Layout.preferredWidth:Math.min(205,row.width*0.24);text:row.source+(row.ip && row.ip!=="本机"?" · "+row.ip:row.actor && !row.source.includes(row.actor)?" · "+row.actor:"");wrapMode:Text.Wrap;elide:Text.ElideNone}
                     LabelText {Layout.preferredWidth:66;text:row.kind;color:row.failed?center.theme.red:center.theme.accentInk}
-                    LabelText {Layout.fillWidth:true;text:row.newValue?(row.oldValue||"未知")+" → "+row.newValue+"   "+row.message:row.message;wrapMode:Text.Wrap;elide:Text.ElideNone}
+                    LabelText {Layout.fillWidth:true;text:(row.newValue?(row.oldValue||"未知")+" → "+row.newValue+"   "+row.message:row.message)+(row.request?"  #"+row.request:"");wrapMode:Text.Wrap;elide:Text.ElideNone}
+                    ShellButton {
+                        theme:center.theme;visible:!!row.request && !center.requestFilter
+                        text:"同一请求";onClicked:center.requestFilter=row.request
+                    }
                 }
             }
         }

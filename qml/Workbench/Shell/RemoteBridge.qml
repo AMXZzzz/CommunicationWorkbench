@@ -184,7 +184,7 @@ QtObject {
     function handle(route,args){
         if(route==="release"){
             const grant=grants.get(args.owner)
-            if(grant){grant.active=false;grants.delete(args.owner)}
+            if(grant){grant.active=false;grants.delete(args.owner);workspace.workflow?.revokeExpired?.()}
             variables.live?.trends?.discard(args.owner,"")
             releaseRaw(args.owner)
             delete receipts[args.owner];return result()
@@ -205,7 +205,7 @@ QtObject {
             if(rawOwner===owner && args.watchRaw===terminal.key)rawLastSeen=Date.now()
             const raw=rawOwner && rawOwner===owner ? terminal : null
             const parts=[Qt.md5(epoch+"|"+owner),rev,String(deviceVersion),pointVersion+"-"+variables.readingRevision,
-                String(logVersion),String(receiptVersion),String(mesVersion),raw?"1":"0",String(workspace.runtime?.diagnosticsRevision||0)]
+                String(logVersion),String(receiptVersion),String(mesVersion),raw?"1":"0",String(workspace.runtime?.diagnosticsRevision||0),args.point?Qt.md5(args.point):"-"]
             const cursor=parts.join(".")
             const prior=String(args.cursor||"").split(".")
             const reuse=prior.length===parts.length && prior[0]===parts[0] && !raw
@@ -216,6 +216,8 @@ QtObject {
                 protocols:workspace.runtime?.supportedProtocols||[],protocolOptions:workspace.runtime?.protocolOptions||{},templateIssues:snapshot.templateIssues})
             if(changed(2))state.devices=workspace.devicesData.map(d=>({id:d.id,online:d.online,status:Status.labels[Status.code(d)],error:d.lastError||""}))
             if(changed(8))state.diagnostics=workspace.runtime?.diagnostics||{}
+            if(changed(8)||changed(9))state.cadence=args.point && workspace.runtime?.pollStats ?
+                Object.assign({key:args.point},workspace.runtime.pollStats(args.point)) : null
             if(changed(3))includeReadings(state,parts[3],args.deltas && !changed(1) ? prior[3] : "")
             if(changed(4)){state.logs=workspace.copyLogs();state.logSequence=workspace.logSequence}
             if(changed(5))state.receipts=receipts[owner]||[]

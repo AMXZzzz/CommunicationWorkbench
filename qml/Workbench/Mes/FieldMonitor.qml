@@ -14,6 +14,18 @@ Item {
     property bool canConfigure:true
     property bool canOperate:true
     property string actor:""
+    property int loginEpoch:0
+    function revokeOperator(){
+        ++loginEpoch
+        if(controller)controller.revokeExpired()
+    }
+    onActorChanged:revokeOperator()
+    onCanOperateChanged:if(!canOperate)revokeOperator()
+    function operatorLease(){
+        const epoch=loginEpoch
+        return {name:actor?"MES · "+actor:"MES 控制",actor,desktop:true,
+                valid:()=>monitor.canOperate && epoch===monitor.loginEpoch}
+    }
     required property var theme
     property var lines: []
     property var devices: []
@@ -97,6 +109,7 @@ Item {
     property var confirmAction: null
     function perform(line,station,command,param,value,alarmScope){
         if(!canOperate)return
+        const issuer=operatorLease()
         const lineId=line.id, stationId=station?.id||""
         const list=()=>controller.targets(lineId,stationId,command,value,param?.id)
         const preview=list(), expected=JSON.stringify(preview)
@@ -105,11 +118,11 @@ Item {
             if(group.success!==group.total || monitor.parameterDrafts[key]!==value)return
             const drafts=Object.assign({},monitor.parameterDrafts)
             delete drafts[key];monitor.parameterDrafts=drafts
-        },actor)
+        },issuer)
         const run=()=>{
-            if(!monitor.canOperate)return
+            if(!issuer.valid())return
             if(JSON.stringify(list())!==expected){notify("目标配置已改变，请重新核对","WRN");return}
-            const error=param?writeParameter(true):controller.execute(lineId,stationId,command,true,alarmScope,actor)
+            const error=param?writeParameter(true):controller.execute(lineId,stationId,command,true,alarmScope,issuer)
             if(error)notify(error,"WRN")
         }
         if(command==="stop"){run();return}

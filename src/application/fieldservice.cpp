@@ -2,22 +2,28 @@
 #include "fieldscheduler.h"
 #include "workbenchruntime.h"
 
-FieldService::FieldService(QObject *parent) : QObject(parent), m_host(new QObject)
+FieldService::FieldService(QObject *parent,const QString &pulseFile) : QObject(parent), m_host(new QObject)
 {
     m_thread.setObjectName("FieldIO");
     m_host->moveToThread(&m_thread);
     connect(&m_thread,&QThread::finished,m_host,&QObject::deleteLater);
     m_thread.start();
     // Construct plugins, sockets, timers and the scheduler in their owning thread.
-    QMetaObject::invokeMethod(m_host,[this] {
+    QMetaObject::invokeMethod(m_host,[this,pulseFile] {
         m_runtime = new WorkbenchRuntime(m_host);
-        connect(m_runtime,&WorkbenchRuntime::trafficUpdated,this,[this](const QVariantMap &data) {
-            if (data==m_diagnostics) return;
-            m_diagnostics=data;
-            ++m_diagnosticsRevision;
-            emit diagnosticsChanged();
-        });
         m_scheduler = new FieldScheduler(m_host);
+        connect(m_runtime,&WorkbenchRuntime::trafficUpdated,m_host,[this](QVariantMap data) {
+            QVariantMap periods;
+            m_scheduler->diagnostics(data,periods);
+            QMetaObject::invokeMethod(this,[this,data,periods] {
+                if (data==m_diagnostics && periods==m_periods) return;
+                m_diagnostics=data;
+                m_periods=periods;
+                ++m_diagnosticsRevision;
+                emit diagnosticsChanged();
+            });
+        });
+        m_scheduler->guard.open(pulseFile);
         m_profiles = m_runtime->protocolOptions();
         m_supported = m_runtime->supportedProtocols();
         m_problems = m_runtime->pluginProblems();
@@ -48,10 +54,23 @@ void FieldService::replacePolling(const QVariantList &rows, int generation)
     QMetaObject::invokeMethod(m_scheduler,&FieldScheduler::replacePolling,Qt::QueuedConnection,rows,generation);
 }
 
+void FieldService::revokeDesktopWrites()
+{
+    m_desktop->store(false);
+    m_desktop=std::make_shared<std::atomic_bool>(true);
+}
+
+QVariantMap FieldService::attachLease(QVariantMap row) const
+{
+    row.remove("_lease");
+    if (row.take("_desktopCommand").toBool()) row.insert("_lease",QVariant::fromValue(m_desktop));
+    return row;
+}
+
 void FieldService::pulseVariable(const QString &id, const QString &ticket, const QVariantMap &row,
                                   const QString &value, int duration)
 {
-    QMetaObject::invokeMethod(m_scheduler,&FieldScheduler::pulse,Qt::QueuedConnection,id,ticket,row,value,duration);
+    QMetaObject::invokeMethod(m_scheduler,&FieldScheduler::pulse,Qt::QueuedConnection,id,ticket,attachLease(row),value,duration);
 }
 
 void FieldService::connectDevice(const QString &id, const QVariantMap &device)
@@ -59,6 +78,7 @@ void FieldService::connectDevice(const QString &id, const QVariantMap &device)
     QMetaObject::invokeMethod(m_host,[this,id,device] {
         m_scheduler->cancelPulse(id);
         const auto protocol=device.value("protocol").toString().trimmed().toLower();
+        m_scheduler->guard.route(id,device);
         m_scheduler->configureRoute(id,protocol,device.value("order",m_runtime->defaultByteOrder(protocol)).toString().trimmed().toUpper(),
                                     device.value("readGapRegisters").toInt());
         m_runtime->connectDevice(id,device);
@@ -77,12 +97,12 @@ void FieldService::disconnectDevice(const QString &id)
 // Queue at this boundary as well so manual reads, pulses and route changes stay FIFO.
 void FieldService::readVariable(const QString &deviceId, const QString &key, const QVariantMap &row)
 {
-    QMetaObject::invokeMethod(m_runtime,&WorkbenchRuntime::readVariable,Qt::QueuedConnection,deviceId,key,row);
+    QMetaObject::invokeMethod(m_scheduler,&FieldScheduler::manualRead,Qt::QueuedConnection,deviceId,key,row);
 }
 
 void FieldService::writeVariable(const QString &deviceId, const QString &key, const QVariantMap &row, const QString &input)
 {
-    QMetaObject::invokeMethod(m_runtime,&WorkbenchRuntime::writeVariable,Qt::QueuedConnection,deviceId,key,row,input);
+    QMetaObject::invokeMethod(m_scheduler,&FieldScheduler::manualWrite,Qt::QueuedConnection,deviceId,key,attachLease(row),input);
 }
 
 void FieldService::startRaw(const QString &deviceId, const QString &key, const QVariantMap &row)
