@@ -7,6 +7,7 @@ const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
 const {chromium} = require("playwright");
+const streaming = process.argv.includes("--stream");
 const rmw = process.argv.includes("--rmw");
 const remote = process.argv.includes("--remote");
 
@@ -42,7 +43,7 @@ async function mockPlc() {
     });
   });
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
-  return {writes:plc.writes,endpoint:"127.0.0.1:"+server.address().port,close(){
+  return {set word(value){plc.word=value},writes:plc.writes,endpoint:"127.0.0.1:"+server.address().port,close(){
     server.close();
     for(const socket of connections)socket.destroy();
   }};
@@ -368,7 +369,14 @@ async function main() {
   const {port} = probe.address();
   const plcs=await Promise.all([mockPlc(),mockPlc()]);
   await new Promise(resolve=>probe.close(resolve));
-  fs.writeFileSync(file,JSON.stringify(project(plcs)));
+  const config=project(plcs);
+  if(streaming){
+    config.devices[0].autoConnect=true;
+    config.variables[0].poll=true;
+    config.variables[0].period=100;
+    for(let i=0;i<12;++i)config.variables.push({...config.variables[0],poll:false,key:"idle-"+i,name:"静态点"+i,address:String(400100+i)});
+  }
+  fs.writeFileSync(file,JSON.stringify(config));
   // Model a proxy's backend without exposing the test project to the network.
   const access={enabled:true,bind:"127.0.0.1",port};
   const password=randomBytes(16).toString("hex");
@@ -394,7 +402,36 @@ async function main() {
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     await page.goto(url);
-    if(remote){
+    if(streaming) {
+      await page.waitForFunction(()=>liveFeed.active() && state?.readings.find(r=>r.key==="n")?.value==="17",null,{timeout:10000});
+      await page.locator(".station-readings").first().getByText("17",{exact:true}).waitFor();
+      // A visitor with no session must not invalidate another user's stream.
+      let reopened=0;
+      page.on("request",r=>{if(r.url().endsWith("/api/events"))++reopened});
+      assert.equal((await fetch(url+"api/state")).status,401);
+      // Block ordinary state snapshots. The telemetry stream alone must deliver the new value.
+      let unblock;
+      const hold=new Promise(resolve=>unblock=resolve);
+      const block=async route=>{await hold;await route.continue().catch(()=>{})};
+      await page.route("**/api/state",block);
+      try {
+        plcs[0].word=514;
+        await page.waitForFunction(()=>state.readings.find(r=>r.key==="n")?.value==="514",null,{timeout:2000});
+        await page.locator(".station-readings").first().getByText("514",{exact:true}).waitFor();
+        assert.equal(reopened,0);
+      } finally {
+        unblock();
+        await page.unroute("**/api/state",block);
+      }
+      await page.route("**/api/events",route=>route.abort());
+      await page.reload();
+      await page.waitForFunction(()=>!liveFeed.active() && state?.readings.find(r=>r.key==="n")?.value==="514");
+      plcs[0].word=812;
+      await page.waitForFunction(()=>state.readings.find(r=>r.key==="n")?.value==="812");
+      assert.equal(plcs[0].writes.length,0);
+      await page.unroute("**/api/events");
+      assert.equal(await page.evaluate(async()=>(await fetch("api/events")).status),403);
+    }else if(remote){
       await checkRemoteLogin(page,password);
       await page.locator(".station .commands").first().waitFor();
       assert.match(await page.locator("#logout").textContent(),/只读巡检/);
@@ -402,6 +439,13 @@ async function main() {
       assert.equal(await page.locator(".line-param-input:enabled").count(),0);
       await page.locator('#tabs [data-page="variables"]').click();
       assert.equal(await page.locator(".write-cell input:enabled").count(),0);
+      assert.ok(await page.locator('[data-permission="configure"]').count()>0);
+      assert.equal(await page.locator('[data-permission]:enabled').count(),0);
+      await page.evaluate(()=>{
+        for(const b of document.querySelectorAll("[data-permission]")){b.textContent="changed";b.disabled=false}
+        reflectPermissions();
+      });
+      assert.equal(await page.locator('[data-permission]:enabled').count(),0);
     }else await check(page,plcs);
     console.log("Browser workbench smoke passed");
   } finally {

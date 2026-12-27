@@ -16,6 +16,44 @@ class RemoteTests : public QObject
 {
     Q_OBJECT
 private slots:
+    void tunnelTokenMigration() {
+#ifdef Q_OS_WIN
+        QTemporaryDir dir;
+        const auto path=dir.filePath("access.json");
+        const auto secret=QStringLiteral("test-secret-123");
+        auto put=[&](QString fileName,QByteArray bytes){
+            QFile file(fileName);QVERIFY(file.open(QIODevice::WriteOnly));QCOMPARE(file.write(bytes),bytes.size());
+        };
+        put(path,QJsonDocument(QJsonObject{{"token",secret},{"enabled",false}}).toJson());
+        put(path+".frpc.json",secret.toUtf8());
+        RemoteAccess first(path);
+        first.restore();
+        QVERIFY(first.settings()["hasToken"].toBool());
+        QVERIFY(!QFileInfo::exists(path+".frpc.json"));
+        QFile saved(path);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const auto bytes=saved.readAll();
+        saved.close();
+        QVERIFY(!bytes.contains(secret.toUtf8()));
+        QVERIFY(bytes.contains("tokenDpapi"));
+        RemoteAccess restored(path);
+        restored.restore();
+        QVERIFY(restored.settings()["hasToken"].toBool());
+        QVERIFY(!restored.settings().contains("tokenDpapi"));
+        QVERIFY(!restored.settings().contains("token"));
+        QCOMPARE(restored.apply({{"token",""}},{}),QString());
+        RemoteAccess cleared(path);
+        cleared.restore();
+        QVERIFY(!cleared.settings()["hasToken"].toBool());
+        put(path,R"({"tokenDpapi":"broken"})");
+        RemoteAccess damaged(path);
+        damaged.restore();
+        QVERIFY(!damaged.isListening());
+        QVERIFY(!damaged.apply({},{}).isEmpty());
+        QCOMPARE(damaged.apply({{"token","new-test-secret"}},{}),QString());
+#endif
+    }
+
     void localAndRemoteSessions()
     {
         QTemporaryDir folder;
@@ -62,6 +100,8 @@ private slots:
         QVERIFY(direct["localSession"].toBool());
         const auto csrf=direct["csrf"].toString().toLatin1();
         QVERIFY(!csrf.isEmpty());
+        call(primary,"events");
+        QCOMPARE(status,403);
         call(primary,"settings",{{"section","password"}},csrf);
         QCOMPARE(status,403);
         call(primary,"session",{},{},true);

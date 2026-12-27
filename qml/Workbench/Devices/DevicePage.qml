@@ -123,6 +123,7 @@ Item {
         rackField.text=String(d.rack ?? 0); slotField.text=String(d.slot ?? profile.slot ?? 0)
         stationField.text=String(d.station ?? "1")
         orderField.currentIndex=orderField.model.indexOf(String(d.order || defaultByteOrder(d.protocol)).toUpperCase())
+        readGap.currentIndex=d.readGapRegisters||0
         bitMode.currentIndex=d.bitWriteMode==="rmw"?1:0
         timeoutField.text=String(d.timeoutMs ?? 2000)
         autoLink.checked=d.autoConnect!==false
@@ -161,6 +162,7 @@ Item {
                     const record={id:d.id,name:d.name,endpoint:d.endpoint,protocol:d.protocol,station:String(d.station ?? "—"),order:String(d.order ?? defaultByteOrder(d.protocol)).toUpperCase(),online:false,state:"未连接"}
                     if(!orderField.model.includes(record.order)) throw Error("字节序应为 ABCD、BADC、CDAB 或 DCBA")
                     if(!protocols.includes(record.protocol)) throw Error("不支持的协议：" + record.protocol)
+                    if(d.readGapRegisters!==undefined)record.readGapRegisters=d.readGapRegisters
                     if(d.bitWriteMode!==undefined)record.bitWriteMode=d.bitWriteMode
                     if(d.autoConnect!==undefined)record.autoConnect=d.autoConnect!==false
                     if(d.minIoIntervalMs!==undefined) {
@@ -203,6 +205,8 @@ Item {
             if(!rawEditor && orderField.currentIndex<0){problem="请选择设备字节序";return}
             item.station=rawEditor ? item.station ?? "—" : stationField.text.trim() || "—"
             item.order=rawEditor ? item.order || "ABCD" : orderField.currentText
+            if(modbusEditor && readGap.currentIndex>0)item.readGapRegisters=readGap.currentIndex
+            else delete item.readGapRegisters
             if(modbusEditor && bitMode.currentIndex===1)item.bitWriteMode="rmw"
             else delete item.bitWriteMode
             if(timeoutField.text.trim() && !timeoutField.acceptableInput){problem="超时应为 100–60000 毫秒";return}
@@ -488,6 +492,9 @@ Item {
                         Layout.columnSpan:2;Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone
                         text:"仅用于可读写的保持寄存器位。写前两次读值不同会取消。读写分两步，请勿与其他上位机同时写同一命令字。"
                     }
+                    Small {visible:page.modbusEditor;text:"轮询合并"}
+                    WorkbenchComboBox {id:readGap;theme:page.theme;visible:page.modbusEditor;Layout.fillWidth:true;objectName:"devReadGap"
+                        model:["仅连续地址","允许跨 1 个可读寄存器","允许跨 2 个可读寄存器"];Accessible.name:"跨空址合并"}
                     Small {text:"超时 (ms)"} Field {id:timeoutField;objectName:"devTimeout";Layout.fillWidth:true;placeholderText:"2000";Accessible.name:"超时毫秒";validator:IntValidator{bottom:100;top:60000}}
                     Small {text:"最小 I/O 间隔 (ms)"} Field {id:intervalField;objectName:"devMinInterval";Layout.fillWidth:true;placeholderText:"默认：串口 15，TCP 0";Accessible.name:"最小 I/O 间隔毫秒";validator:IntValidator{bottom:0;top:2147483647}}
                     Small {visible:rackField.visible;text:"机架 / 槽位"}

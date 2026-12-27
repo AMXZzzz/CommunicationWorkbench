@@ -13,6 +13,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QSet>
+#include <QUuid>
 
 namespace {
 bool sameFile(const QString &a, const QString &b)
@@ -103,6 +104,12 @@ QString validate(const QJsonObject &p)
         if (id.isEmpty() || devices.contains(id) || d.value("name").toString().trimmed().isEmpty()
             || d.value("protocol").toString().isEmpty() || d.value("endpoint").toString().isEmpty())
             return QStringLiteral("设备标识重复，或名称、协议、端点不完整");
+        if (d.contains("readGapRegisters")) {
+            const auto gap=d.value("readGapRegisters").toInt(-1);
+            const auto protocol=d.value("protocol").toString();
+            if (gap<0 || gap>2 || (protocol!="modbus-tcp" && protocol!="modbus-rtu" && protocol!="modbus-ascii"))
+                return QStringLiteral("Modbus 跨空址合并只允许 0 至 2 个寄存器：")+id;
+        }
         if (d.contains("bitWriteMode")) {
             const auto protocol=d.value("protocol").toString();
             const auto mode=d.value("bitWriteMode").toString();
@@ -381,21 +388,100 @@ QString ProjectStore::appendLog(const QString &level, const QString &source, con
     if (file.write(line) != line.size()) return file.errorString();
     return {};
 }
-QString ProjectStore::appendActions(const QVariantList &rows)
+// Durably queue each batch before touching the user-visible JSONL file.
+// A single ProjectStore owns this project's audit stream.
+QString ProjectStore::stageActions(const QVariantList &rows)
+{
+    if (rows.isEmpty()) return {};
+    QDir dir(logDirectory());
+    if (!dir.mkpath(".")) return "无法创建运行记录目录";
+    const QString prefix=QFileInfo(m_path).fileName()+".audit-pending-";
+    const auto files=dir.entryList({prefix+"*.json"},QDir::Files,QDir::Name);
+    const qint64 seq=files.isEmpty() ? 1 : files.last().mid(prefix.size(),18).toLongLong()+1;
+    QJsonArray batch;
+    for (const auto &v:rows) {
+        auto row=QJsonObject::fromVariantMap(v.toMap());
+        if (row["auditId"].toString().isEmpty())
+            row["auditId"]=QUuid::createUuid().toString(QUuid::Id128);
+        if (row["stamp"].toString().isEmpty())
+            row["stamp"]=QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss.zzz");
+        batch.append(row);
+    }
+    QSaveFile pending(dir.filePath(prefix+QString::number(seq).rightJustified(18,'0')+".json"));
+    const auto bytes=QJsonDocument(batch).toJson(QJsonDocument::Compact);
+    if (!pending.open(QIODevice::WriteOnly) || pending.write(bytes)!=bytes.size() || !pending.commit())
+        return pending.errorString();
+    return {};
+}
+
+namespace {
+// Only the oldest pending batch can have an incomplete append. Its prefix
+// is always at the end of the day's file. Never truncate unrelated records.
+QString appendDay(const QString &path,const QByteArray &chunk)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadWrite)) return file.errorString();
+    const qint64 end=file.size();
+    if (!file.seek(qMax<qint64>(0,end-chunk.size()-1))) return file.errorString();
+    const QByteArray tail=file.readAll();
+    if (file.error()!=QFileDevice::NoError) return file.errorString();
+    if (tail.endsWith(chunk)) return {};
+    qsizetype matched=0;
+    // Locate the longest already-written prefix, including a torn last line.
+    for (qsizetype i=0;i<tail.size();++i) {
+        if ((i ? tail.at(i-1)=='\n' : end==tail.size()) && QByteArrayView(chunk).startsWith(QByteArrayView(tail).sliced(i))) {
+            matched=tail.size()-i;
+            break;
+        }
+    }
+    if (end && !matched && !tail.endsWith('\n'))
+        return "审计文件末行不完整，请检查原始记录";
+    const auto n=chunk.size()-matched;
+    if (!file.seek(end) || file.write(chunk.constData()+matched,n)!=n || !file.flush())
+        return file.errorString();
+    return {};
+}
+}
+
+QString ProjectStore::recoverActions()
 {
     QDir dir(logDirectory());
-    if(!dir.mkpath("."))return "无法创建运行记录目录";
-    const auto stem=QFileInfo(m_path).fileName()+".tasks-";
-    const auto day=QDate::currentDate().toString(Qt::ISODate);
-    QFile file(dir.filePath(stem+day+".jsonl"));
-    if(!file.open(QIODevice::WriteOnly|QIODevice::Append))return file.errorString();
-    if(day!=m_lastActionDay){
-        m_lastActionDay=day;
+    const auto base=QFileInfo(m_path).fileName();
+    const auto stem=base+".tasks-";
+    const auto batches=dir.entryList({base+".audit-pending-*.json"},QDir::Files,QDir::Name);
+    for (const auto &name:batches) {
+        QFile file(dir.filePath(name));
+        if (!file.open(QIODevice::ReadOnly)) return file.errorString();
+        const auto array=QJsonDocument::fromJson(file.readAll()).array();
+        file.close();
+        if (array.isEmpty()) return "审计待写批次损坏，已保留原文件";
+        QMap<QString,QByteArray> days;
+        for (const auto &item:array) {
+            const auto row=item.toObject();
+            const auto day=row["stamp"].toString().left(10);
+            const auto date=QDate::fromString(day,Qt::ISODate);
+            if (!date.isValid() || date.toString(Qt::ISODate)!=day || row["auditId"].toString().isEmpty())
+                return "审计记录格式错误，已保留原文件";
+            days[day]+=QJsonDocument(row).toJson(QJsonDocument::Compact)+'\n';
+        }
+        for (auto it=days.cbegin();it!=days.cend();++it) {
+            const auto error=appendDay(dir.filePath(stem+it.key()+".jsonl"),it.value());
+            if (!error.isEmpty()) return error;
+        }
+        if (!file.remove()) return file.errorString();
+    }
+    const auto today=QDate::currentDate().toString(Qt::ISODate);
+    if (!batches.isEmpty() && today!=m_lastActionDay) {
+        m_lastActionDay=today;
         prune(dir,stem+"????-??-??.jsonl",30);
     }
-    QByteArray chunk;
-    for(const auto &row:rows)chunk+=QJsonDocument::fromVariant(row).toJson(QJsonDocument::Compact)+'\n';
-    return file.write(chunk)==chunk.size() && file.flush()?QString():file.errorString();
+    return {};
+}
+
+QString ProjectStore::appendActions(const QVariantList &rows)
+{
+    const auto error=stageActions(rows);
+    return error.isEmpty() ? recoverActions() : error;
 }
 
 QVariantMap ProjectStore::auditCsv(const QString &day) const

@@ -141,6 +141,7 @@ function device(d,profiles) {
     }
     if(d.autoConnect!==undefined)result.autoConnect=d.autoConnect!==false
     if(d.timeoutMs!==undefined)result.timeoutMs=d.timeoutMs
+    if(d.readGapRegisters!==undefined)result.readGapRegisters=d.readGapRegisters
     if(d.bitWriteMode!==undefined)result.bitWriteMode=d.bitWriteMode
     return result
 }
@@ -166,6 +167,7 @@ function exportDevice(d,profiles) {
     if(d.slot!==undefined)row.Slot=d.slot
     if(d.autoConnect!==undefined)row.AutoConnect=d.autoConnect
     if(d.timeoutMs!==undefined)row.TimeoutMs=d.timeoutMs
+    if(d.readGapRegisters!==undefined)row.ReadGapRegisters=d.readGapRegisters
     if(d.bitWriteMode!==undefined)row.BitWriteMode=d.bitWriteMode
     return row
 }

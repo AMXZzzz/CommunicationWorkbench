@@ -647,6 +647,10 @@ QString WorkbenchRuntime::defaultByteOrder(const QString &protocol) const
 }
 QVariantMap WorkbenchRuntime::describeAddress(const QString &protocol,const QString &address) const
 {
+    return addressHint(protocol,address);
+}
+QVariantMap WorkbenchRuntime::addressHint(const QString &protocol,const QString &address)
+{
     if(protocol=="modbus-tcp" || protocol=="modbus-rtu" || protocol=="modbus-ascii")return Modbus::describeAddress(address);
     if(protocol=="panasonic-mewtocol")return {{"text","触点示例 R10A、X0。字区示例 DT0、WR15。"}};
     if(protocol.startsWith("siemens-s7-"))return {{"text",protocol=="siemens-s7-200smart"?"V 区示例 VB0、VW2、VD4、V7.3。":"地址示例 DB1.DBW2、DB1.DBX0.1、MW10。"}};

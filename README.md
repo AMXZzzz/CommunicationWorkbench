@@ -194,7 +194,7 @@ flowchart TD
     F <--> RT
 ```
 
-- [工程会话](qml/Workbench/Shell/WorkbenchSession.qml) 为桌面和网页提供同一份工程状态。`--serve` 使用非可视 QML 会话。浏览器按变化请求数据，未变化时返回 HTTP 304。
+- [工程会话](qml/Workbench/Shell/WorkbenchSession.qml) 为桌面和网页提供同一份工程状态。`--serve` 使用非可视 QML 会话。MES 监控和变量页通过 SSE 接收读数变化。推送不可用时，浏览器自动切回增量轮询。
 - [应用调度](src/application) 与[通讯内核](src/runtime) 独立于界面。切换点表后丢弃旧计划的应答。已确认置位的脉冲由通讯线程按时发出复位请求。
 - [Hook 调度](src/studio/hookcoordinator.cpp) 管理操作范围、超时和取消。[扩展进程](src/studio/extensionpipe.cpp) 分段接收消息，按订阅传递读数。
 

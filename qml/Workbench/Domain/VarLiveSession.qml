@@ -18,7 +18,8 @@ QtObject {
         const wire=wireSignature(row)
         if(!wire)return null
         return {wire,key,name:row.name,device:device(row)?.name||"",address:row.address,
-                unit:row.unit||"",period:row.poll?Number(row.period)||200:0}
+                unit:row.unit||"",period:Math.max(row.poll?Number(row.period)||200:0,
+                    trends?.policy?.onChange?trends.policy.heartbeatMs:trends?.policy?.intervalMs||0)}
     }
     function trendQuery(owner,keys,span,end,csv,file){
         if(!trends || !Array.isArray(keys) || keys.length<1 || keys.length>4)return ""

@@ -7,6 +7,8 @@ import QtQuick.Layouts
 Item {
     id:root
     objectName:"settingsPage"
+    property var trends:null
+    signal historySaved(string message)
     property var remoteAccess:null
     property var appUpdater:null
     required property var theme
@@ -35,7 +37,8 @@ Item {
         {name:"浏览器访问",sub:remoteAccess?.status||"未启用",tone:remoteAccess?.status==="监听中"?"ok":(remoteAccess?.status&&remoteAccess?.status!=="未启用"?"err":"")},
         {name:"访问口令",sub:remoteAccess?.settings.hasPassword?"远程口令已设置":"远程口令未设置",tone:remoteAccess?.settings.hasPassword?"ok":"info"},
         {name:"反向代理",sub:remoteAccess?.settings.proxyEnabled?"已启用":"已关闭",tone:remoteAccess?.settings.proxyEnabled?"ok":""},
-        {name:"内网穿透",sub:remoteAccess?.tunnelStatus||"未启用",tone:(remoteAccess?.tunnelStatus||"").includes("已连接")?"ok":(remoteAccess?.tunnelStatus&&remoteAccess?.tunnelStatus!=="未启用"&&remoteAccess?.tunnelStatus!=="正在启动"?"warn":"")}
+        {name:"内网穿透",sub:remoteAccess?.tunnelStatus||"未启用",tone:(remoteAccess?.tunnelStatus||"").includes("已连接")?"ok":(remoteAccess?.tunnelStatus&&remoteAccess?.tunnelStatus!=="未启用"&&remoteAccess?.tunnelStatus!=="正在启动"?"warn":"")},
+        {name:"历史采样",sub:trends?.policy?trends.policy.capacityMiB+" MiB · 最长 24 小时":"历史记录不可用",tone:trends?.problem?"err":""}
     ]
     readonly property var information: selected===0 ? [["通讯引擎","Qt / C++"],["设备连接",onlineCount+" 台在线"],["工程文件",projectPath,""],["通讯日志",logDirectory,"按天保存 30 天"],["自动备份",backupDirectory,"每天首次保存，保留 10 份"]]
                  : selected===2 ? [["配置内容","设备变量、读写权限、轮询周期与自由协议分隔符"],["数据格式","JSON"]]
@@ -68,8 +71,14 @@ Item {
                         theme:root.theme
                         onChooseTheme:key=>root.chooseTheme(key)
                     }
+                    HistorySettings {
+                        visible:root.selected===8
+                        Layout.fillWidth:true;Layout.fillHeight:true
+                        theme:root.theme;store:root.trends
+                        onSaved:message=>root.historySaved(message)
+                    }
                     RemoteSettings {
-                        visible:root.selected>=4; section:Math.max(0,root.selected-4)
+                        visible:root.selected>=4 && root.selected<8; section:Math.max(0,Math.min(3,root.selected-4))
                         Layout.fillWidth:true; Layout.fillHeight:true; theme:root.theme; access:root.remoteAccess
                         onPasswordRequested:root.selected=5
                     }

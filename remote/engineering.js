@@ -651,7 +651,7 @@ function applyTemplate(tpl,deviceId) {
 }
 function templateApplyButton(template){
   const issue=state.templateIssues?.[template.id];
-  const apply=button("应用到设备",()=>applyTemplate(template));
+  const apply=configButton("应用到设备",()=>applyTemplate(template));
   if(issue){apply.disabled=true;apply.title=issue;return actions(apply,node("small",issue,"bad"));}
   return apply;
 }
@@ -681,7 +681,7 @@ function stationConnection(device,missing=false) {
 
 function stationPreview(card, station, number, device, points, edit) {
   const name=station.followDeviceName && device ? device.name : station.name || device?.name || "未命名工站";
-  const face=styledButton("",()=>edit(),"station-face");
+  const face=configPrimary("",()=>edit(),"station-face");
   const heading=node("span",null,"station-top");
   heading.append(icon("grip"),node("b",String(number).padStart(2,"0"),"mono"),
     node("small",(station.rules||[]).length+" 条规则"),icon("next"));
@@ -691,7 +691,7 @@ function stationPreview(card, station, number, device, points, edit) {
   for(const [key,label] of Object.entries({state:"状态",start:"启动",stop:"停止",reset:"复位"})){
     const id=station.bindings?.[key], point=points.get(id);
     const bound=id && device && matchesPoint(point,station.deviceId,key!=="state");
-    const cell=styledButton("",()=>edit(key),!id?"optional":bound?"bound":"invalid");
+    const cell=configPrimary("",()=>edit(key),!id?"optional":bound?"bound":"invalid");
     cell.dataset.role=key;
     const text=!id?"未绑定":bound?point.address:"已失效";
     cell.append(icon(key),node("span",label),node("b",text,"mono"));
@@ -704,7 +704,7 @@ function stationPreview(card, station, number, device, points, edit) {
 
 function lineSection(line,key,title,glyph) {
   const section=node("article",null,"line-section "+key);
-  const edit=button("配置",()=>lineForm(line,key));
+  const edit=configButton("配置",()=>lineForm(line,key));
   edit.prepend(icon("edit"));
   edit.title="配置"+title;
   const heading=actions(icon(glyph),node("h3",title),node("span",line[key]?.length||0,"count"),edit);
@@ -769,9 +769,9 @@ function linePage() {
   const create=()=>lines?lineForm(null):templateForm(null);
   const add=lines?"新建产线":"新建模板";
   panel.append(title(tabs[page],...(lines?[button("返回监控",()=>navigatePage("mes",true))]:[]),
-    moreActions(...controls()),styledButton("＋ "+add,create)));
+    moreActions(...controls()),configPrimary("＋ "+add,create)));
   if(!list.length){
-    panel.append(emptyPage(page,lines?"还没有产线":"还没有寄存器模板",lines?"从设备管理选择工站，再绑定变量配置中的点位。":"定义可重复使用的寄存器点位，也可以导入现有模板。",styledButton("＋ "+add,create),button("导入 JSON",()=>importSection(page))));
+    panel.append(emptyPage(page,lines?"还没有产线":"还没有寄存器模板",lines?"从设备管理选择工站，再绑定变量配置中的点位。":"定义可重复使用的寄存器点位，也可以导入现有模板。",configPrimary("＋ "+add,create),configButton("导入 JSON",()=>importSection(page))));
     return;
   }
   const v=list.find(x=>x.id===selectedItem[page])||list[0];
@@ -787,15 +787,15 @@ function linePage() {
   if(list.length===1)layout.classList.add("single-item");
   layout.append(index,detail);panel.append(layout);
   const ops=actions(
-          button("编辑", () => (lines ? lineForm(v) : templateForm(v))),
-          ...(lines ? [button("复制产线",async()=>{
+          configButton("编辑", () => (lines ? lineForm(v) : templateForm(v))),
+          ...(lines ? [configButton("复制产线",async()=>{
             const c=structuredClone(v);c.id=uid("line");c.name+=" 副本";
             for(const st of c.stations||[]){st.id=uid("station");for(const rule of st.rules||[])rule.id=uid("rule")}
             for(const rule of c.rules||[])rule.id=uid("rule");
             selectedItem.lines=c.id;
             await act("editLine",{...lineEditContext(null),record:c});
           })] : [templateApplyButton(v)]),
-          button("删除", () => {
+          configButton("删除", () => {
             const rev = state.revision,context=lines?lineEditContext(v):null;
             dialog(
               "删除" + (lines ? "产线" : "模板"),
@@ -839,21 +839,22 @@ function linePage() {
   const legend=node("div",null,"binding-legend");
   legend.append(node("span","已绑定","bound"),node("span","未绑定（可选）","optional"),node("span","失效","invalid"),node("span","静态预览"));
   heading.append(legend);
-  const general=styledButton("",()=>lineForm(v),"line-general");
+  const general=configPrimary("",()=>lineForm(v),"line-general");
   const owner="线主控 "+(master?.name||(v.masterDeviceId?"已失效":"不绑定"));
   general.title="编辑整线属性 · "+v.name+" · "+owner;
   general.append(node("span","整线"),node("strong",v.name),node("span",owner,!master&&v.masterDeviceId?"bad":""),
     node("small",(v.params?.length||0)+" 个可下发参数"),node("small",rules+" 条产线报警规则"),icon("next"));
-  const addStation=styledButton("添加工站",()=>lineForm(v,"stations","add"),"add-station");
+  const addStation=configPrimary("添加工站",()=>lineForm(v,"stations","add"),"add-station");
   addStation.prepend(icon("add"));
   topology.append(heading,general,strip);
   for(const [i,s] of stations.entries()){
     const dev=devices.get(s.deviceId);
     const b=node("div",null,"station config-station");
-    b.draggable=true;
+    b.draggable=canConfigure();
     b.ondragstart=event=>{event.dataTransfer.effectAllowed="move";event.dataTransfer.setData("application/x-workbench-station",s.id)};
     b.ondragover=event=>{if(event.dataTransfer.types.includes("application/x-workbench-station"))event.preventDefault()};
     b.ondrop=event=>{
+      if(!canConfigure())return;
       event.preventDefault();
       const from=stations.findIndex(t=>t.id===event.dataTransfer.getData("application/x-workbench-station"));
       if(from<0||from===i)return;

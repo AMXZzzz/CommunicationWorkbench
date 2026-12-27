@@ -10,6 +10,7 @@
 #include <memory>
 #include <functional>
 #include <QHttpServerResponse>
+#include <QHttpServerResponder>
 class AccountSession;
 
 class RemoteHttpServer;
@@ -43,6 +44,7 @@ class RemoteAccess final : public QObject
     void setAccounts(AccountSession *accounts);
     using Send=std::function<void(QHttpServerResponse)>;
     using Deferred=std::function<void(Send)>;
+    using Stream=std::function<void(QHttpServerResponder &&)>;
     bool isListening() const { return bool(m_listener); }
     void setBridge(QObject *bridge)
     {
@@ -69,7 +71,19 @@ class RemoteAccess final : public QObject
     };
     struct Listener;
     std::unique_ptr<Listener> makeListener(const QJsonObject &options, QString &error);
-    QHttpServerResponse handle(const QHttpServerRequest &request,Deferred &defer);
+    QHttpServerResponse handle(const QHttpServerRequest &request,Deferred &defer,Stream &stream);
+    struct Subscriber {
+        QByteArray key;
+        qint64 deadline;
+        qint64 bytes=0;
+        std::shared_ptr<QHttpServerResponder> tx;
+    };
+    void publish();
+    void closeStreams(const QByteArray &key={});
+    QList<Subscriber> m_subscribers;
+    QTimer m_publish;
+    QString m_lastRevision;
+    qint64 m_pingAt=0;
     QPointer<AccountSession> m_accounts;
     int m_accountEpoch=0;
     QSet<QHostAddress> m_verifying;
@@ -90,4 +104,5 @@ class RemoteAccess final : public QObject
     QTimer m_timer, m_restart;
     QProcess m_frpc;
     bool m_tunnelWanted = false;
+    bool m_tokenUnavailable = false;
 };

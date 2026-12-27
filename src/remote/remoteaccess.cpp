@@ -20,6 +20,7 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QProcessEnvironment>
 #include <QSet>
 #include <QTcpServer>
 #include <functional>
@@ -28,6 +29,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
+#include <wincrypt.h>
 #endif
 
 using Response = QHttpServerResponse;
@@ -40,6 +42,25 @@ QJsonObject defaults()
     return {{"enabled", false}, {"bind", "127.0.0.1"}, {"port", 64001},      {"prefix", ""},
             {"proxy", ""}, {"proxyEnabled",false}, {"https", false},      {"publicOrigin", ""}, {"tunnel", false},
             {"server", ""},     {"serverPort", 7000},  {"remotePort", 16401}};
+}
+// Bind the stored secret to the current Windows user, never to the whole machine.
+QString protectToken(QByteArray &bytes,bool encrypt)
+{
+#ifdef Q_OS_WIN
+    DATA_BLOB input{DWORD(bytes.size()),reinterpret_cast<BYTE *>(bytes.data())},output{};
+    const BOOL ok=encrypt
+        ? CryptProtectData(&input,L"CommunicationWorkbench tunnel",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&output)
+        : CryptUnprotectData(&input,nullptr,nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&output);
+    if (!ok) return encrypt ? "无法保护隧道令牌，设置未保存" : "当前 Windows 账号无法读取隧道令牌，请重新输入";
+    bytes=QByteArray(reinterpret_cast<const char *>(output.pbData),output.cbData);
+    SecureZeroMemory(output.pbData,output.cbData);
+    LocalFree(output.pbData);
+    return {};
+#else
+    Q_UNUSED(bytes)
+    Q_UNUSED(encrypt)
+    return "当前系统没有可用的隧道令牌保护服务";
+#endif
 }
 bool hasRelay(const QJsonObject &o)
 {
@@ -128,6 +149,17 @@ bool localDirectRequest(const QHttpServerRequest &r,int listeningPort)
     return origin.isValid() && origin.scheme()=="http" && origin.host()==local.host() && origin.port(80)==listeningPort
         && origin.userInfo().isEmpty() && origin.path().isEmpty() && !origin.hasQuery() && !origin.hasFragment();
 }
+QString saveAccess(const QString &path,QJsonObject options)
+{
+    auto value=options.take("token").toString().toUtf8();
+    if (!value.isEmpty()) {
+        if (value.contains('\0')) return "隧道令牌包含无效字符";
+        if (auto error=protectToken(value,true);!error.isEmpty()) return error;
+        options["tokenDpapi"]=QString::fromLatin1(value.toBase64());
+    }
+    return writeFile(path,QJsonDocument(options).toJson());
+}
+
 QStringList proxies(const QString &setting)
 {
     return setting.split(QRegularExpression("[,;\\s]+"), Qt::SkipEmptyParts);
@@ -136,15 +168,17 @@ QStringList proxies(const QString &setting)
 class RemoteHttpServer final : public QAbstractHttpServer
 {
   public:
-    using Handler = std::function<Response(const QHttpServerRequest &,RemoteAccess::Deferred &)>;
+    using Handler = std::function<Response(const QHttpServerRequest &,RemoteAccess::Deferred &,RemoteAccess::Stream &)>;
     explicit RemoteHttpServer(Handler handler) : m_handler(std::move(handler))
     {
     }
     bool handleRequest(const QHttpServerRequest &req, QHttpServerResponder &tx) override
     {
         RemoteAccess::Deferred deferred;
-        auto reply = m_retired ? Response(Code::Gone) : m_handler(req,deferred);
-        if (deferred) {
+        RemoteAccess::Stream stream;
+        auto reply = m_retired ? Response(Code::Gone) : m_handler(req,deferred,stream);
+        if (stream) stream(std::move(tx));
+        else if (deferred) {
             auto responder=std::make_shared<QHttpServerResponder>(std::move(tx));
             deferred([responder](Response result){ send(*responder,std::move(result)); });
         } else send(tx,std::move(reply));
@@ -222,6 +256,8 @@ RemoteAccess::RemoteAccess(const QString &settingsFile, QObject *parent)
     : QObject(parent), m_file(settingsFile), m_status("未启用"), m_tunnelStatus("未启用"), m_options(defaults())
 {
     m_revision=QString::fromLatin1(nonce());
+    m_publish.setInterval(60);
+    connect(&m_publish,&QTimer::timeout,this,&RemoteAccess::publish);
     m_timer.setInterval(10000);
     connect(&m_timer, &QTimer::timeout, this, &RemoteAccess::expire);
     m_restart.setSingleShot(true);
@@ -268,6 +304,7 @@ RemoteAccess::RemoteAccess(const QString &settingsFile, QObject *parent)
 }
 RemoteAccess::~RemoteAccess()
 {
+    closeStreams();
     stopTunnel();
 }
 QVariantMap RemoteAccess::settings() const
@@ -386,6 +423,7 @@ QString RemoteAccess::validate(const QJsonObject &o) const
         return "公网入口示例为 https://workshop.example.com";
     if (o["enabled"].toBool() && remoteConfigured(o) && !hasPassword(o))
         return "远程访问需要口令，请先在「访问口令」中设置并保存";
+    if (o["server"].toString().contains("{{"))return "服务器地址含无效字符";
     if (o["tunnel"].toBool() && (!portOk(o["serverPort"].toInt()) || !portOk(o["remotePort"].toInt()) ||
                                  o["server"].toString().trimmed().isEmpty()))
         return "请填写 frps 主机、端口和映射端口";
@@ -393,9 +431,9 @@ QString RemoteAccess::validate(const QJsonObject &o) const
 }
 std::unique_ptr<RemoteAccess::Listener> RemoteAccess::makeListener(const QJsonObject &o, QString &error)
 {
-    auto result = std::make_unique<Listener>([this](const QHttpServerRequest &r,Deferred &pending) {
+    auto result = std::make_unique<Listener>([this](const QHttpServerRequest &r,Deferred &pending,Stream &stream) {
         const bool hsts=m_options["https"].toBool()&&forwardedSecure(r);
-        auto reply=handle(r,pending);
+        auto reply=handle(r,pending,stream);
         if (hsts && pending) pending=[start=std::move(pending)](Send done) {
             start([done](Response result){ done(withHeader(std::move(result),"Strict-Transport-Security","max-age=2592000")); });
         };
@@ -441,6 +479,7 @@ void RemoteAccess::restore()
         return;
     }
     auto doc = QJsonDocument::fromJson(f.readAll());
+    f.close();
     if (!doc.isObject())
     {
         m_status = "访问设置损坏，请重新设置";
@@ -454,6 +493,29 @@ void RemoteAccess::restore()
         m_options[k] = doc.object()[k];
     if(!doc.object().contains("proxyEnabled"))
         m_options["proxyEnabled"]=!m_options["proxy"].toString().trimmed().isEmpty();
+    const auto oldConfig=m_file+".frpc.json";
+    if (QFileInfo::exists(oldConfig) && !QFile::remove(oldConfig)) {
+        m_status="无法清理旧隧道配置，请检查文件权限";
+        emit changed();
+        return;
+    }
+    if (doc.object().contains("tokenDpapi")) {
+        auto data=QByteArray::fromBase64(doc.object()["tokenDpapi"].toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+        const auto error=protectToken(data,false);
+        if (!error.isEmpty() || data.isEmpty()) {
+            m_tokenUnavailable=true;
+            m_status=error.isEmpty() ? "隧道令牌无效，请重新输入" : error;
+            emit changed();
+            return;
+        }
+        m_options["token"]=QString::fromUtf8(data);
+    } else if (!m_options["token"].toString().isEmpty()) {
+        if (const auto error=saveAccess(m_file,m_options);!error.isEmpty()) {
+            m_status=error;
+            emit changed();
+            return;
+        }
+    }
     if (m_options["enabled"].toBool())
     {
         QString error = validate(m_options);
@@ -470,6 +532,8 @@ void RemoteAccess::restore()
 }
 QString RemoteAccess::apply(const QVariantMap &options, const QString &password)
 {
+    if (m_tokenUnavailable && options.value("token").toString().isEmpty())
+        return "原令牌无法解密，请先重新输入隧道令牌";
     auto o = m_options;
     for (const auto &key : defaults().keys())
         if (options.contains(key))
@@ -505,6 +569,7 @@ QString RemoteAccess::apply(const QVariantMap &options, const QString &password)
     if (overlap)
         m_listener->close();
     const auto retire = [this] {
+        closeStreams();
         // Keep the HTTP responder alive until the settings request has returned.
         std::shared_ptr<Listener> former(std::move(m_listener));
         former->close();
@@ -531,7 +596,7 @@ QString RemoteAccess::apply(const QVariantMap &options, const QString &password)
             return error;
         }
     }
-    error = writeFile(m_file, QJsonDocument(o).toJson());
+    error = saveAccess(m_file,o);
     if (!error.isEmpty())
     {
         next.reset();
@@ -545,6 +610,7 @@ QString RemoteAccess::apply(const QVariantMap &options, const QString &password)
         for(const auto &key:m_sessions.keys())
             if(revoke || !m_sessions.value(key).local)endSession(key);
     stopTunnel();
+    m_tokenUnavailable=false;
     m_options = o;
     m_revision=QString::fromLatin1(nonce());
     if(m_listener && (replace || !o["enabled"].toBool()))retire();
@@ -575,10 +641,53 @@ QJsonObject RemoteAccess::invoke(const QString &action, const QJsonObject &args)
 }
 void RemoteAccess::endSession(const QByteArray &key)
 {
+    // An empty filter is reserved for closing the whole listener.
+    if (key.isEmpty()) return;
+    closeStreams(key);
     if (m_sessions.remove(key))
         invoke("release",
                {{"owner", QString::fromLatin1(QCryptographicHash::hash(key, QCryptographicHash::Sha256).toHex())}});
 }
+// Share only public telemetry. Receipts, raw traffic and user data
+// stay on the per-session state API. Bound the lifetime and bytes per stream.
+void RemoteAccess::closeStreams(const QByteArray &key)
+{
+    for(auto it=m_subscribers.begin();it!=m_subscribers.end();) {
+        if (!key.isEmpty() && it->key!=key) {++it;continue;}
+        it->tx->writeEndChunked({});
+        it=m_subscribers.erase(it);
+    }
+    if (m_subscribers.isEmpty()) m_publish.stop();
+}
+
+void RemoteAccess::publish()
+{
+    const auto now=QDateTime::currentMSecsSinceEpoch();
+    for(auto it=m_subscribers.begin();it!=m_subscribers.end();) {
+        auto session=m_sessions.constFind(it->key);
+        if (session==m_sessions.cend() || session->expires<=now || it->deadline<=now || it->bytes>=2*1024*1024) {
+            it->tx->writeEndChunked({});
+            it=m_subscribers.erase(it);
+        } else ++it;
+    }
+    if (m_subscribers.isEmpty()) {m_publish.stop();return;}
+    const auto version=m_bridge ? m_bridge->property("liveVersion").toString() : QString{};
+    QByteArray data;
+    if (!version.isEmpty() && version!=m_lastRevision) {
+        const auto delta=invoke("live",{{"prior",m_lastRevision}});
+        if (!delta.contains("version")) {closeStreams();return;}
+        m_lastRevision=delta["version"].toString();
+        const auto bytes=QJsonDocument(delta).toJson(QJsonDocument::Compact);
+        data=bytes.size()<=512*1024 ? "data: "+bytes+"\n\n" : QByteArray(R"(data: {"refresh":true})" "\n\n");
+    } else if (now>=m_pingAt) data=": keepalive\n\n";
+    if (data.isEmpty()) return;
+    m_pingAt=now+5000;
+    for(auto &watch:m_subscribers){
+        watch.tx->writeChunk(data);
+        watch.bytes+=data.size();
+    }
+}
+
 void RemoteAccess::expire()
 {
     const auto now = QDateTime::currentMSecsSinceEpoch();
@@ -637,7 +746,7 @@ bool RemoteAccess::Session::permits(const QString &kind) const
     return role=="操作员" && operations.contains(kind);
 }
 
-Response RemoteAccess::handle(const QHttpServerRequest &r,Deferred &defer)
+Response RemoteAccess::handle(const QHttpServerRequest &r,Deferred &defer,Stream &stream)
 {
     if (r.url().toEncoded().size() > 2048)
         return json("请求地址过长", Code::UriTooLong);
@@ -679,7 +788,7 @@ Response RemoteAccess::handle(const QHttpServerRequest &r,Deferred &defer)
     }
     if (r.method() == Method::Get &&
         (path == "/" || path == "/app.js" || path == "/app.css" || path == "/shell.js" || path == "/engineering.js" || path=="/settings.js" ||
-         path=="/palettes.js" || path=="/appearance.js" || path=="/endpoints.js" || path=="/monitors.js" || path=="/variable-tooltip.js" || path=="/trend-plot.js" || path=="/trends.js" ||
+         path=="/palettes.js" || path=="/appearance.js" || path=="/endpoints.js" || path=="/monitors.js" || path=="/variable-tooltip.js" || path=="/live.js" || path=="/trend-plot.js" || path=="/trends.js" ||
          path=="/workbench.svg" || path=="/favicon.svg" ||
          path=="/wallpapers/blue-collage.png" || path=="/wallpapers/sakura-station.png" || path=="/wallpapers/comet-sky.jpg" ||
          path=="/wallpapers/street-graffiti.jpg" || path=="/wallpapers/azure-gaze.jpg" || path=="/wallpapers/asuka-shadow.jpg" ||
@@ -790,6 +899,26 @@ Response RemoteAccess::handle(const QHttpServerRequest &r,Deferred &defer)
     }
     if (post && !equal(session->csrf, r.value("x-workbench-csrf")))
         return json("会话校验失败，请刷新", Code::Forbidden);
+    if (path=="/api/events" && r.method()==Method::Get) {
+        if (!equal(session->csrf,r.value("x-workbench-csrf"))) return json("会话校验失败",Code::Forbidden);
+        if (m_subscribers.size()>=32 || std::count_if(m_subscribers.cbegin(),m_subscribers.cend(),
+                [&key](const Subscriber &s){return s.key==key;})>=6)
+            return json("实时连接已满，请使用增量轮询",Code::TooManyRequests);
+        stream=[this,key,now,secure](QHttpServerResponder &&response){
+            auto tx=std::make_shared<QHttpServerResponder>(std::move(response));
+            QHttpHeaders headers;
+            headers.append("Content-Type","text/event-stream");
+            headers.append("Cache-Control","no-store, no-transform");
+            headers.append("X-Accel-Buffering","no");
+            headers.append("X-Content-Type-Options","nosniff");
+            if (secure) headers.append("Strict-Transport-Security","max-age=2592000");
+            tx->writeBeginChunked(headers);
+            tx->writeChunk(": ready\n\n");
+            m_subscribers.append(Subscriber{key,now+20000,0,tx});
+            if (!m_publish.isActive()) {m_lastRevision.clear();m_publish.start();}
+        };
+        return Response(Code::Ok);
+    }
     if (path == "/api/session" && !post && r.method() == Method::Get)
         return Response(session->info());
     const QJsonObject identity{{"request",QString::fromLatin1(nonce().left(16))},{"actor",session->actor},{"role",session->role},{"ip",r.remoteAddress().toString()}};
@@ -898,8 +1027,15 @@ void RemoteAccess::startTunnel()
                             {"remotePort", m_options["remotePort"]}};
     QJsonObject config{
         {"serverAddr", m_options["server"]}, {"serverPort", m_options["serverPort"]}, {"proxies", QJsonArray{proxy}}};
-    if (!m_options["token"].toString().isEmpty())
-        config["auth"] = QJsonObject{{"method", "token"}, {"token", m_options["token"]}};
+    // frpc expands Go templates before parsing JSON. Pass only an escaped
+    // JSON string payload to this child process, never a command-line secret.
+    auto env=QProcessEnvironment::systemEnvironment();
+    if (!m_options["token"].toString().isEmpty()) {
+        const auto quoted=QJsonDocument(QJsonArray{m_options["token"]}).toJson(QJsonDocument::Compact);
+        env.insert("WORKBENCH_FRP_TOKEN",QString::fromUtf8(quoted.mid(2,quoted.size()-4)));
+        config["auth"]=QJsonObject{{"method","token"},{"token","{{ .Envs.WORKBENCH_FRP_TOKEN }}"}};
+    }
+    m_frpc.setProcessEnvironment(env);
     const auto file = m_file + ".frpc.json";
     auto error = writeFile(file, QJsonDocument(config).toJson());
     if (!error.isEmpty())

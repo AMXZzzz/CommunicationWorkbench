@@ -17,8 +17,12 @@ QtObject {
     property var writes:new Map()
     property int revision:0
     property string error:""
+    property int failures:0
+    property int unrecorded:0
+    property int unsaved:0
     function load(){
         if(!store?.recentActions)return
+        if(store.recoverActions)flush()
         const rows=store.recentActions()
         for(let i=rows.length-1;i>=0;--i) add(rows[i],false)
     }
@@ -57,15 +61,40 @@ QtObject {
         if(records.count>300)records.remove(300)
         ++revision
         if(!persist||!store?.appendActions)return
+        if(queue.length>=8192){
+            ++unrecorded
+            error="审计缓冲已满，未记录 "+unrecorded+" 条，请检查存储"
+            return
+        }
         queue.push(row)
-        if(queue.length>=100)flush()
+        unsaved=queue.length
+        if(queue.length>=100 && !failures)flush()
         else if(!timer.running)timer.start()
     }
     readonly property Timer timer:Timer {interval:300;onTriggered:journal.flush()}
     function flush(){
-        if(!queue.length||!store)return
-        error=store.appendActions(queue)
-        queue=[]
+        if(!store)return ""
+        timer.stop()
+        let message=""
+        const durable=!!store.stageActions && !!store.recoverActions
+        while(queue.length){
+            const batch=queue.slice(0,100)
+            message=durable?store.stageActions(batch):store.appendActions(batch)
+            if(message)break
+            queue=queue.slice(batch.length)
+        }
+        unsaved=queue.length
+        if(!message && durable)message=store.recoverActions()
+        if(message){
+            failures=Math.min(7,failures+1)
+            timer.interval=Math.min(30000,500*Math.pow(2,failures-1))
+            timer.restart()
+        }else{
+            failures=0
+            timer.interval=300
+        }
+        error=(message||"")+(unrecorded?" · 未记录 "+unrecorded+" 条":"")
+        return error
     }
     function lastWrite(signature){const rev=revision;return writes.get(signature)||null}
     function lastTask(id){const rev=revision;return latest.get(id)||null}

@@ -19,6 +19,90 @@ class ProjectTests final : public QObject {
             {"variables",QVariantList{variable}},{"lines",QVariantList{}},{"templates",QVariantList{}}};
     }
 private slots:
+    void stagedAuditSurvivesRestartAndTornAppend() {
+        QTemporaryDir root;
+        const auto path=root.filePath("test.json");
+        const auto today=QDate::currentDate().toString(Qt::ISODate);
+        const auto yesterday=QDate::currentDate().addDays(-1).toString(Qt::ISODate);
+        auto row=[](QString day,QString key) {return QVariantMap{{"auditId",key},{"stamp",day+" 01:00:00.001"},{"message",key}};};
+        QString tail;
+        {
+            ProjectStore first(path);
+            const auto a=row(today,"A"),b=row(today,"B");
+            QVERIFY(first.stageActions({row(yesterday,"old"),a,b}).isEmpty());
+            tail=QDir(first.logDirectory()).filePath("test.json.tasks-"+today+".jsonl");
+            QVERIFY(QDir().mkpath(tail)); // Simulate a file-open failure after staging.
+            QVERIFY(!first.recoverActions().isEmpty());
+            QVERIFY(QDir().rmdir(tail));
+            QVERIFY(first.stageActions({row(today,"C")}).isEmpty());
+            QFile file(tail);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(QJsonDocument::fromVariant(a).toJson(QJsonDocument::Compact)+'\n');
+            file.write(QJsonDocument::fromVariant(b).toJson(QJsonDocument::Compact).left(17));
+        }
+        ProjectStore next(path);
+        QCOMPARE(next.recoverActions(),QString());
+        QCOMPARE(next.recoverActions(),QString());
+        QCOMPARE(next.auditCsv(yesterday)["count"].toInt(),1);
+        QCOMPARE(next.auditCsv(today)["count"].toInt(),3);
+        const auto rows=next.recentActions();
+        QCOMPARE(rows.size(),4);
+        QCOMPARE(rows[0].toMap()["message"].toString(),"C");
+        QCOMPARE(rows[1].toMap()["message"].toString(),"B");
+        QCOMPARE(rows[2].toMap()["message"].toString(),"A");
+    }
+
+    void archiveFinishesWhenPollingStops() {
+        QTemporaryDir dir;
+        TrendStore store(dir.filePath("paused.sqlite"));
+        auto policy=store.policy();
+        policy["intervalMs"]=1000;
+        QCOMPARE(store.configure(policy),QString());
+        const auto start=QDateTime::currentMSecsSinceEpoch()-5000;
+        store.push("wire",start,"4","",0);
+        store.push("wire",start+100,"7","",0);
+        store.push("wire",start+200,"6","",0);
+        // No more samples arrive. The pending window must still reach the database.
+        QTRY_VERIFY_WITH_TIMEOUT(([&]{
+            store.inspect();
+            return store.usage()["latest"].toLongLong()==start+200;
+        }()),3500);
+    }
+
+    void archivePolicyKeepsPeaksAndQualityTransitions() {
+        QTemporaryDir dir;
+        const auto path=dir.filePath("history.sqlite");
+        const auto now=QDateTime::currentMSecsSinceEpoch();
+        QVariantMap policy{{"capacityMiB",128},{"intervalMs",1000},{"onChange",true},{"heartbeatMs",5000}};
+        {
+            TrendStore store(path);
+            QVERIFY(!store.configure({{"capacityMiB",-1}}).isEmpty());
+            QCOMPARE(store.configure(policy),QString());
+            auto push=[&](int t,QString v,int kind=0){store.push("wire",now-10000+t,v,"",kind);};
+            push(0,"2");push(100,"2");push(200,"99");push(300,"-1");push(1000,"2");
+            push(1300,"2");push(2500,"2");push(6000,"2");
+            push(6100,"",1);push(6200,"2");push(6300,"1",2);push(6400,"",3);
+        }
+        TrendStore store(path);
+        QCOMPARE(store.policy(),policy);
+        store.inspect();
+        QTRY_VERIFY(store.usage()["bytes"].toLongLong()>0);
+        QCOMPARE(store.usage()["oldest"].toLongLong(),now-10000);
+        const auto out=dir.filePath("range.csv");
+        const auto id=store.request("desktop",{QVariantMap{{"wire","wire"}}},600,now,true,QUrl::fromLocalFile(out));
+        QVariantMap result;
+        for (int i=0;i<100;++i) {
+            QTest::qWait(20);
+            result=store.take("desktop",id);
+            if (!result["pending"].toBool()) break;
+        }
+        QCOMPARE(result["count"].toInt(),9);
+        QFile file(out);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto csv=file.readAll();
+        for(int t:{0,200,300,1000,6000,6100,6200,6300,6400})QVERIFY(csv.contains(QByteArray::number(now-10000+t)));
+    }
+
     void trendPersistenceAndAudit() {
         QTemporaryDir dir;
         const auto path=dir.filePath("test.json");

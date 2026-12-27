@@ -26,6 +26,7 @@ public:
     QStringList pluginProblems() const { return m_protocols.issues(); }
     Q_INVOKABLE QStringList protocolTransports(const QString &protocol) const;
     Q_INVOKABLE QString defaultByteOrder(const QString &protocol) const;
+    static QVariantMap addressHint(const QString &protocol,const QString &address);
     Q_INVOKABLE QVariantMap describeAddress(const QString &protocol,const QString &address) const;
     Q_INVOKABLE void connectDevice(const QString &deviceId, const QVariantMap &device);
     Q_INVOKABLE void disconnectDevice(const QString &deviceId);

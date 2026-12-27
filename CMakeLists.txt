@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.46 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.49 LANGUAGES CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -26,6 +26,7 @@ target_link_libraries(workbench_core PUBLIC Qt6::Core Qt6::Network Qt6::SerialPo
 
 add_library(workbench_application STATIC
     src/application/fieldservice.h src/application/fieldservice.cpp
+    src/application/stationcommands.h src/application/stationcommands.cpp
     src/application/readplan.h src/application/readplan.cpp
     src/application/fieldscheduler.h src/application/fieldscheduler.cpp
 )
@@ -136,7 +137,7 @@ if(MSVC)
 endif()
 
 set(remote_assets
-    remote/trend-plot.js remote/trends.js
+    remote/trend-plot.js remote/trends.js remote/live.js
     remote/index.html remote/app.css remote/app.js remote/shell.js remote/engineering.js remote/settings.js
     remote/palettes.js remote/appearance.js remote/endpoints.js remote/monitors.js remote/variable-tooltip.js
     remote/workbench.svg remote/favicon.svg
@@ -242,7 +243,7 @@ if(WORKBENCH_BUILD_TESTS)
     qt_add_executable(workbench_remote_tests tests/remote_tests.cpp src/remote/remoteaccess.cpp src/remote/remoteaccess.h)
     target_link_libraries(workbench_remote_tests PRIVATE workbench_storage Qt6::Network Qt6::Test Qt6::Qml Qt6::HttpServer)
     if(WIN32)
-        target_link_libraries(workbench_remote_tests PRIVATE iphlpapi)
+        target_link_libraries(workbench_remote_tests PRIVATE iphlpapi crypt32)
     endif()
     add_dependencies(workbench_remote_tests CommunicationWorkbench)
     target_compile_definitions(workbench_remote_tests PRIVATE WORKBENCH_TEST_APP="$<TARGET_FILE:CommunicationWorkbench>")
@@ -299,7 +300,7 @@ endif()
 # ============================================================================
 if(WIN32)
     target_sources(CommunicationWorkbench PRIVATE src/platform/windowframe.cpp src/platform/windowframe.h assets/workbench.rc)
-    target_link_libraries(CommunicationWorkbench PRIVATE dwmapi comctl32 iphlpapi)
+    target_link_libraries(CommunicationWorkbench PRIVATE dwmapi comctl32 iphlpapi crypt32)
     set_property(SOURCE assets/workbench.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/workbench.ico")
 
     get_target_property(qmake_path Qt6::qmake IMPORTED_LOCATION)

@@ -90,18 +90,25 @@ function useSession(info){
 }
 const canOperate=()=>identity.canOperate!==false;
 const canConfigure=()=>identity.canConfigure!==false;
+// A button's required capability is independent of its caption and locale.
+// The HTTP service checks the session again for every command.
+function permissionButton(permission,label,fn,cls) {
+  const allowed=permission==="configure"?canConfigure:canOperate;
+  const b=button(label,()=>{if(allowed())return fn()});
+  b.dataset.permission=permission;
+  if(cls!==undefined)b.className=cls;
+  if(!allowed()){
+    b.disabled=true;
+    b.title=permission==="configure"?"需要工程师权限":"请登录具有操作权限的个人账号";
+  }
+  return b;
+}
+const configButton=(...args)=>permissionButton("configure",...args);
+const operateButton=(...args)=>permissionButton("operate",...args);
+const configPrimary=(label,fn,cls="primary")=>configButton(label,fn,cls);
 function reflectPermissions(){
-  if(canConfigure())return;
-  for(const b of document.querySelectorAll("#content button,#alarms button")){
-    const text=b.textContent.trim();
-    const editing=/^(＋|添加|新增|新建|保存|修改|导入|编辑|移除|删除|配置|复制产线|清空日志|应用模板|批量改|批量设置|启用轮询|停用轮询|启动轮询|停止轮询)/.test(text)
-      || b.matches(".add-card, .poll-period") || b.hasAttribute("draggable") || /^\d+ ms$/.test(text);
-    const operating=/^(连接|断开|取消连接|停止重连|读取|写入|批量读取|全部确认|确认报警|下发|启动|停止|复位|一键|取消保持)/.test(text)
-      || b.hasAttribute("data-command");
-    if(editing || (!canOperate() && operating)){
-      b.disabled=true;
-      b.title=editing?"需要工程师权限":"请登录具有操作权限的个人账号";
-    }
+  for(const b of document.querySelectorAll("[data-permission]")){
+    if(b.dataset.permission==="configure"?!canConfigure():!canOperate())b.disabled=true;
   }
   if(!canOperate())for(const input of panel.querySelectorAll(".line-param-input,.write-cell input"))input.disabled=true;
 }
@@ -129,6 +136,7 @@ function auth(show) {
     variableTooltip.hide();
     el("trendDialog")?.close();
     updateMesOutcome(null);
+    liveFeed.stop();
     csrf = "";
     lastEtag = "";
     setDisconnected(false);
@@ -194,6 +202,34 @@ function renderTraffic(line,id) {
   line.textContent=s?"RTT P50 / P95  "+rtt+" · 超时 "+s.timeoutRate.toFixed(1)+"%\n"+
     s.fps.toFixed(1)+" 帧/s · "+s.rps.toFixed(1)+" 寄存器/s · 失败 "+s.errors+"/"+s.frames:"通讯诊断 · 暂无采样";
 }
+function mergeReadings(rows,patch) {
+  const changes=new Map(patch.map(row=>[row.key,row]));
+  return changes.size ? rows.map(row=>changes.get(row.key)||row) : rows;
+}
+function olderReadings(version,current){
+  const [p,r]=String(version).split("-").map(Number);
+  const [point,reading]=String(current).split("-").map(Number);
+  return p<point || p===point && r<reading;
+}
+const liveFeed=createReadingStream(frame=>{
+  if(!csrf || !state?.cursor || document.hidden || rawVar || !["mes","variables"].includes(page))return;
+  const cursor=state.cursor.split(".");
+  if(frame.version && frame.revision===state.revision &&
+     (cursor[3]===frame.version || olderReadings(frame.version,cursor[3])))return;
+  if(frame.refresh || frame.revision!==state.revision || (frame.readingPatch && frame.prior!==cursor[3])){
+    refresh(false);
+    return;
+  }
+  if(CSS.supports("selector(select:open)") && document.querySelector("#content select:open"))return;
+  const previous=state;
+  cursor[3]=frame.version;
+  state={...state,cursor:cursor.join("."),readings:frame.readings||mergeReadings(state.readings,frame.readingPatch)};
+  if(frame.mes && state.mes)state.mes={...state.mes,...frame.mes};
+  if(!refreshLivePage(previous))render();
+});
+function syncFeed(){
+  liveFeed.sync(!netLost && !document.hidden && !rawVar && (page==="mes" || page==="variables") ? csrf : "");
+}
 async function refresh(force=false) {
   // Periodic polls can skip a tick. A save must wait for a fresh snapshot before closing the editor.
   if (!force && pendingRefresh) return;
@@ -219,9 +255,19 @@ async function readSnapshot(force) {
     delete next.__etag;
     // The server only sends sections changed since this client's last applied snapshot.
     const previous = state;
+    // A slow HTTP snapshot may finish behind a newer pushed reading.
+    if(next.cursor && previous?.cursor && previous.revision===next.revision){
+      const incoming=next.cursor.split("."),current=previous.cursor.split(".");
+      if(incoming[0]===current[0] && olderReadings(incoming[3],current[3])){
+        incoming[3]=current[3];
+        next.cursor=incoming.join(".");
+        delete next.readingPatch;
+        next.readings=previous.readings;
+        if(next.mes && previous.mes)Object.assign(next.mes,{lines:previous.mes.lines,overview:previous.mes.overview});
+      }
+    }
     if(next.readingPatch && next.partial && previous){
-      const changes=new Map(next.readingPatch.map(row=>[row.key,row]));
-      if(changes.size)next.readings=previous.readings.map(row=>changes.get(row.key)||row);
+      next.readings=mergeReadings(previous.readings,next.readingPatch);
       delete next.readingPatch;
     }
     state = next.partial ? { ...state, ...next } : next;
@@ -510,6 +556,7 @@ function recordForm(section, record) {
     ]);
     add("timeoutMs", "通讯超时 ms", next.timeoutMs ?? 2000);
     add("minIoIntervalMs", "最小 I/O 间隔 ms", next.minIoIntervalMs);
+    add("readGapRegisters","轮询合并（仅限已确认可读的间隔）",String(next.readGapRegisters||0),[["0","仅连续地址"],["1","可跨 1 个寄存器"],["2","可跨 2 个寄存器"]]);
     add("bitWriteMode", "寄存器位写入", next.bitWriteMode || "fc22", [
       ["fc22", "FC22 掩码写（默认）"],
       ["rmw", "FC03 + FC06 读改写"],
@@ -547,6 +594,7 @@ function recordForm(section, record) {
       inputs.transport.parentNode.hidden=modes.length===1;
       inputs.station.parentNode.hidden=inputs.order.parentNode.hidden=isRawProtocol(protocol);
       const modbus=["modbus-tcp","modbus-rtu","modbus-ascii"].includes(protocol);
+      inputs.readGapRegisters.parentNode.hidden=!modbus;
       inputs.bitWriteMode.parentNode.hidden=!modbus;
       bitWarning.hidden=!modbus || inputs.bitWriteMode.value!=="rmw";
       for(const part of formParts)part.hidden=!serial;
@@ -665,6 +713,8 @@ function recordForm(section, record) {
       if (!next.name) throw Error("请填写名称");
       if (dev) {
         next.endpoint=deviceEndpoint();
+        if(Number(next.readGapRegisters)>0 && ["modbus-tcp","modbus-rtu","modbus-ascii"].includes(next.protocol))next.readGapRegisters=Number(next.readGapRegisters);
+        else delete next.readGapRegisters;
         if(next.bitWriteMode!=="rmw" || !["modbus-tcp","modbus-rtu","modbus-ascii"].includes(next.protocol))
           delete next.bitWriteMode;
         if(isRawProtocol(next.protocol)){next.station=record?.station ?? "—";next.order=record?.order || "ABCD"}
@@ -724,11 +774,11 @@ function editVariable(v) {
 }
 function controls() {
   return [
-    button("导入 JSON", () => importSection(page)),
-    button("导出 JSON", async() => download(page + ".json", page==="templates"?(await api("action",{kind:"templatePack",revision:state.revision})).pack:state.config[page])),
-    button("编辑 JSON", () => sectionEdit(page)),
-    ...(["devices","variables"].includes(page)?[button("导出 Web 格式",async()=>download(page==="devices"?"web-devices.json":"web-variables.json",(await api("action",{kind:"configPack",section:page,revision:state.revision})).pack))]:[]),
-    ...(page==="lines"?[button("导出 Web JSON",async()=>download("web-lines.json",(await api("action",{kind:"linePack",revision:state.revision})).pack))]:[]),
+    configButton("导入 JSON", () => importSection(page)),
+    configButton("导出 JSON", async() => download(page + ".json", page==="templates"?(await api("action",{kind:"templatePack",revision:state.revision})).pack:state.config[page])),
+    configButton("编辑 JSON", () => sectionEdit(page)),
+    ...(["devices","variables"].includes(page)?[configButton("导出 Web 格式",async()=>download(page==="devices"?"web-devices.json":"web-variables.json",(await api("action",{kind:"configPack",section:page,revision:state.revision})).pack))]:[]),
+    ...(page==="lines"?[configButton("导出 Web JSON",async()=>download("web-lines.json",(await api("action",{kind:"linePack",revision:state.revision})).pack))]:[]),
   ];
 }
 function moreActions(...items) {
@@ -770,12 +820,12 @@ function devicePage() {
   };
   const add=()=>recordForm("devices");
   const goVars=id=>{variableRoute=id;variableView="";return navigatePage("variables",true)};
-  const connect=button("连接筛选设备",()=>bulk(true)),disconnect=button("断开筛选设备",()=>bulk(false));
+  const connect=operateButton("连接筛选设备",()=>bulk(true)),disconnect=operateButton("断开筛选设备",()=>bulk(false));
   connect.disabled=!filtered.some(d=>["未连接","连接失败"].includes(liveById.get(d.id)?.status||"未连接"));
   disconnect.disabled=!filtered.some(d=>["在线","连接中","重连中"].includes(liveById.get(d.id)?.status));
   panel.append(title(tabs.devices,
     moreActions(button("变量配置",()=>goVars("")),button("刷新",()=>refresh(true)),...controls()),
-    styledButton("＋ 添加设备",add)));
+    configPrimary("＋ 添加设备",add)));
   el("tools").append(actions(connect,disconnect));
   const grid=node("div",null,"device-grid");
   for(const d of filtered){
@@ -809,7 +859,7 @@ function devicePage() {
     renderTraffic(stats,d.id);
     card.append(heading,facts,stats);
     const buttons=actions(
-  button(live.status==="重连中"?"停止重连":live.status==="连接中"?"取消连接":open ? "断开" : "连接", () =>
+  operateButton(live.status==="重连中"?"停止重连":live.status==="连接中"?"取消连接":open ? "断开" : "连接", () =>
     confirmAction(
       d.name,
       open ? "断开这台设备？" : "连接这台设备？",
@@ -818,8 +868,8 @@ function devicePage() {
     ),
   ),
   button("变量",()=>goVars(d.id)),
-  button("编辑", () => recordForm("devices", d)),
-  button("删除", () =>{
+  configButton("编辑", () => recordForm("devices", d)),
+  configButton("删除", () =>{
     const revision=state.revision,rows=state.config.variables.filter(v=>v.deviceId===d.id);
     const box=node("input");box.type="checkbox";box.checked=true;
     const option=node("label","同时删除 "+rows.length+" 条变量");option.prepend(box);
@@ -833,7 +883,7 @@ function devicePage() {
   if(!filtered.length&&state.config.devices.length)panel.append(actions(node("p","没有匹配的设备","muted"),
     button("清除筛选",()=>{search="";deviceStatus="";filterResults()})));
   if(!search.trim() && !deviceStatus){
-    const more=styledButton("添加设备路由",add,"add-card");
+    const more=configPrimary("添加设备路由",add,"add-card");
     more.prepend(icon("add"));
     grid.append(more);
   }
@@ -901,7 +951,7 @@ function variableInspector(box,v,device,cells) {
   box.scrollTop=0;
 }
 function writeCell(v,device,online) {
-  if(v.kind==="自由协议")return button("收发",()=>openRaw(v));
+  if(v.kind==="自由协议")return configButton("收发",()=>openRaw(v));
   if(!canOperate() || v.access==="RO")return node("small","只读");
   const input=node("input");
   input.id="write-"+v.key;
@@ -909,7 +959,7 @@ function writeCell(v,device,online) {
   input.autocomplete="off";
   input.placeholder="输入新值";
   input.value=writes.get(v.key)||"";
-  const send=styledButton("写入",()=>{
+  const send=operateButton("写入",()=>{
     const value=input.value,revision=state.revision;
     if(!value.trim()||!online)return;
     dialog("确认写入",[node("p",device.name+" · "+v.name+" · "+v.address),node("p","写入值　"+value,"metric")],
@@ -959,8 +1009,8 @@ function variablePage() {
     title(
       tabs.variables,
       ...(inspectedPoint?[button("返回 MES 监控",()=>navigatePage("mes",true))]:[]),
-      moreActions(button("管理设备",()=>navigatePage("devices",true)),button("批量改地址",()=>rewriteAddresses(scope)),...controls()),
-      button("批量读取", async () => {
+      moreActions(button("管理设备",()=>navigatePage("devices",true)),configButton("批量改地址",()=>rewriteAddresses(scope)),...controls()),
+      operateButton("批量读取", async () => {
         const revision = state.revision,
           readable = shown.filter(
             (v) => v.access !== "WO" && v.kind !== "自由协议",
@@ -977,7 +1027,7 @@ function variablePage() {
         say("已受理 " + accepted + " / " + readable.length + " 个读取请求");
         await refresh();
       }),
-      styledButton("＋ 添加变量", () => recordForm("variables")),
+      configPrimary("＋ 添加变量", () => recordForm("variables")),
     ),
   );
   route.className="compact-route";
@@ -997,10 +1047,10 @@ function variablePage() {
         if (tpl) applyTemplate(tpl,variableRoute);
       };
       el("tools").append(label);
-      if (linked) el("tools").append(button("重新同步模板",()=>applyTemplate(linked,variableRoute)));
-    } else el("tools").append(button("新建模板",()=>templateForm(null)));
+      if (linked) el("tools").append(configButton("重新同步模板",()=>applyTemplate(linked,variableRoute)));
+    } else el("tools").append(configButton("新建模板",()=>templateForm(null)));
   }
-  if(owned.length)el("tools").append(button("解除模板",()=>{
+  if(owned.length)el("tools").append(configButton("解除模板",()=>{
     const keys=new Set(owned.map(v=>v.key)),revision=state.revision;
     dialog("解除设备模板",[node("p","将删除此设备的 "+keys.size+" 条模板变量。")],
       ()=>configureRows("variables",state.config.variables.filter(v=>!keys.has(v.key)),revision),"确认解除");
@@ -1011,14 +1061,14 @@ function variablePage() {
       shown.map((v) => {
         const d=byId.get(v.deviceId),r=readings.get(v.key),ops=[];
         if(v.kind!=="自由协议" && v.access!=="WO"){
-          const read=button("读取",()=>act("read",{id:v.key}));
+          const read=operateButton("读取",()=>act("read",{id:v.key}));
           read.disabled=!onlineIds.has(v.deviceId);
           ops.push(read);
         }
-        ops.push(button("编辑", () => editVariable(v)));
+        ops.push(configButton("编辑", () => editVariable(v)));
         if (!v.templateId)
           ops.push(
-            button("删除", () => {
+            configButton("删除", () => {
               const revision = state.revision;
               dialog(
                 "删除变量",
@@ -1053,7 +1103,7 @@ function variablePage() {
         kind.dataset.kind=v.kind;
         kind.append(node("span",v.kind));
         if(v.kind!=="自由协议")kind.append(node("small",variableBytes(v)+" B"));
-        const poll=button(v.poll?v.period+" ms":"已关闭",()=>configureRows("variables",state.config.variables.map(x=>x.key===v.key?{...x,poll:!x.poll}:x),state.revision));
+        const poll=configButton(v.poll?v.period+" ms":"已关闭",()=>configureRows("variables",state.config.variables.map(x=>x.key===v.key?{...x,poll:!x.poll}:x),state.revision));
         poll.title=(v.poll?"关闭":"开启")+"轮询 · "+v.name+" · "+v.period+" ms";
         poll.setAttribute("aria-label",poll.title);
         poll.setAttribute("aria-pressed",String(!!v.poll));
@@ -1162,12 +1212,12 @@ function rawPanel() {
     node("p", (r?.feedback || "未开启") + (owned?" · 已接收 "+(r.bytes||0)+" 字节":"")),
     node("pre", (owned?(v.rxHex?r.hex:r.text):getRead(v.key)?.value) || "等待报文"),
     actions(
-      button(owned ? "停止收发" : "开始收发", () =>
+      configButton(owned ? "停止收发" : "开始收发", () =>
         act(owned ? "rawStop" : "rawStart", { id: v.key }),
       ),
-      button("收发设置",()=>rawOptions(v)),
-      ...(owned?[button("清空显示",()=>act("rawClear",{id:v.key}))]:[]),
-      ...(owned?[button("发送", () => {
+      configButton("收发设置",()=>rawOptions(v)),
+      ...(owned?[configButton("清空显示",()=>act("rawClear",{id:v.key}))]:[]),
+      ...(owned?[configButton("发送", () => {
         const [l, i] = field("发送内容", v.payload||""),
           [fl, fi] = field("格式", v.txHex?"hex":"text", ["text", "hex"]);
         const rev = state.revision;
@@ -1304,20 +1354,20 @@ function alarmItem(a) {
       detail,
       a.ackedAt
         ? node("small", "已确认")
-        : button("确认", () => act("ack", { occurrences: [JSON.stringify([a.key,a.raisedAt])] })),
-      ...(a.ackedAt?[button(a.stationId?"工站复位":"整线复位",()=>confirmCommand("reset",a.lineId,a.stationId||"",{occurrence:JSON.stringify([a.key,a.raisedAt])}))]:[]),
+        : operateButton("确认", () => act("ack", { occurrences: [JSON.stringify([a.key,a.raisedAt])] })),
+      ...(a.ackedAt?[operateButton(a.stationId?"工站复位":"整线复位",()=>confirmCommand("reset",a.lineId,a.stationId||"",{occurrence:JSON.stringify([a.key,a.raisedAt])}))]:[]),
     ),
   ];
 }
 function renderAlarms() {
   const drawer=el("alarms"),mes=state.mes||{},alarms=mes.activeAlarms||[];
   const pending=alarms.filter(a=>!a.ackedAt);
-  const ack=button("全部确认",()=>act("ack",{occurrences:pending.map(a=>JSON.stringify([a.key,a.raisedAt]))}));
-  ack.disabled=!pending.length;
+  const ack=operateButton("全部确认",()=>act("ack",{occurrences:pending.map(a=>JSON.stringify([a.key,a.raisedAt]))}));
+  ack.disabled=!canOperate()||!pending.length;
   const header=title("活动报警 · "+alarms.length,ack,button("关闭",()=>drawer.close()));
   const content=node("div",null,"alarm-content");
   if(alarms.length&&alarms.every(a=>a.ackedAt&&a.lineId===alarms[0].lineId))
-    content.append(button("整线复位",()=>confirmCommand("reset",alarms[0].lineId,"",{occurrence:""})));
+    content.append(operateButton("整线复位",()=>confirmCommand("reset",alarms[0].lineId,"",{occurrence:""})));
   for(const alarm of alarms){
     const [place,name,level,time,ops]=alarmItem(alarm);
     const card=node("article",null,"alarm-card");
@@ -1354,7 +1404,7 @@ function lineParameterRow(line, param) {
   input.autocomplete = "off";
   input.oncompositionstart = () => {input.dataset.composing = "1"};
   input.oncompositionend = () => {delete input.dataset.composing};
-  const send = button("下发", () => {
+  const send = operateButton("下发", () => {
     const value = input.value, revision = state.revision;
     if (!value.trim() || mesParamSends.has(key)) return;
     const write = async confirmed => {
@@ -1414,7 +1464,7 @@ function mesPage() {
     if(lines.some(l=>(!monitorLine||monitorLine===l.id)&&l.solos?.length))
       commands.append(button(allSolosOpen?"收起离散设备":"展开离散设备",()=>{allSolosOpen=!allSolosOpen;soloVisibility.clear();render()}));
   }
-  commands.append(alarmButton,button("配置产线",()=>{
+  commands.append(alarmButton,configButton("配置产线",()=>{
     if(monitorLine)selectedItem.lines=monitorLine;
     return navigatePage("lines",true);
   }));
@@ -1423,7 +1473,7 @@ function mesPage() {
   if(el("alarms").open && !D.open)renderAlarms();
   if(!lines.length){
     panel.append(emptyPage("lines","还没有产线","在产线配置中编排工站、绑定设备和变量，保存后即可在这里监控。",
-      styledButton("配置产线",()=>navigatePage("lines",true)),button("设备管理",()=>navigatePage("devices",true))));
+      configPrimary("配置产线",()=>navigatePage("lines",true)),button("设备管理",()=>navigatePage("devices",true))));
     return;
   }
   if(overview){
@@ -1439,7 +1489,7 @@ function mesPage() {
     if(!mes.holds?.some(h=>h.lineId===line.id))continue;
     const strip=actions(node("strong",line.name+" · 指令保持中"),
       node("span",mes.holds.filter(h=>h.lineId===line.id).map(h=> (line.stations.find(s=>s.id===h.stationId)?.name||h.stationId)+" "+({start:"启动",stop:"停止"}[h.command]||h.command)).join("、")),
-      button("撤销保持",()=>act("cancelHold",{line:line.id})));
+      operateButton("撤销保持",()=>act("cancelHold",{line:line.id})));
     strip.classList.add("hold");panel.append(strip);
   }
   const labels = {
@@ -1464,7 +1514,7 @@ function mesPage() {
       for (const [command, label] of Object.entries({start:"启动",stop:"停止",reset:"复位"})) {
         const bound=station ? !!station.bindings?.[command] : stations.some(s=>s.bindings?.[command]);
         if (station && !bound) continue;
-        const b = button(station ? label : "一键"+label, () => {
+        const b = operateButton(station ? label : "一键"+label, () => {
           if (command === "stop") return act("command",{line:line.id, station:id, command});
           return confirmCommand(command,line.id,id);
         });
@@ -1492,7 +1542,7 @@ function mesPage() {
       strip.classList.add("line-info");
       if(line.params?.length)strip.append(icon("variables"),node("strong","整线参数下发"));
       if(guide){
-        const jump=button(guide.message,()=>{
+        const jump=configButton(guide.message,()=>{
           if(guide.page==="lines")selectedItem.lines=line.id;
           return navigatePage(guide.page,true);
         });
@@ -1576,10 +1626,10 @@ function mesPage() {
       heading.append(totals);
     }
     a.append(heading,grid);
-    if(!stations.length)grid.append(button("＋ 添加工站",()=>lineForm(line)));
+    if(!stations.length)grid.append(configButton("＋ 添加工站",()=>lineForm(line)));
     const solo = node("div", null, "grid solo-grid"),open=soloVisibility.get(line.id)??allSolosOpen;
     const soloHead=actions();
-    const addSolo=button("添加离散设备",()=>soloMonitorForm(line,null));
+    const addSolo=configButton("添加离散设备",()=>soloMonitorForm(line,null));
     addSolo.prepend(icon("add"));
     if(line.solos?.length){
       soloHead.append(button((open?"▾ ":"▸ ")+"离散设备 "+line.solos.length,()=>{soloVisibility.set(line.id,!open);render()}),addSolo);
@@ -1598,7 +1648,7 @@ function mesPage() {
         const stale=observations?.solos?.[s.id]?.stale;
         head.append(!online ? badge("离线","offline") : stale ? badge("未更新","stop") : badge("在线","run"));
       }
-      head.append(button("编辑",()=>soloMonitorForm(line,s)));
+      head.append(configButton("编辑",()=>soloMonitorForm(line,s)));
       c.append(head,stationConnection(device,!!s.deviceId));
       for (const m of s.metrics || []) {
         const v = state.config.variables.find((v) => v.key === m.variableKey && v.deviceId===s.deviceId);
@@ -1700,7 +1750,7 @@ function logPage(position){
   });
   const copy=button("复制筛选结果",()=>copyLogText(hits.map(r=>r.join("\t")).join("\n")));copy.disabled=!rows.length;
   const downloadAll=button("导出完整缓冲",()=>download("通讯日志-完整.txt",all.map(r=>r.join("\t")).join("\n")));downloadAll.disabled=!all.length;
-  const clear=button("清空日志",()=>{const revision=state.revision;dialog("清空所有会话的日志缓冲",
+  const clear=configButton("清空日志",()=>{const revision=state.revision;dialog("清空所有会话的日志缓冲",
     [node("p","当前显示 "+rows.length+" 条，全站缓冲 "+state.logs.length+" 条。磁盘日志保留。")],async()=>{
       await act("clearLogs",{confirmed:true},revision);frozenLog=null;logFollow=true;render();
     },"确认清空")});clear.disabled=!all.length;
@@ -1723,7 +1773,7 @@ function logPage(position){
   }
   showFollow();
   el("tools").append(toggle("毫秒",logMs,()=>{logMs=!logMs;render()}));
-  const audit=button("导出操作审计",()=>{
+  const audit=configButton("导出操作审计",()=>{
     const day=node("input");day.type="date";day.value=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
     day.setAttribute("aria-label","审计日期");
     dialog("导出操作审计",[node("p","按工作台本机日期，包含账号、来源、变量、上次读值、请求值和结果。"),day],async()=>{
@@ -1824,6 +1874,7 @@ async function navigatePage(key, record) {
       { opacity: 1, transform: "none" },
     ], { duration: 180, easing: "cubic-bezier(.22,.68,.18,1)" });
   }
+  syncFeed();
   if(key==="settings" || incomingTemplate){ lastEtag=""; await refresh(true); }
 }
 window.addEventListener("hashchange",()=>{
@@ -1871,7 +1922,8 @@ el("logout").onclick = async () => {
   let timer;
   const schedule=()=>{
     clearTimeout(timer);
-    const fast=page==="variables" || page==="mes" || !!rawVar;
+    syncFeed();
+    const fast=!!rawVar || (!liveFeed.active() && (page==="variables" || page==="mes"));
     const delay=!csrf || netLost || document.hidden ? 3000 : fast ? 180 : page==="log" ? 500 : 1000;
     timer=setTimeout(async()=>{try{await refresh(false);}finally{schedule();}},delay);
   };

@@ -59,7 +59,8 @@ void FieldService::connectDevice(const QString &id, const QVariantMap &device)
     QMetaObject::invokeMethod(m_host,[this,id,device] {
         m_scheduler->cancelPulse(id);
         const auto protocol=device.value("protocol").toString().trimmed().toLower();
-        m_scheduler->configureRoute(id,protocol,device.value("order",m_runtime->defaultByteOrder(protocol)).toString().trimmed().toUpper());
+        m_scheduler->configureRoute(id,protocol,device.value("order",m_runtime->defaultByteOrder(protocol)).toString().trimmed().toUpper(),
+                                    device.value("readGapRegisters").toInt());
         m_runtime->connectDevice(id,device);
     },Qt::QueuedConnection);
 }
@@ -137,7 +138,5 @@ QString FieldService::defaultByteOrder(const QString &protocol) const
 
 QVariantMap FieldService::describeAddress(const QString &protocol,const QString &address) const
 {
-    QVariantMap result;
-    QMetaObject::invokeMethod(m_runtime,&WorkbenchRuntime::describeAddress,Qt::BlockingQueuedConnection,qReturnArg(result),protocol,address);
-    return result;
+    return WorkbenchRuntime::addressHint(protocol,address);
 }

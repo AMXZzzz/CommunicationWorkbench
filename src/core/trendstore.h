@@ -13,11 +13,17 @@
 class TrendStore final : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(QVariantMap policy READ policy NOTIFY policyChanged)
+    Q_PROPERTY(QVariantMap usage READ usage NOTIFY usageChanged)
     Q_PROPERTY(QString problem READ problem NOTIFY problemChanged)
 public:
     explicit TrendStore(QString path,QObject *parent=nullptr);
     ~TrendStore() override;
     QString problem() const {return m_problem;}
+    QVariantMap policy() const { return m_policy; }
+    QVariantMap usage() const { return m_usage; }
+    Q_INVOKABLE QString configure(const QVariantMap &options);
+    Q_INVOKABLE void inspect();
     Q_INVOKABLE void push(const QString &wire,qint64 stamp,const QString &value,const QString &note,int kind);
     Q_INVOKABLE QString request(const QString &owner,const QVariantList &channels,int seconds,qint64 until,
                                 bool csv,const QUrl &saveTo);
@@ -26,8 +32,23 @@ public:
     Q_INVOKABLE void flush();
 signals:
     void problemChanged();
+    void policyChanged();
+    void usageChanged();
 private:
     struct Sample {QString wire; qint64 stamp; QString value,note; int kind;};
+    struct Window {
+        Sample last{}, low{}, high{}, latest{};
+        bool recovering=false;
+    };
+    void append(const Sample &sample);
+    void drain(Window &window, bool includeLast);
+    void finishWindows();
+    QVariantMap m_policy{{"capacityMiB",512},{"intervalMs",0},{"onChange",false},{"heartbeatMs",60000}};
+    QVariantMap m_usage;
+    QHash<QString,Window> m_windows;
+    int m_interval=0, m_heartbeat=60000;
+    bool m_onChange=false;
+    void applyPolicy(const QVariantMap &options);
     struct Job {
         QString owner;
         qint64 expires=0;

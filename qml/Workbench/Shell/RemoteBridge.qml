@@ -165,6 +165,8 @@ QtObject {
         const journal=workspace.journal
         const prior=journal?.web
         try{
+            // Session and action arguments are mutable. Hot read-only calls need no JSON roundtrip.
+            if(route==="state" || route==="live")return handle(route,args)
             const call=JSON.parse(JSON.stringify(args))
             if(route==="action" && call.identity && journal){
                 let grant=grants.get(call.owner)
@@ -189,6 +191,14 @@ QtObject {
         }
         if(!workspace.workspaceReady || workspace.stopping)return denied("工程正在加载")
         const snapshot=configuration(), doc=snapshot.document, rev=snapshot.revision, owner=args.owner
+        if(route==="live"){
+            const version=pointVersion+"-"+variables.readingRevision
+            const frame={version,prior:args.prior||"",revision:rev}
+            includeReadings(frame,version,frame.prior)
+            const mes=monitorState(doc.lines)
+            if(mes)frame.mes={overview:mes.overview,lines:mes.lines}
+            return frame
+        }
         if(route==="state"){
             const terminal=variables.remoteRawState()
             if(rawOwner===owner && (!terminal.active||terminal.token!==rawToken)){rawOwner="";rawToken=""}
@@ -235,7 +245,8 @@ QtObject {
         const web=workspace.journal?.web||{name:"浏览器操作"}
         const kind=args.kind, d=workspace.devicesData.findIndex(x=>x.id===args.id)
         if(kind==="auditCsv"){
-            workspace.journal.flush()
+            const failure=workspace.journal.flush()
+            if(failure)return denied("审计尚未保存完整 · "+failure)
             return workspace.projectStore.auditCsv(String(args.day||""))
         }
         if(kind==="templatePack")return {pack:Exchange.exportTemplates(doc.templates)}

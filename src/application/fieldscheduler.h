@@ -17,7 +17,7 @@ class FieldScheduler : public QObject
 public:
     explicit FieldScheduler(QObject *parent = nullptr);
     std::function<bool(const QString &)> channelBusy;
-    void configureRoute(const QString &id, const QString &protocol, const QString &order);
+    void configureRoute(const QString &id, const QString &protocol, const QString &order, int gapRegisters=0);
     void replacePolling(const QVariantList &rows, int generation);
     Q_INVOKABLE void pulse(const QString &id, const QString &ticket, const QVariantMap &row,
                            const QString &value, int milliseconds);
@@ -49,7 +49,7 @@ private:
         int generation = 0;
     };
     struct Pulse {
-        QString ticket, token;
+        QString ticket, token, reset;
         QVariantMap row;
         int duration;
         enum Stage { Asserting, Waiting, Resetting, Reconnecting } stage = Asserting;
@@ -64,7 +64,8 @@ private:
     quint64 m_serial = 0;
     int m_generation = 0;
     void rebuild(const QString &id,Route &route);
-    QHash<QString,QPair<QString,QString>> m_config;
+    struct Config {QString protocol, order; int gap=0;};
+    QHash<QString,Config> m_config;
     QHash<QString, Route> m_routes;
     QHash<QString, Pulse> m_pulses;
     QSet<QString> m_online;

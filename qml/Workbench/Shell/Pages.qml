@@ -99,6 +99,8 @@ Item {
     }
     LogPage {id:logs;canConfigure:root.canConfigure;logModel:root.workspace.logs; anchors.fill:parent; visible:root.section==="log"; theme:root.theme;fileStore:root.fileStore;onNotify:message=>root.notify(message)}
     SettingsPage {
+        trends:root.fileStore?.trends||null
+        onHistorySaved:message=>root.workspace.journal?.record(null,"历史设置",message)
         remoteAccess:root.remoteAccess
         appUpdater:root.appUpdater
         anchors.fill:parent; visible:root.canConfigure && root.section==="settings"; theme:root.theme

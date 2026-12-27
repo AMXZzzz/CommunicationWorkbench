@@ -2,6 +2,8 @@
 #include "csv.h"
 
 #include <QDateTime>
+#include <QJsonDocument>
+#include <QFileInfo>
 #include <QDir>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -145,6 +147,7 @@ class TrendStore::Writer final : public QObject
     std::unique_ptr<Connection> connection;
     QHash<QString,int> ids;
     qint64 nextPrune=0;
+    int capacity=0;
 public:
     QString open(const QString &path) {
         if (connection) return {};
@@ -163,7 +166,19 @@ public:
         connection=std::move(handle);
         return {};
     }
-    QString write(const QString &path,const QList<Sample> &batch) {
+    QVariantMap usage(const QString &path) {
+        if (!QFileInfo::exists(path)) return {{"bytes",0}};
+        if (const auto error=open(path);!error.isEmpty()) return {{"error",error}};
+        QSqlQuery q(connection->db);
+        if (!q.exec("SELECT (page_count-freelist_count)*page_size, "
+                    "(SELECT t FROM samples ORDER BY rowid LIMIT 1), "
+                    "(SELECT t FROM samples ORDER BY rowid DESC LIMIT 1) "
+                    "FROM pragma_page_count,pragma_freelist_count,pragma_page_size") || !q.next())
+            return {{"error",q.lastError().text()}};
+        return {{"bytes",q.value(0)},{"oldest",q.value(1)},{"latest",q.value(2)}};
+    }
+    QString write(const QString &path,const QList<Sample> &batch,int capacityMiB) {
+        if (capacity!=capacityMiB) {capacity=capacityMiB;nextPrune=0;}
         if (const auto err=open(path);!err.isEmpty()) return err;
         auto &db=connection->db;
         if (!db.transaction()) return db.lastError().text();
@@ -198,7 +213,7 @@ public:
             // Append order follows observation time. Reuse free pages rather than vacuuming a live database.
             if (!q.exec("SELECT (page_count-freelist_count)*page_size FROM pragma_page_count,pragma_freelist_count,pragma_page_size") || !q.next())
                 return abort(q.lastError().text());
-            const bool full=q.value(0).toLongLong()>512LL*1024*1024;
+            const bool full=q.value(0).toLongLong()>qint64(capacity)*1024*1024;
             q.finish();
             const auto where=full ? QString() : QString(" AND t<%1").arg(now-day-60000);
             if (!q.exec("DELETE FROM samples WHERE rowid IN (SELECT rowid FROM samples ORDER BY rowid LIMIT 32768)"+where))
@@ -210,19 +225,80 @@ public:
     }
 };
 
+static bool validPolicy(const QVariantMap &o)
+{
+    auto within=[&](const QString &key,int lo,int hi){
+        bool ok=false;
+        const auto n=o.value(key).toInt(&ok);
+        return ok && n>=lo && n<=hi && double(n)==o.value(key).toDouble();
+    };
+    return within("capacityMiB",64,32768) && within("intervalMs",0,60000)
+        && within("heartbeatMs",qMax(1000,o.value("intervalMs").toInt()),3600000)
+        && o.value("onChange").metaType().id()==QMetaType::Bool;
+}
+
+void TrendStore::applyPolicy(const QVariantMap &options)
+{
+    for(auto it=m_policy.begin();it!=m_policy.end();++it) it.value()=options.value(it.key());
+    m_interval=m_policy["intervalMs"].toInt();
+    m_heartbeat=m_policy["heartbeatMs"].toInt();
+    m_onChange=m_policy["onChange"].toBool();
+    emit policyChanged();
+}
+
+QString TrendStore::configure(const QVariantMap &options)
+{
+    if (!validPolicy(options)) return "容量 64–32768 MiB，间隔 0–60000 ms，最长间隔 1000–3600000 ms 且不能小于采样间隔";
+    if (!QDir().mkpath(QFileInfo(m_path).absolutePath())) return "无法创建历史目录";
+    QSaveFile file(m_path+".policy.json");
+    const auto bytes=QJsonDocument::fromVariant(options).toJson();
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes)!=bytes.size() || !file.commit()) return file.errorString();
+    finishWindows();
+    flush();
+    applyPolicy(options);
+    return {};
+}
+
+void TrendStore::inspect()
+{
+    flush();
+    QMetaObject::invokeMethod(m_writer,[this]{
+        const auto result=m_writer->usage(m_path);
+        QMetaObject::invokeMethod(this,[this,result]{m_usage=result;emit usageChanged();});
+    });
+}
+
 TrendStore::TrendStore(QString path,QObject *parent)
     :QObject(parent),m_writer(new Writer),m_path(std::move(path))
 {
+    QFile settings(m_path+".policy.json");
+    if (settings.exists()) {
+        if (settings.open(QIODevice::ReadOnly)) {
+            const auto options=QJsonDocument::fromJson(settings.readAll()).toVariant().toMap();
+            if (validPolicy(options)) applyPolicy(options);
+            else m_problem="历史采样配置无效，已使用默认策略";
+        } else m_problem=settings.errorString();
+    }
     m_writer->moveToThread(&m_thread);
     connect(&m_thread,&QThread::finished,m_writer,&QObject::deleteLater);
     m_thread.start();
     m_readers.setMaxThreadCount(2);
-    connect(&m_timer,&QTimer::timeout,this,[this]{flush();expire();});
+    connect(&m_timer,&QTimer::timeout,this,[this]{
+        // Polling may be stopped or the device unplugged before the next interval.
+        if (m_interval) {
+            const auto now=QDateTime::currentMSecsSinceEpoch();
+            for (auto &w:m_windows)
+                if (w.latest.stamp && now-w.latest.stamp>=m_interval) drain(w,true);
+        }
+        flush();
+        expire();
+    });
     m_timer.start(750);
 }
 
 TrendStore::~TrendStore()
 {
+    finishWindows();
     flush();
     QMetaObject::invokeMethod(m_writer,[]{},Qt::BlockingQueuedConnection);
     m_thread.quit();
@@ -245,8 +321,60 @@ void TrendStore::push(const QString &wire,qint64 stamp,const QString &value,cons
         const auto v=value.toDouble(&number);
         if (!number || !qIsFinite(v)) return;
     }
+    Sample s{wire,stamp,value.left(128),note.left(160),kind};
+    if (!m_interval && !m_onChange) {append(s);return;}
+    // Never coalesce alarms, operator writes, errors or the first good sample after an error.
+    if (!m_windows.contains(wire) && m_windows.size()>=maxPending) finishWindows();
+    auto &w=m_windows[wire];
+    if (kind!=0) {
+        drain(w,true);
+        append(s);
+        if (kind==1) w.recovering=true;
+        return;
+    }
+    if (!w.last.stamp || w.recovering || stamp<w.last.stamp) {
+        drain(w,true);
+        append(s); w.last=s; w.recovering=false;
+        return;
+    }
+    const auto elapsed=stamp-w.last.stamp;
+    if (elapsed>=m_interval) {
+        drain(w,false);
+        if (!m_onChange || w.last.value!=s.value || stamp-w.last.stamp>=m_heartbeat) {
+            append(s); w.last=s;
+        }
+        return;
+    }
+    // Preserve short excursions inside an archive interval in observation order.
+    auto num=[](const QString &v){return v=="ON" ? 1.0 : v.toDouble();};
+    if (num(s.value)<num(w.low.stamp?w.low.value:w.last.value)) w.low=s;
+    if (num(s.value)>num(w.high.stamp?w.high.value:w.last.value)) w.high=s;
+    w.latest=s;
+}
+
+void TrendStore::drain(Window &w,bool includeLast)
+{
+    if (!w.latest.stamp) return;
+    if (w.low.stamp>w.high.stamp) std::swap(w.low,w.high);
+    for (const auto *s:{&w.low,&w.high,&w.latest}) {
+        if (s==&w.latest && !includeLast) break;
+        if (s->stamp && s->stamp>=w.last.stamp && s->value!=w.last.value) {
+            append(*s);w.last=*s;
+        }
+    }
+    w.low={}; w.high={}; w.latest={};
+}
+
+void TrendStore::finishWindows()
+{
+    for (auto &w:m_windows) drain(w,true);
+    m_windows.clear();
+}
+
+void TrendStore::append(const Sample &sample)
+{
     if (m_pending+m_batch.size()>=maxPending) {setProblem("历史队列已满，部分采样未记录");return;}
-    m_batch.append(Sample{wire,stamp,value.left(128),note.left(160),kind});
+    m_batch.append(sample);
     if (m_batch.size()>=1024) flush();
 }
 
@@ -254,8 +382,8 @@ void TrendStore::flush()
 {
     if (m_batch.isEmpty()) return;
     m_pending+=m_batch.size();
-    QMetaObject::invokeMethod(m_writer,[this,batch=std::exchange(m_batch,QList<Sample>{})]{
-        const auto error=m_writer->write(m_path,batch);
+    QMetaObject::invokeMethod(m_writer,[this,batch=std::exchange(m_batch,QList<Sample>{}),capacity=m_policy["capacityMiB"].toInt()]{
+        const auto error=m_writer->write(m_path,batch,capacity);
         QMetaObject::invokeMethod(this,[this,count=batch.size(),error]{
             m_pending-=count;
             if (!error.isEmpty()) setProblem(error);

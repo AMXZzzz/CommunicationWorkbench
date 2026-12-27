@@ -313,6 +313,23 @@ Item {
         } finally {theme.themeId=original}
     }
 
+    function test_history_settings_load_and_save(){
+        let saved=null
+        const store={policy:{capacityMiB:256,intervalMs:250,heartbeatMs:5000,onChange:true},usage:{bytes:1048576},
+            inspect:()=>{},configure:o=>{saved=o;return ""}}
+        const view=createTemporaryObject(settingsView,root,{theme:theme,width:980,height:720,trends:store})
+        view.selected=8
+        const editor=findChild(view,"archivePolicy")
+        tryVerify(()=>!!editor && editor.visible)
+        const capacity=findChild(editor,"archiveCapacity")
+        compare(capacity.text,"256")
+        capacity.text="768"
+        findChild(editor,"archiveSave").clicked()
+        compare(saved.capacityMiB,768)
+        compare(saved.intervalMs,250)
+        compare(saved.heartbeatMs,5000)
+        verify(saved.onChange)
+    }
     function test_settings_actions_follow_form() {
         const view=createTemporaryObject(settingsView,root,{theme:theme,width:1240,height:800})
         const info=findChild(view,"settingsInformation")

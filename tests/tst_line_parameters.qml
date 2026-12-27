@@ -120,6 +120,78 @@ TestCase {
             verify(!reset.enabled && reset.disabledReason.includes("报警"))
         } finally {win.close();win.destroy();wait(20)}
     }
+    Component {id:journalFixture; Domain.TaskJournal{}}
+    function test_audit_failed_batch_survives(){
+        const journal=createTemporaryObject(journalFixture,test)
+        const messages=[]
+        let fail=true
+        journal.store={appendActions:batch=>{
+            if(fail)return "IO error"
+            for(const r of batch)messages.push(r.message)
+            return ""
+        }}
+        journal.record(null,"写入","first")
+        compare(journal.flush(),"IO error")
+        compare(journal.unsaved,1)
+        journal.record(null,"写入","second")
+        fail=false
+        tryCompare(journal,"unsaved",0,2000)
+        compare(journal.error,"")
+        compare(messages,["first","second"])
+        journal.flush()
+        compare(messages.length,2)
+    }
+    function offlineStart(stationId){
+        flow.rows=flow.rows.map(r=>Object.assign({},r,{period:30000}))
+        flow.devices=flow.devices.map(d=>Object.assign({},d,{online:false}))
+        compare(flow.execute("L",stationId,"start",true),"")
+        return Math.max(...flow.initialConnections.map(w=>w.until))
+    }
+    function onlineAgain(){
+        flow.devices=flow.devices.map(d=>Object.assign({},d,{online:true}))
+        sample("As","0")
+    }
+    function test_expired_and_failed_start_never_rearms(){
+        const deadline=offlineStart("A")
+        flow.service(deadline+1)
+        verify(flow.lastOutcome.firstError.includes("超时"))
+        compare(flow.holds.length,0)
+        onlineAgain()
+        for(let i=1;i<=3;++i)flow.service(deadline+i*5000)
+        compare(sent.length,0)
+        compare(flow.execute("L","A","start",true),"")
+        flow.service(Date.now()+7000)
+        compare(sent.length,1)
+        sent[0].receipt("写入未确认")
+        compare(flow.holds.length,0)
+        flow.service(Date.now()+13000)
+        compare(sent.length,1)
+    }
+    function test_connection_deadline_precedes_online(){
+        for(const stationId of ["A",""]){
+            const deadline=offlineStart(stationId)
+            onlineAgain()
+            flow.service(deadline+(stationId?0:1))
+            compare(sent.length,0)
+            compare(flow.pendingGroups,0)
+            compare(flow.holds.length,0)
+            verify(flow.lastOutcome.firstError.includes("超时"))
+        }
+    }
+    function test_late_failure_cannot_remove_new_hold(){
+        flow.rows=flow.rows.map(r=>Object.assign({},r,{period:30000}))
+        compare(flow.execute("L","A","start",true),"")
+        compare(flow.execute("L","A","start",true),"")
+        sent[1].receipt("")
+        sent[0].receipt("旧操作失败")
+        flow.service(Date.now()+6000)
+        compare(sent.length,3)
+        flow.cancelHold("L","A")
+        sent[2].receipt("")
+        compare(flow.holds.length,0)
+        flow.service(Date.now()+13000)
+        compare(sent.length,3)
+    }
     function test_only_single_station_retries_when_state_does_not_follow() {
         const lines=clone(flow.lines)
         lines[0].stations[1].commands.start.value="7"

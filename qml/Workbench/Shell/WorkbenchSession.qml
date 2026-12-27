@@ -59,6 +59,7 @@ QtObject {
         onNotify:(message,level,receiptSerial)=>session.showNotice(message,level,"MES 控制",receiptSerial)
     }
     readonly property RemoteBridge bridge:RemoteBridge {workspace:session;variables:session.variables}
+    readonly property string liveVersion:bridge.pointVersion+"-"+variables.readingRevision
     function remoteRequest(action,args){return bridge.dispatch(action,args)}
     function normalizeRemoteLines(lines){return lineSchema.migrateLines(lines,devicesData,variables.variableRows)}
     function copyLogs(){return logs.copyEntries()}
@@ -139,7 +140,7 @@ QtObject {
             const d=deviceConfig(record), old=oldById.get(d.id)
             oldById.delete(d.id)
             if(old && (old.autoConnect!==false)===(d.autoConnect!==false) &&
-                ["endpoint","protocol","transport","order","station","rack","slot","timeoutMs","minIoIntervalMs","bitWriteMode","autoReconnect","reconnectMs"].every(k=>old[k]===d[k]))
+                ["endpoint","protocol","transport","order","station","rack","slot","timeoutMs","minIoIntervalMs","readGapRegisters","bitWriteMode","autoReconnect","reconnectMs"].every(k=>old[k]===d[k]))
                 return Object.assign(d,{online:old.online,state:old.state,lastError:old.lastError||""})
             if(old)close.push(old.id)
             if(d.autoConnect!==false)reconnect.push(d)

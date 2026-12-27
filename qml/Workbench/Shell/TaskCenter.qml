@@ -18,7 +18,8 @@ Popup {
         id:exportAudit
         title:"导出操作审计";fileMode:FileDialog.SaveFile;defaultSuffix:"csv";nameFilters:["CSV (*.csv)"]
         onAccepted:{
-            center.journal.flush()
+            const failure=center.journal.flush()
+            if(failure){center.exportMessage='审计尚未保存完整 · '+failure;return}
             const store=center.journal.store
             const result=store.auditCsv(auditDate.text.trim())
             center.exportMessage=result.error||store.writeText(selectedFile,result.csv)||("已导出 "+result.count+" 条记录")
@@ -143,7 +144,7 @@ Popup {
             ShellButton {visible:!!center.selection;theme:center.theme;text:"显示全部";onClicked:center.selection=""}
         }
         Sub {visible:center.exportMessage!=="";text:center.exportMessage;Layout.fillWidth:true}
-        LabelText {visible:!!center.journal.error;text:"记录保存失败 · "+center.journal.error;color:center.theme.red;Layout.fillWidth:true}
+        LabelText {visible:!!center.journal.error;text:"记录保存失败 · "+center.journal.error+(center.journal.unsaved?" · 待写 "+center.journal.unsaved+" 条":"");color:center.theme.red;Layout.fillWidth:true}
         ListView {
             id:logList
             Layout.fillWidth:true;Layout.fillHeight:true;clip:true

@@ -20,7 +20,7 @@ struct Range {
     int index, period;
 };
 
-QList<Read> plan(const QVariantList &rows,const QString &protocol,const QString &order)
+QList<Read> plan(const QVariantList &rows,const QString &protocol,const QString &order,int gapRegisters)
 {
     QList<Read> result;
     QList<Range> ranges;
@@ -28,6 +28,8 @@ QList<Read> plan(const QVariantList &rows,const QString &protocol,const QString 
     const bool mew = protocol=="panasonic-mewtocol";
     const bool s7 = protocol=="siemens-s7-1200" || protocol=="siemens-s7-200smart";
     // Leave headroom in the smallest supported S7 PDU. MEWTOCOL uses normal frames.
+    // Opt-in for validated Modbus register maps only. Other protocols retain exact ranges.
+    const int gap=modbus ? qBound(0,gapRegisters,2)*2 : 0;
     const int limit = modbus ? 240 : mew ? 54 : 200;
     for (int i=0; i<rows.size(); ++i) {
         const auto row=rows.at(i).toMap();
@@ -70,7 +72,7 @@ QList<Read> plan(const QVariantList &rows,const QString &protocol,const QString 
             const auto &next=ranges.at(i);
             const int last=next.part.offset+next.part.size;
             if (next.prefix!=first.prefix || next.period!=first.period ||
-                next.part.offset>end || last-start>limit) break;
+                next.part.offset>end+gap || last-start>limit) break;
             end=qMax(end,last);
             group.index=qMin(group.index,next.index);
             Part part=next.part;

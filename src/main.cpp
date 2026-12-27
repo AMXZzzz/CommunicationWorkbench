@@ -34,6 +34,7 @@
 #include "variabletablemodel.h"
 #include "wallpapercatalog.h"
 #include "fieldservice.h"
+#include "stationcommands.h"
 #include "workbenchtray.h"
 #ifdef Q_OS_WIN
 #include "windowframe.h"
@@ -41,6 +42,7 @@
 
 static void registerWorkbenchModels()
 {
+    qmlRegisterType<StationCommands>("Workbench.Models", 1, 0, "StationCommands");
     qmlRegisterType<VariableTableModel>("Workbench.Models", 1, 0, "VariableTableModel");
     qmlRegisterType<VariableFilterProxy>("Workbench.Models", 1, 0, "VariableFilterProxy");
     qmlRegisterType<LogBufferModel>("Workbench.Models", 1, 0, "LogBufferModel");

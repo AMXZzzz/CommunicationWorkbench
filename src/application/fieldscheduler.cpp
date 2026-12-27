@@ -23,9 +23,9 @@ void FieldScheduler::arm(qint64 deadline)
         m_timer.start(delay);
 }
 
-void FieldScheduler::configureRoute(const QString &id,const QString &protocol,const QString &order)
+void FieldScheduler::configureRoute(const QString &id,const QString &protocol,const QString &order,int gapRegisters)
 {
-    m_config[id]={protocol,order};
+    m_config[id]={protocol,order,gapRegisters};
     if (auto it=m_routes.find(id); it!=m_routes.end()) rebuild(id,*it);
 }
 
@@ -35,7 +35,7 @@ void FieldScheduler::rebuild(const QString &id,Route &route)
     // A reconnect or new plan supersedes any outstanding sample, even for the same generation.
     route.points={};
     route.active={};
-    for (const auto &read:Polling::plan(route.rows,config.first,config.second))
+    for (const auto &read:Polling::plan(route.rows,config.protocol,config.order,config.gap))
         route.points.push({0,read});
 }
 
@@ -70,7 +70,7 @@ void FieldScheduler::pump()
         if (p.due > now) { arm(p.due); continue; }
         p.stage = Pulse::Resetting;
         p.token = nextToken("pulse/");
-        emit writeRequested(it.key(),p.token,p.row,"0");
+        emit writeRequested(it.key(),p.token,p.row,p.reset);
     }
     for (auto it = m_routes.begin(); it != m_routes.end(); ++it) {
         auto &route = it.value();
@@ -95,7 +95,22 @@ void FieldScheduler::pulse(const QString &id, const QString &ticket, const QVari
         emit variableResult(id,ticket,"write",{},"脉冲时长无效或上一次脉冲尚未完成");
         return;
     }
-    Pulse p{ticket,nextToken("pulse/"),row,milliseconds};
+    Values::Format format;
+    format.order=m_config.value(id).order;
+    Values::configure(format,row);
+    if (format.bytes<=0 || format.bytes>65535 || format.kind=="String" || format.kind=="StringFp") {
+        emit variableResult(id,ticket,"write",{},"脉冲仅支持布尔、数值或定长 Hex，未置位");
+        return;
+    }
+    const QString reset=format.kind=="Hex" ? QString(format.bytes*2,'0') : QStringLiteral("0");
+    QByteArray bytes;
+    QString error=Values::encode(format,value,bytes);
+    if (error.isEmpty()) error=Values::encode(format,reset,bytes);
+    if (!error.isEmpty()) {
+        emit variableResult(id,ticket,"write",{},"脉冲编码失败，未置位："+error);
+        return;
+    }
+    Pulse p{ticket,nextToken("pulse/"),reset,row,milliseconds};
     m_pulses.insert(id,p);
     emit writeRequested(id,p.token,row,value);
 }

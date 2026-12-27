@@ -47,6 +47,13 @@ private slots:
         auto row=[](QString a,QString kind="UInt16",int period=200) {
             return QVariantMap{{"deviceId","D"},{"address",a},{"key",a},{"kind",kind},{"period",period},{"poll",true}};
         };
+        const QVariantList separated{row("400001"),row("400003"),row("400006")};
+        QCOMPARE(Polling::plan(separated,"modbus-tcp","ABCD").size(),3);
+        QCOMPARE(Polling::plan(separated,"modbus-tcp","ABCD",1).size(),2);
+        const auto merged=Polling::plan(separated,"modbus-tcp","ABCD",2);
+        QCOMPARE(merged.size(),1);
+        QCOMPARE(merged.first().parts.last().decode(QByteArray::fromHex("000100020003000400050006")),"6");
+        QCOMPARE(Polling::plan({row("400001"),row("400003","UInt16",500),row("300002")},"modbus-rtu","ABCD",2).size(),3);
         auto target=row("432481","Int32");
         target["decimals"]=1;
         const auto blocks=Polling::plan({row("400031.4","Bool"),row("400031"),target,row("432483","Int32"),
@@ -147,6 +154,59 @@ private slots:
         QCOMPARE(reads.size(),4001);
     }
 
+    void hexPulsePreflightAndReset()
+    {
+        FieldService service;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QSignalSpy results(&service,&FieldService::variableResult);
+        QSignalSpy status(&service,&FieldService::deviceStateChanged);
+        service.connectDevice("d",{{"protocol","modbus-tcp"},{"endpoint",QString("127.0.0.1:%1").arg(server.serverPort())},{"station",1}});
+        QTRY_VERIFY(server.hasPendingConnections());
+        const auto peer=server.nextPendingConnection();
+        QTRY_VERIFY(!status.isEmpty() && status.last()[1].toString()=="online");
+        QVariantMap row{{"kind","Hex"},{"address","400032"},{"access","RW"},{"byteLength",2}};
+        service.pulseVariable("d","bad",row,"1",40);
+        QTRY_COMPARE(results.size(),1);
+        QVERIFY(!results.last()[4].toString().isEmpty());
+        service.pulseVariable("d","valid",row,"0001",40);
+        for(const auto &pdu:{"06001f0001","06001f0000"}){
+            QTRY_VERIFY(peer->bytesAvailable()>=12);
+            const auto request=peer->read(12);
+            QCOMPARE(request.mid(7),QByteArray::fromHex(pdu));
+            peer->write(request);
+        }
+        QTRY_COMPARE(results.size(),2);
+        QVERIFY(results.last()[4].toString().isEmpty());
+        row["kind"]="String";
+        service.pulseVariable("d","text",row,"x",40);
+        QTRY_COMPARE(results.size(),3);
+        QVERIFY(!results.last()[4].toString().isEmpty());
+        QCOMPARE(peer->bytesAvailable(),0);
+    }
+
+    void pulseReconnectOnlyResets()
+    {
+        FieldScheduler engine;
+        QSignalSpy writes(&engine,&FieldScheduler::writeRequested);
+        QSignalSpy results(&engine,&FieldScheduler::variableResult);
+        engine.linkState("x","online");
+        engine.pulse("x","ticket",{{"kind","Hex"},{"byteLength",4}},"AABBCCDD",100);
+        QCOMPARE(writes.size(),1);
+        engine.complete("x",writes[0][1].toString(),"write","",{});
+        engine.linkState("x","reconnecting");
+        QTest::qWait(120);
+        QCOMPARE(writes.size(),1);
+        engine.linkState("x","online");
+        QTRY_COMPARE(writes.size(),2);
+        QCOMPARE(writes.last().last().toString(),"00000000");
+        engine.complete("x",writes[1][1].toString(),"write","","未应答");
+        QTRY_COMPARE(writes.size(),3);
+        QCOMPARE(writes.last().last().toString(),"00000000");
+        engine.complete("x",writes[2][1].toString(),"write","",{});
+        QCOMPARE(results.size(),1);
+    }
+
     void fieldThreadPollAndResetWhileClientThreadIsBusy()
     {
         FieldService service;
@@ -156,7 +216,7 @@ private slots:
         QSignalSpy samples(&service,&FieldService::pollResult);
         QSignalSpy results(&service,&FieldService::variableResult);
         QSignalSpy notices(&service,&FieldService::pulseNotice);
-        const QVariantMap row{{"deviceId","d"},{"key","v"},{"address","A"},{"access","RW"},{"poll",true},{"period",60000}};
+        const QVariantMap row{{"deviceId","d"},{"key","v"},{"address","A"},{"kind","UInt16"},{"access","RW"},{"poll",true},{"period",60000}};
         service.replacePolling({row},17);
         service.connectDevice("d",{{"protocol","test-echo-codec"},{"endpoint",QString("127.0.0.1:%1").arg(server.serverPort())}});
         QTRY_VERIFY(server.hasPendingConnections());

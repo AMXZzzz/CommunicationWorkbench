@@ -1,4 +1,5 @@
 module Workbench.Settings
+HistorySettings 2.0 HistorySettings.qml
 RemoteSettings 2.0 RemoteSettings.qml
 SettingsPage 2.0 SettingsPage.qml
 ThemeCard 2.0 ThemeCard.qml

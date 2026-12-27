@@ -15,5 +15,5 @@ struct Read {
     QList<Part> parts;
 };
 // All rows belong to one route. This planner is never used for manual reads or writes.
-QList<Read> plan(const QVariantList &rows, const QString &protocol, const QString &order);
+QList<Read> plan(const QVariantList &rows, const QString &protocol, const QString &order, int gapRegisters=0);
 }

@@ -13,6 +13,7 @@
 
 #include "fieldscheduler.h"
 #include "fieldservice.h"
+#include "stationcommands.h"
 #include <QTcpServer>
 #include "../src/studio/studiotypes.h"
 #include "logbuffermodel.h"
@@ -89,6 +90,7 @@ public slots:
         QQuickStyle::setStyle(QStringLiteral("Basic"));
         registerStudioTypes();
         qmlRegisterType<FieldScheduler>("Workbench.Test", 1, 0, "FieldScheduler");
+        qmlRegisterType<StationCommands>("Workbench.Models", 1, 0, "StationCommands");
         qmlRegisterType<VariableTableModel>("Workbench.Models", 1, 0, "VariableTableModel");
         qmlRegisterType<VariableFilterProxy>("Workbench.Models", 1, 0, "VariableFilterProxy");
         qmlRegisterType<LogBufferModel>("Workbench.Models", 1, 0, "LogBufferModel");

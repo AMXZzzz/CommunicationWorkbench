@@ -26,6 +26,8 @@ public:
     Q_INVOKABLE QVariantMap quarantineCurrent();
     // Field-project log, one file per day next to the project, kept for 30 days.
     Q_INVOKABLE QString appendLog(const QString &level, const QString &source, const QString &message);
+    Q_INVOKABLE QString stageActions(const QVariantList &rows);
+    Q_INVOKABLE QString recoverActions();
     Q_INVOKABLE QString appendActions(const QVariantList &rows);
     Q_INVOKABLE QVariantList recentActions() const;
     Q_INVOKABLE QVariantMap auditCsv(const QString &day) const;
