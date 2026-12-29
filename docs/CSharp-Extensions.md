@@ -4,7 +4,7 @@
 
 **只打开、编译和运行可信工程。** MSBuild 可以执行构建脚本。每个工程在独立的本机进程中运行，拥有当前 Windows 用户的文件和网络权限，能够读写现场设备。进程隔离不提供安全沙箱。请先在离线工程调试。
 
-**v1.0.42 沿用 SDK 3.0 和 Workbench 插件 1.6.1。** 使用 SDK 2.x 的工程需要按[工程生命周期](#工程生命周期)更新方法名并重新生成。使用过 v1.0.22 共享事件的工程，还需按[跨工程事件](#跨工程事件)更新两端源码。
+**v1.0.55 沿用 SDK 3.0 和 Workbench 插件 1.6.1。** 使用 SDK 2.x 的工程需要按[工程生命周期](#工程生命周期)更新方法名并重新生成。使用过 v1.0.22 共享事件的工程，还需按[跨工程事件](#跨工程事件)更新两端源码。
 
 ## 首次使用
 
@@ -114,9 +114,30 @@ public sealed class SpeedMonitor : Extension
 - 同一工程可同时访问多个设备，例如 `await Devices.二号线.目标.WriteAsync(value);`。写入沿用 Qt 的连接状态、变量权限、类型校验和通讯队列。写入成功表示收到通讯回执。
 - 使用 `Devices.GetAll()`、`device.Variables`、`Variables.GetById<short>(key)` 获取实例。设备或变量名称经过标识符转换，同名加序号。运行中已绑定的设备、变量配置或排列变化会使当前共享该表的扩展停止，重新启动时使用新绑定。
 - `await Devices.AddAsync(new DeviceConfig("新设备", "modbus-tcp", "127.0.0.1:1502"))` 会保存为设备管理中的新设备，默认不连接。先检查是否已存在，避免重复创建。通过返回的设备对象调用 `ConnectAsync()` 或 `DisconnectAsync()` 提交连接请求，实际状态查看 `IsConnected`。
-- 对自由协议变量使用 `FrameReceived`、`StartAsync()`、`SendAsync(text)`、`StopAsync()`。收发沿用工作台已有的独占通道，使用变量配置的起止符。
+- 对自由协议变量，主动上报用 `FrameReceived`，只需发送用 `SendAsync`，需要应答用 [RequestAsync](#自由协议请求与应答)。收发沿用工作台的独占通道和变量配置的起止符。
 - 另一工程在自己的入口类里声明同名、同类型的事件，在 `OnInitialize()` 中调用 `速度更新.Subscribe(n => Log.Info(n.ToString()))`。通过 `Extensions.Traceability.IsRunning` 查询工程状态。
 - 初始化、关闭和 `UI.AddCommand`、`UI.AddMenuItem` 的按钮处理器在扩展的 STA 界面线程执行。长任务应观察 `Stopping` 取消令牌。在 `OnShutdown` 或 `OnShutdownAsync` 中清理资源，停止后不再接受新的设备请求。
+
+### 自由协议请求与应答
+
+先连接设备，调用一次 `await channel.StartAsync()`，结束时用 `StopAsync()` 释放通道。以下是 `examples/CameraScan` 模拟相机的约定，真实指令和帧尾须按机型手册配置。示例已配置 CR LF，无需在字符串末尾再加换行。
+
+```csharp
+private async Task<string> ReadCodeAsync(uint request)
+{
+    var channel = Devices.视界相机.扫码;
+    string prefix = $"CODE,{request},";
+    return await channel.RequestAsync($"TRIGGER,{request}", 1200,
+        text => text.StartsWith(prefix, StringComparison.Ordinal) || text == $"NOREAD,{request}", Stopping);
+}
+```
+
+- 每次只发一帧，等待第一个匹配结果。没有匹配函数时取第一帧。上例忽略 ACK 和其他请求号，返回完整的 CODE 或 NOREAD 文本。无需另行订阅，原有收帧事件仍会收到每一帧，包括重复帧。
+- `RequestFrameAsync` 使用 `Func<RawFrame,bool>` 匹配，返回的 `RawFrame` 包含文本、原始十六进制字节、通道和时间。指定 `hex:true` 可按十六进制发送。匹配函数运行在有序回调线程内，应快速返回，避免同步等待其他事件。
+- 同一通道等待应答时，新的请求和普通发送都会抛出 `InvalidOperationException`。不同通道各自独立。超时覆盖发送和等待应答，抛出 `TimeoutException`。取消等待会抛出 `OperationCanceledException`，已发出的指令无法撤回。程序不会自动重发。
+- 对已发出但结果不确定的请求，下一次请求前须先确认设备已同步，再调用 `ResetRequestState()`。此方法只解除请求限制，不清空设备缓存。模拟相机回显唯一请求号，下一轮可以按编号排除迟到结果。无编号的设备应按厂商协议重新同步后再继续。
+
+完整示例见安装目录的 `examples/CameraScan/README.md`。打开同目录的「打开相机扫码示例.cmd」，启动扩展后由模拟 PLC 递增请求号。该示例只连接本机回环，相机作为产线离散设备保留独立卡片。
 
 ### 现有扩展升级
 
@@ -229,7 +250,18 @@ foreach (var item in written.Items.Where(r => !r.Success))
 
 `Subscribe` 默认通知每次有效采集和自由协议帧。传入 `changesOnly: true` 只接收值变化。重复点位只注册一次。示例在方法退出时取消订阅，需要长期监听时将返回值保存在字段中，在 `OnShutdown()` 调用 `Dispose()`。订阅沿用已有采集，不会更改轮询配置。
 
-## 产线、工站与报警
+## 运行时目录
+
+v1.0.53 起，需要按配置增减设备的工程可以在 `.csproj` 的 `PropertyGroup` 内添加 `<WorkbenchRuntimeCatalog>true</WorkbenchRuntimeCatalog>`。打开扩展开发同步文件，再生成一次。原有按名称生成的 C# 成员不适用于该模式。
+
+- `Lines.GetById(id).GetStations()` 枚举本线工站。`station.ParameterBindings` 保存参数 ID 到变量 ID 的映射。单次参数下发以 `e.Targets` 为准，空工站 ID 表示线主控。
+- `Devices.GetById(id).GetPoint<decimal>("yxd-mes-width","target")` 获取本设备的唯一目标宽度。按定义点位的模板和槽位识别，支持模板包含关系。缺失、重复或类型错误会报错。
+- Hook 的 `slotTemplate` 和 `slotKey` 一起使用。只要任一目标匹配就对整次操作调用一次，处理器应检查其余目标。前置和替代规则持久化，扩展未运行时仍拒绝匹配操作。
+- 跨回执任务可用 `Project.HoldConfiguration(说明, 产线ID, 参数ID)` 保护正在使用的绑定，在任务结束的 `finally` 中释放。保护期间请等待任务结束再保存配置或正常退出。
+
+工程师保存绑定变化后，工作台会短暂停止正在运行的动态工程，重新核验源文件、原构建输出和现场绑定，再启动同一版本。更换二进制、账号切换、调试、原本停止、未登录工程师等情况需手动检查。旧的现场授权不会转移到新的绑定。日常增减设备不需改源码或编译。参见 [多产线调宽](../examples/YxdWidthControl/README.md)。
+
+## 产线、工站与报警（默认静态目录）
 
 在现场工程配置产线后，输入 `Lines.`，从中文提示中选取产线，再选择 `Stations` 或 `Parameters`。同名成员自动加序号。也可用 `Lines.GetAll()`、`Lines.GetById(id)`、`line.GetStations()`、`line.GetParameters()` 遍历目录。调整产线、工站的控制绑定、状态映射、参数或报警规则后，使用这份共享目录的运行工程会停止，需重新检查、在 VS 生成并按需授权。只改看板指标不影响扩展。下面各段按需单独使用，控制命令会写入实际设备。
 
@@ -304,7 +336,7 @@ public override void OnInitialize()
 
 - 先执行工作台原有权限、确认和报警检查。桌面、Web 和扩展发起同一类操作时走同一入口。每个阶段按 `priority` 从小到大执行，同优先级按工程 ID 和注册顺序执行。各注册方法返回 `IDisposable`，可在运行中注销。
 - `Before` 可用 `e.Cancel("原因")` 拒绝操作，或修改 `e.Value`。仅参数和直接写变量允许改值，提交前重新验证点位、输入格式和操作有效性。运行中的产线如果改值需要重新核对。可使用 `e.Targets`、`e.Source`、`e.LineId`、`e.StationId`、`e.ParameterId`、`e.DeviceId`、`e.VariableId` 区分目标和来源。
-- `Replace` 返回 `e.Ok(数据)` 或 `e.Fail("原因")` 接管操作。需要继续时只调用一次 `await e.NextAsync()`，由下一层或原方法执行。内置操作一旦转交，以实际执行结果为准。直接接管会标记 `Replaced`，不会伪造 PLC 回执。不要在同一操作内重新调用同一目标。
+- `Replace` 返回 `e.Ok(数据)` 或 `e.Fail("原因")` 接管操作。需要继续时只调用一次 `await e.NextAsync()`，由下一层或原方法执行。转交后保留真实写入回执。参数已写入但后续处理失败时，`LineResult.PostError` 提供原因，`Succeeded` 为假。直接接管会标记 `Replaced`，不会伪造 PLC 回执。不要在同一操作内重新调用同一目标。
 - `After` 读取 `e.Result` 的 `Success`、`Error`、`Cancelled`、`Replaced`、`Items`。也会收到前置取消和部分失败的结果。回执代表首次下发，设备到位需另行读取。后置异常会提示并记日志，不能撤销已完成的写入。整线拆分、保持补发和脉冲回零不重复触发变量钩子。
 - 每个处理器默认有 10 秒执行时间，等候 `NextAsync` 的时间由下一层负责。异步等待请传入 `e.Cancellation`。同一动作同一目标正在执行时会拒绝重复请求。离开回调后不应从该回调继续下发指令。
 - 工程师正常启动工程后，前置和替代规则保存在现场工程的 `operationHooks`。相应工程未运行、无权操作、检查异常或超时都会拒绝受保护的操作。调试或操作员启动无法清除已保存的检查。需要移除规则时，工程师可注销注册，或移除注册代码，在 VS 生成并正常重启该工程。独立 `--serve` 不加载桌面扩展，已绑定检查的操作同样会被拦截。只注册 `After` 用于观察，工程停止后不再收到通知。

@@ -47,6 +47,23 @@ public static class Project
     public static string Name { get; internal set; } = "";
     /// <summary>当前扩展工程的目录路径。</summary>
     public static string Directory { get; internal set; } = "";
+    /// <summary>保护跨回调的现场任务，在释放前禁止更改绑定和正常退出。任务结束时必须释放。</summary>
+    public static IDisposable HoldConfiguration(string description, string lineId="", string parameterId="")
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(description);
+        var id=Guid.NewGuid().ToString("N");
+        Session.Send(new {op="holdConfiguration",id,description,lineId,parameterId});
+        return new Hold(id);
+    }
+    private sealed class Hold(string id) : IDisposable
+    {
+        private int disposed;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed,1)==0)
+                Session.Send(new {op="releaseConfiguration",id});
+        }
+    }
 }
 
 /// <summary>将消息写入工作台工程日志。</summary>

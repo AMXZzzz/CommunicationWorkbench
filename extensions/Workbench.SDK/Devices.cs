@@ -17,10 +17,23 @@ public class Device
     public string Protocol { get; }
     /// <summary>设备的连接地址。</summary>
     public string Endpoint { get; }
+    /// <summary>设备的站号，区分共用同一通信端点的不同站。</summary>
+    public string StationNumber { get; }
     /// <summary>设备当前是否在线。</summary>
     public bool IsConnected => DeviceCatalog.GetById(Id).connected;
     /// <summary>此设备配置的全部变量，包括自由协议通道。</summary>
     public IReadOnlyList<Variable> Variables => DeviceCatalog.GetById(Id).points;
+    /// <summary>按定义点位的模板 ID 和模板内稳定标识查找本机唯一变量。包含或继承模板仍按原定义查找。</summary>
+    public Variable<T> GetPoint<T>(string templateId, string slot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(templateId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(slot);
+        var matches=Variables.Where(p=>p.SlotTemplate==templateId && p.SlotKey==slot).Take(2).ToArray();
+        if (matches.Length!=1 || matches[0] is not Variable<T> point)
+            throw new InvalidOperationException($"{Name} · {templateId}/{slot} " +
+                (matches.Length==0?"缺少模板点位":matches.Length>1?"模板点位重复":"模板点位类型不匹配"));
+        return point;
+    }
     /// <summary>当前连接异常的工作台诊断信息。连接正常时为空。</summary>
     public string LastError => DeviceCatalog.GetById(Id).lastError;
     private volatile string lastError="";
@@ -31,6 +44,7 @@ public class Device
     {
         Id = data.Text("id"); Name = data.Text("name"); Protocol = data.Text("protocol");
         Endpoint = data.Text("endpoint"); connected = data.GetProperty("online").GetBoolean();
+        StationNumber=data.TryGetProperty("station",out var station)?station.ToString():"1";
         points = data.GetProperty("points").EnumerateArray().Select(p => Variable.Create(Id, p)).ToArray();
     }
     /// <summary>按设备标识创建已配置设备的访问入口。</summary>
@@ -38,12 +52,17 @@ public class Device
     {
         var source = DeviceCatalog.GetById(id);
         Id = id; Name = source.Name; Protocol = source.Protocol; Endpoint = source.Endpoint; points = source.points;
+        StationNumber=source.StationNumber;
     }
     internal void SetOnline(bool value,string reason)
     {
         lastError=reason;
         connected=value;
-        if(!value) foreach(var point in points) point.Invalidate();
+        if(!value) foreach(var point in points)
+        {
+            point.Invalidate();
+            if (point is RawChannel channel) channel.Disconnected(reason);
+        }
     }
     /// <summary>向工作台请求连接设备。通过 IsConnected 确认在线状态。</summary>
     public Task<CommunicationResult> ConnectAsync() => Session.Request(new { op="connect", id=Id });
@@ -111,6 +130,12 @@ public abstract class Variable
     public string Unit { get; }
     /// <summary>变量的访问方式，例如 RO、WO、RW 或 RAW。</summary>
     public string Access { get; }
+    /// <summary>套用到设备的模板 ID。</summary>
+    public string TemplateId { get; }
+    /// <summary>定义此点位的模板 ID，含被其他模板包含的点位。</summary>
+    public string SlotTemplate { get; }="";
+    /// <summary>模板定义中的稳定点位标识，不依赖地址、名称或新建变量的随机 ID。</summary>
+    public string SlotKey { get; }="";
     /// <summary>读取缓存值。首次使用按需同步工作台缓存，不发起设备通信。离线或没有有效读数时返回 null。</summary>
     public object? Value
     {
@@ -147,10 +172,16 @@ public abstract class Variable
         lock (gate)
         {
             field=(THandler?)(add ? Delegate.Combine(field,handler) : Delegate.Remove(field,handler));
-            if (Global || pinned || observed==HasHandlers || Session.Stop.IsCancellationRequested) return;
-            observed=HasHandlers;
-            Session.Send(new {op="watch",key=Id,enabled=observed});
+            SyncWatch();
         }
+    }
+    private protected void RefreshWatch() { lock (gate) SyncWatch(); }
+    private void SyncWatch()
+    {
+        var enabled=HasHandlers;
+        if (Global || pinned || observed==enabled || Session.Stop.IsCancellationRequested) return;
+        Session.Send(new {op="watch",key=Id,enabled});
+        observed=enabled;
     }
     /// <summary>当前是否有有效缓存值。读取 Value 前可先检查此属性。</summary>
     public bool HasValue => Value != null;
@@ -170,6 +201,17 @@ public abstract class Variable
         Id=item.Text("key"); DeviceId=device; Name=item.Text("name"); Address=item.Text("address");
         DataType=item.Text("kind"); Unit=item.Text("unit"); Access=item.Text("access");
         Decimals=item.GetProperty("decimals").GetInt32();
+        TemplateId=item.TryGetProperty("templateId",out var template)?template.GetString()??"":"";
+        var slot=item.TryGetProperty("slotId",out var part)?part.GetString()??"":"";
+        if (slot.Length!=0)
+        {
+            try
+            {
+                var pair=JsonSerializer.Deserialize<string[]>(slot);
+                if (pair is [{Length:>0} owner,{Length:>0} key]) { SlotTemplate=owner; SlotKey=key; }
+            }
+            catch (JsonException) { /* Legacy free-form IDs cannot match a template point. */ }
+        }
     }
     /// <summary>向设备请求读取普通变量。自由协议通道请订阅 FrameReceived。</summary>
     public async Task<object> ReadAsync() => Parse((await ReadWithResultAsync().ConfigureAwait(false)).Value);
@@ -254,8 +296,8 @@ public class Variable<T> : Variable
     }
 }
 
-/// <summary>自由协议收发通道。先订阅 FrameReceived，再调用 StartAsync 打开通道。</summary>
-public sealed class RawChannel : Variable<string>
+/// <summary>自由协议收发通道。支持主动上报事件，也可在打开后按请求等待匹配的回复帧。</summary>
+public sealed partial class RawChannel : Variable<string>
 {
     internal RawChannel(string id, JsonElement item) : base(id,item) { }
     /// <summary>每帧触发一次，参数为完整报文文本。连续相同报文也会触发。工程停止时自动解除订阅并释放通道。</summary>
@@ -265,21 +307,26 @@ public sealed class RawChannel : Variable<string>
         remove => Change(ref frameReceived,value,false);
     }
     private Action<string>? frameReceived;
-    private protected override bool HasHandlers => frameReceived!=null || base.HasHandlers;
+    private protected override bool HasHandlers => pending!=null || frameReceived!=null || base.HasHandlers;
     internal void Frame(string text) => frameReceived?.Invoke(text);
     internal override void ClearHandlers()
     {
         base.ClearHandlers();
         frameReceived = null;
     }
-    /// <summary>打开自由协议通道并开始接收报文。请先连接设备并订阅 FrameReceived。</summary>
+    /// <summary>打开自由协议通道。先连接设备，若需主动上报则先订阅 FrameReceived。</summary>
     public Task<CommunicationResult> StartAsync() => Session.Request(new { op="rawStart", key=Id });
     /// <summary>停止收发并释放当前工程占用的自由协议通道。</summary>
-    public Task<CommunicationResult> StopAsync() => Session.Request(new { op="rawStop", key=Id });
+    public async Task<CommunicationResult> StopAsync()
+    {
+        var result=await Session.Request(new { op="rawStop", key=Id }).ConfigureAwait(false);
+        Disconnected("自由协议通道已关闭");
+        return result;
+    }
     /// <summary>通过已打开的通道发送报文，回执 Value 为发送字节数文本，不代表对端已处理。失败抛出 CommunicationException。</summary>
     /// <param name="text">要发送的文本或十六进制字节串。</param>
     /// <param name="hex">为 true 时按十六进制解析，例如 02 41 03。默认发送文本。</param>
-    public Task<CommunicationResult> SendAsync(string text, bool hex=false) => Session.Request(new { op="rawSend", key=Id, text, hex });
+    public Task<CommunicationResult> SendAsync(string text, bool hex=false) => TransmitAsync(text, hex, null);
 }
 
 internal static class JsonFields

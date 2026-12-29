@@ -187,9 +187,10 @@ const updateMesOutcome = (() => {
     }
     signature=next;
     const {total,success,complete=total,cancelled,replaced}=outcome;
-    const failed=complete>success, pending=complete<total;
+    const failed=!!outcome.postError || complete>success, pending=outcome.checking || complete<total;
     const tone=cancelled?"cancelled":failed?"failed":pending?"pending":"success";
     const count=cancelled?"已取消":replaced?(failed?"扩展执行失败":"扩展已执行"):
+      outcome.postError?"后续操作失败":outcome.checking?"扩展核对中":
       pending?"下发中 "+complete+" / "+total:failed?(success?"部分失败 "+success+" / "+total:"下发失败"):
       "已确认 "+success+" / "+total;
     const caption=outcome.caption||outcome.title;

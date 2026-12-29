@@ -6,6 +6,7 @@ MesAlarmDialog 2.0 MesAlarmDialog.qml
 MesCommandButton 2.0 MesCommandButton.qml
 MesLineControls 2.0 MesLineControls.qml
 MesOutcomeBar 2.0 MesOutcomeBar.qml
+MesRawReading 2.0 MesRawReading.qml
 MesSoloSection 2.0 MesSoloSection.qml
 MesStationFlow 2.0 MesStationFlow.qml
 MesStatusBadge 2.0 MesStatusBadge.qml

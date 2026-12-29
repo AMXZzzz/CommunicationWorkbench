@@ -410,7 +410,9 @@ QVariantList VariableTableModel::refreshAges(double nowMs, const QStringList &on
             if (delta >= 3600000) age = QString::number(delta / 3600000) + QLatin1Char('h');
             else if (delta >= 60000) age = QString::number(delta / 60000) + QLatin1Char('m');
             else age = QString::number(delta / 1000.0, 'f', 1) + QLatin1Char('s');
-            stale = delta > (e.poll ? std::max<qint64>(10000, qint64(e.period) * 3) : 10000);
+            // A raw channel is event-driven. Disconnection still sets awaitingRead above.
+            stale = e.kind != QStringLiteral("自由协议")
+                && delta > (e.poll ? std::max<qint64>(10000, qint64(e.period) * 3) : 10000);
         }
         if (e.age == age && e.stale == stale) continue;
         e.age = age;

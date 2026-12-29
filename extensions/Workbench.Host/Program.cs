@@ -152,7 +152,7 @@ internal static partial class Program
             Task init;
             using (new Session.Timing(nameof(Extension.OnInitializeAsync))) init=extension.OnInitializeAsync();
             await init;
-            if (stopping==0) Send(new {op="started"});
+            if (stopping==0) Send(new {op="started",runtimeCatalog=type.Assembly.IsDefined(typeof(RuntimeCatalogAttribute),false)});
         }
         catch (Exception e)
         {
@@ -186,6 +186,7 @@ internal static partial class Program
             Project.Name=input.Text("id");
             Project.Directory=input.Text("directory");
             DeviceCatalog.Load(input.GetProperty("devices"));
+            if (input.TryGetProperty("lines",out var lines)) LineCatalog.Load(lines);
             Session.Running=input.GetProperty("running").Deserialize<string[]>()!;
             dispatcher=Dispatcher.CurrentDispatcher;
             new Thread(Receive) { IsBackground=true, Name="Workbench IPC" }.Start();

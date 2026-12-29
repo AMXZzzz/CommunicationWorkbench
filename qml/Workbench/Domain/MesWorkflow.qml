@@ -34,7 +34,12 @@ QtObject {
     readonly property StationCommands commands: StationCommands {}
     property bool loaded: false
     property bool historyDirty: false
-    property int pendingGroups: 0
+    property var pendingLines: []
+    property var parameterTasks: []
+    readonly property int pendingGroups: pendingLines.length
+    function parameterBusy(lineId,paramId){
+        return pendingLines.includes(lineId) || parameterTasks.some(t=>t.line===lineId && t.param===paramId)
+    }
     property string historyError: ""
     property double historyRetryAt:0
     readonly property var labels: ({start:"启动",stop:"停止",reset:"复位"})
@@ -46,7 +51,8 @@ QtObject {
     onLinesChanged:observer.restart()
     onActiveWorkspaceChanged:{if(!activeWorkspace)resetSession();else observer.restart()}
 
-    function snapshot(){return {activeAlarms:activeAlarms,history:history,holds:holds,downtime:downtime,lastOutcome:lastOutcome,pendingGroups:pendingGroups}}
+    function snapshot(){return {activeAlarms:activeAlarms,history:history,holds:holds,downtime:downtime,lastOutcome:lastOutcome,
+        pendingGroups:pendingGroups,pendingLines:pendingLines,parameterTasks:parameterTasks.map(t=>({line:t.line,param:t.param}))}}
     function saveHistory(){
         if(!historyDirty || !historyStore)return
         const error=historyStore.saveAlarmHistory(history)
@@ -57,7 +63,7 @@ QtObject {
     function resetSession(){
         for(const id of new Set(activeAlarms.map(a=>a.extension).filter(Boolean)))clearExtensionAlarms(id,"现场工程关闭")
         saveHistory();generation++;initialConnections=[];commands.clear()
-        holds=[];downtime={};activeAlarms=[];history=[];lastOutcome={};pendingGroups=0;loaded=false;historyDirty=false;historyError=""
+        holds=[];downtime={};activeAlarms=[];history=[];lastOutcome={};pendingLines=[];parameterTasks=[];loaded=false;historyDirty=false;historyError=""
     }
     function lineBy(id){return lines.find(l=>l.id===id)}
     function stationBy(line,id){return line?.stations?.find(s=>s.id===id)}
@@ -306,7 +312,21 @@ QtObject {
             if(error)reply(hooks.failure(error,true))
         }
         return hooks.dispatch(ctx,original,result=>{
-            if(actual){onComplete?.(actual.group,actual.items);return}
+            if(actual){
+                const g=actual.group
+                if(param){
+                    if(!result.Success && g.total===g.success){
+                        g.postError="写入已确认，后续操作失败 · "+result.Error
+                        g.details.push(g.postError)
+                        notify(line.name+" · "+g.postError,"ERR",g.serial)
+                    }
+                    if(g.serial===lastOutcome.serial)lastOutcome=Object.assign({},lastOutcome,{
+                        checking:false,postError:g.postError||"",firstError:g.postError||lastOutcome.firstError,
+                        details:g.details.slice()})
+                }
+                onComplete?.(g,actual.items)
+                return
+            }
             const text=result.Success?"由扩展执行完成":result.Error||"操作被拒绝"
             const group={serial:++sequence,title:ctx.Name+" · "+action,total:1,complete:1,
                 success:result.Success?1:0,details:[text],replaced:!!result.Replaced,cancelled:!!result.Cancelled}
@@ -361,14 +381,16 @@ QtObject {
         for(const t of list){t.actor=actor;t.request=request;t.authorized=permit?.valid}
         const title=p.name+" = "+value
         runGroup(list.filter(t=>t.key),title,++sequence,onComplete,
-                 title+(p.unit?" "+p.unit:"")+" · "+lineBy(lineId).name)
+                 title+(p.unit?" "+p.unit:"")+" · "+lineBy(lineId).name,!!permit)
         return ""
     }
-    function runGroup(list,title,serial,onComplete,caption){
+    function runGroup(list,title,serial,onComplete,caption,forwarded=false){
         const group={request:list[0]?.request||"",serial:serial,title:title,total:list.length,complete:0,success:0,details:[],generation:generation}
         let firstError=""
-        const outcomeSnapshot=()=>Object.assign({},group,{caption,firstError,details:group.details.slice()})
-        pendingGroups++
+        const outcomeSnapshot=()=>Object.assign({},group,{caption,firstError,details:group.details.slice(),
+            checking:forwarded && group.complete===group.total && group.success===group.total})
+        const lineId=list[0].lineId
+        pendingLines=pendingLines.concat([lineId])
         lastOutcome=outcomeSnapshot()
         if(list.length)trace(list[0].actor,group.request,title+" · 受理 "+list.length+" 项",false)
         const items=[]
@@ -389,7 +411,9 @@ QtObject {
                 if(error && !firstError)firstError=detail
                 if(group.serial===lastOutcome.serial)lastOutcome=outcomeSnapshot()
                 if(group.complete===group.total){
-                    pendingGroups--
+                    const pending=pendingLines.slice()
+                    pending.splice(pending.indexOf(lineId),1)
+                    pendingLines=pending
                     notify(title+" · "+group.success+"/"+group.total+" 已确认，"+group.details.join("；"),group.success===group.total?"INF":"WRN",group.serial)
                     if(onComplete)onComplete(group,items)
                 }

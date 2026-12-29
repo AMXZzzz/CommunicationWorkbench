@@ -196,16 +196,63 @@ async function api(path, body, resume=true, etag="") {
   if (!body && nextTag) reply.__etag = nextTag;
   return reply;
 }
-function renderTraffic(line,id) {
-  const s=state.diagnostics?.[id];
-  line.dataset.linkStats=id;
-  line.className="link-stats"+(s?.errors || s?.degraded || s?.pulseWarning?" stop":"");
-  const rtt=s?.p50>=0?s.p50.toFixed(1)+" / "+s.p95.toFixed(1)+" ms":"—";
-  const saved=s?.mergeRate===undefined?"—":s.mergeRate.toFixed(0)+"%";
-  const stats=s?.frames?["RTT P50 / P95  "+rtt+" · 超时 "+s.timeoutRate.toFixed(1)+"%",
-    s.fps.toFixed(1)+" 帧/s · "+s.rps.toFixed(1)+" 寄存器/s · 失败 "+s.errors+"/"+s.frames,
-    "合并节省 "+saved+" · 排队均值 / 最长 "+(s.queueMs||0).toFixed(1)+" / "+(s.maxQueueMs||0)+" ms"]:["通讯诊断 · 暂无采样"];
-  line.textContent=[...stats,s?.pulseWarning,s?.degraded].filter(Boolean).join("\n");
+function linkValue(value,decimals=0,suffix=""){
+  return Number.isFinite(value) && value>=0 ? value.toFixed(decimals)+suffix : "—";
+}
+function renderTrafficDetail(body){
+  const id=body.dataset.linkDetail,device=state.config.devices.find(d=>d.id===id);
+  const link=state.diagnostics?.[id], live=state.devices.find(d=>d.id===id);
+  body.replaceChildren();
+  if(!device){body.append(node("p","设备已移除"));return}
+  if(link?.pulseWarning)body.append(node("p",link.pulseWarning,"alarm"));
+  if(!live?.online && live?.error)body.append(node("p",live.error,"alarm"));
+  if(link?.degraded)body.append(node("p",link.degraded,"stop"));
+  if(!link?.frames){body.append(node("p","暂无采样","muted"));return}
+  const rows=node("dl");
+  for(const [key,value] of [
+    ["RTT P50",linkValue(link.p50,1," ms")],["RTT P95",linkValue(link.p95,1," ms")],
+    ["平均排队",linkValue(link.queueMs,1," ms")],["最长排队",linkValue(link.maxQueueMs,0," ms")],
+    ["帧率",linkValue(link.fps,1," 帧/s")],["寄存器吞吐",linkValue(link.rps,1," 寄存器/s")],
+    ["合并节省",linkValue(link.mergeRate,0,"%")],["超时率",linkValue(link.timeoutRate,1,"%")],
+    ["失败 / 总帧",linkValue(link.errors)+" / "+linkValue(link.frames,0," 帧")]
+  ])rows.append(node("dt",key),node("dd",value,"mono"));
+  body.append(rows);
+}
+function trafficSummary(device,live){
+  const line=button("",()=>{
+    const body=node("div",null,"link-detail");
+    body.dataset.linkDetail=device.id;
+    renderTrafficDetail(body);
+    dialog("通讯诊断 · "+device.name,[body],null);
+  });
+  line.className="link-stats";
+  line.dataset.linkStats=device.id;
+  line.dataset.error=live.online?"":live.error||"";
+  line.setAttribute("aria-haspopup","dialog");
+  const heading=node("span",null,"link-title");
+  heading.append(node("span"),"详情",icon("next"));
+  line.append(heading);
+  for(const label of ["RTT P95","超时率","失败帧"]){
+    const cell=node("span",label,"link-metric");
+    cell.append(node("strong"));
+    line.append(cell);
+  }
+  renderTraffic(line);
+  return line;
+}
+function renderTraffic(line){
+  const link=state.diagnostics?.[line.dataset.linkStats], s=link?.frames?link:null;
+  const warning=link?.pulseWarning || line.dataset.error || link?.degraded;
+  const title=line.querySelector(".link-title span");
+  title.textContent=warning || (s?"通讯诊断":"通讯诊断 · 暂无采样");
+  title.className=warning?(link?.pulseWarning || line.dataset.error?"alarm":"stop"):"muted";
+  line.title=warning || "查看通讯诊断";
+  const [rtt,timeouts,failed]=line.querySelectorAll("strong");
+  rtt.textContent=linkValue(s?.p95,1," ms");
+  timeouts.textContent=linkValue(s?.timeoutRate,1,"%");
+  failed.textContent=linkValue(s?.errors);
+  timeouts.classList.toggle("stop",s?.timeoutRate>0);
+  failed.classList.toggle("stop",s?.errors>0);
 }
 function intervalText(key) {
   const p=state.cadence;
@@ -280,6 +327,8 @@ async function readSnapshot(force) {
       delete next.readingPatch;
     }
     state = next.partial ? { ...state, ...next } : next;
+    const linkDetail=D.open && D.querySelector("[data-link-detail]");
+    if(linkDetail && (next.diagnostics || next.devices || next.config))renderTrafficDetail(linkDetail);
     // Retire only our own acceptance notice once the final receipt is available.
     if(noticeTicket && state.receipts?.some(r=>r.ticket===noticeTicket && r.status!=="等待应答"))say("");
     const waiting=mesParamSends.size;
@@ -329,7 +378,7 @@ function refreshLivePage(previous) {
   if(!same(previous.devices,state.devices))return false;
   if(page==="devices"){
     if(previous.diagnostics!==state.diagnostics)
-      for(const line of document.querySelectorAll("[data-link-stats]")) renderTraffic(line,line.dataset.linkStats);
+      for(const line of document.querySelectorAll("[data-link-stats]")) renderTraffic(line);
     return true;
   }
   if(page==="settings")return previous.access && same(previous.access,state.access);
@@ -337,7 +386,7 @@ function refreshLivePage(previous) {
     const mes=state.mes, prior=previous.mes;
     // Commands and alarms always follow the live snapshot, even with readings frozen.
     if(!mes || !prior || el("alarms").open ||
-       !["activeAlarms","history","holds","pendingGroups","lines"].every(k=>same(prior[k],mes[k])))return false;
+       !["activeAlarms","history","holds","pendingGroups","pendingLines","parameterTasks","lines"].every(k=>same(prior[k],mes[k])))return false;
     if(prior.lastOutcome!==mes.lastOutcome)updateMesOutcome(mes.lastOutcome);
     if(!frozenMes){
       if(!["stations","solos","running","offline","live","period"].every(k=>prior.overview?.[k]===mes.overview?.[k]))return false;
@@ -868,11 +917,7 @@ function devicePage() {
       else detail("站号",d.station??"—");
       detail("字节序",d.order||"—");
     }
-    const msg=node("small",live.online?"":live.error||"",tone);
-    msg.title=msg.textContent;
-    const stats=node("div");
-    renderTraffic(stats,d.id);
-    card.append(heading,facts,stats);
+    card.append(heading,facts,trafficSummary(d,live));
     const buttons=actions(
   operateButton(live.status==="重连中"?"停止重连":live.status==="连接中"?"取消连接":open ? "断开" : "连接", () =>
     confirmAction(
@@ -892,7 +937,7 @@ function devicePage() {
   }),
 );
     if(!open)buttons.firstChild.classList.add("primary");
-    card.append(msg,buttons);
+    card.append(buttons);
     grid.append(card);
   }
   if(!filtered.length&&state.config.devices.length)panel.append(actions(node("p","没有匹配的设备","muted"),
@@ -1287,6 +1332,63 @@ function monitorValue(key,owner,tag,row,metric,diagnostic=""){
   }));
   return field;
 }
+// The channel already owns the connection. This read-only card only consumes MES snapshots.
+function soloChannel(deviceName,point){
+  if(!point)return node("div","未配置自由协议通道","solo-empty");
+  const card=node("div",null,"solo-channel");
+  const name=node("span",point.name,"channel-name"),caption=node("span"),stamp=node("time");
+  name.title=point.name;
+  const heading=node("div",null,"channel-heading");
+  heading.append(name,caption,stamp);
+  const preview=node("span"),mode=node("span"),size=node("span");
+  const footer=node("div",null,"channel-meta");
+  footer.append(mode,size);
+  let current,history;
+  const show=styledButton("",()=>{
+    // Snapshot the selected packet so new frames cannot replace text being read or copied.
+    const packet=node("div",null,"packet-detail");
+    packet.append(node("strong",deviceName+" · "+point.name),
+      node("div",[stamp.textContent,mode.textContent,size.textContent].join(" · "),"muted"),
+      node("pre",current.value || "空报文"));
+    dialog(history?"历史报文":"完整报文",[packet],null);
+  },"channel-preview");
+  show.setAttribute("aria-label","查看完整报文 · "+point.name);
+  show.setAttribute("aria-haspopup","dialog");
+  show.append(preview,icon("next"));
+  card.append(heading,show,footer);
+  mesCells.push({key:point.key,owner:point.deviceId,paintFrame(r,online){
+    const received=r?.observedAt>0;
+    const past=received && (!online || !!r.stale);
+    if(history===past && current===r)return;
+    current=r;
+    history=past;
+    card.classList.toggle("is-history",past);
+    caption.textContent=past?"上次接收":"最近接收";
+    const at=received?new Date(r.observedAt):null;
+    stamp.textContent=at?(r.updated || at.toTimeString().slice(0,8))+"."+String(at.getMilliseconds()).padStart(3,"0"):"—";
+    const hex=received ? r.rawHex??point.rxHex : point.rxHex;
+    mode.textContent=(past?"历史数据 · ":"")+(hex?"HEX":"文本");
+    size.textContent=received && r.rawBytes>=0?r.rawBytes+" B":"—";
+    show.disabled=!received;
+    preview.textContent=!received?"暂无接收数据":!r.value?"空报文":
+      r.value.slice(0,128).replace(/\r\n|[\r\n\u2028\u2029]/g,"↵").replace(/\t/g,"⇥");
+  }});
+  return card;
+}
+function soloMetrics(deviceId,metrics,variables){
+  const grid=node("div",null,"solo-metrics");
+  for(const m of metrics){
+    const point=variables.find(v=>v.key===m.variableKey && v.deviceId===deviceId);
+    const row=point && point.access!=="WO" ? button("",()=>inspectPoint(deviceId,point.key)) : node("div");
+    const unit=m.unit??point?.unit;
+    const reading=node("span",null,"solo-reading");
+    reading.append(monitorValue(m.variableKey,deviceId,"strong",row,m));
+    if(unit)reading.append(node("small",unit));
+    row.append(node("span",m.label||point?.name||"变量已失效"),reading);
+    grid.append(row);
+  }
+  return grid;
+}
 function paintMesReadings(snap){
   const points=new Map(snap.config.variables.map(v=>[v.key,v]));
   const online=new Set(snap.devices.filter(d=>d.online).map(d=>d.id));
@@ -1294,6 +1396,10 @@ function paintMesReadings(snap){
   for(const cell of mesCells){
     const {key,owner,field,row}=cell;
     const point=points.get(key),r=readings.get(key);
+    if(cell.paintFrame){
+      cell.paintFrame(point?.deviceId===owner && point.access==="RAW"?r:null,online.has(owner));
+      continue;
+    }
     const status=!point||point.deviceId!==owner||point.access==="WO"?"点位不可用":!online.has(owner)?"离线":
       r?.error?"读取失败":r?.stale?"读数陈旧":!r?.lastReadAt?"等待读取":"";
     const value=status?"—":String(r.lastReadValue??"—");
@@ -1451,7 +1557,10 @@ function lineParameterRow(line, param) {
   send.className = "primary";
   send.title="整线下发 · "+param.name;
   function syncButton() {
-    send.disabled = !canOperate() || !input.value.trim() || mesParamSends.has(key) || !!state.mes?.pendingGroups;
+    const working = state.mes?.pendingLines?.includes(line.id) ||
+      state.mes?.parameterTasks?.some(t=>t.line===line.id && t.param===param.id);
+    send.disabled = !canOperate() || !input.value.trim() || mesParamSends.has(key) || !!working;
+    send.textContent = working ? "执行中" : "下发";
   }
   input.oninput = () => {
     if (input.value) mesParamDrafts.set(key, input.value); else mesParamDrafts.delete(key);
@@ -1659,7 +1768,7 @@ function mesPage() {
     if(open)
     for (const s of line.solos || []) {
       const c = node("div", null, "card");
-      const device=state.config.devices.find(d=>d.id===s.deviceId);
+      const device=snap.config.devices.find(d=>d.id===s.deviceId);
       const head=node("div",null,"solo-title");
       const name=node("h3",s.name||device?.name||"未绑定设备");
       name.title=name.textContent;
@@ -1671,12 +1780,10 @@ function mesPage() {
       }
       head.append(configButton("编辑",()=>soloMonitorForm(line,s)));
       c.append(head,stationConnection(device,!!s.deviceId));
-      for (const m of s.metrics || []) {
-        const v = state.config.variables.find((v) => v.key === m.variableKey && v.deviceId===s.deviceId);
-        const metric=node("div",(m.label||v?.name||"指标")+" · ");
-        metric.append(monitorValue(m.variableKey,s.deviceId,"span",metric,m)," "+(m.unit||v?.unit||""));
-        c.append(metric);
-      }
+      if(s.metrics?.length)c.append(soloMetrics(s.deviceId,s.metrics,snap.config.variables));
+      else if(["raw-tcp","raw-serial"].includes(device?.protocol))
+        c.append(soloChannel(name.textContent,snap.config.variables.find(v=>v.deviceId===s.deviceId && v.access==="RAW")));
+      else if(device)c.append(node("div","未配置监控项","solo-empty"));
       solo.append(c);
     }
     if (solo.childElementCount) {

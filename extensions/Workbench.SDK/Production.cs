@@ -12,8 +12,10 @@ public sealed record LineReceipt(string StationId,string Name,string DeviceId,st
 /// <summary>首次下发回执。Total 为目标数，Success 为成功数，Items 按目标顺序排列，Details 按完成顺序提供中文摘要。</summary>
 public sealed record LineResult(int Total,int Success,LineReceipt[] Items,string[] Details)
 {
-    /// <summary>已收到全部目标的成功回执。实际到位状态请另查现场读数。</summary>
-    public bool Succeeded => Total>0 && Total==Success;
+    /// <summary>写入确认后，扩展继续核对或发起握手时的异常。未改变实际写入计数。</summary>
+    public string PostError { get; init; } = "";
+    /// <summary>全部目标已确认且后续扩展处理未报告异常。实际到位状态请另查现场读数。</summary>
+    public bool Succeeded => Total>0 && Total==Success && string.IsNullOrEmpty(PostError);
 }
 
 /// <summary>现场状态快照。State 为 run、stop、alarm、offline 或 unknown。Holding 为当前保持的指令列表。</summary>
@@ -65,6 +67,8 @@ public abstract class ProductionLine : LineTarget
 /// <summary>单个工站，状态和控制指令限定在该工站。</summary>
 public sealed class Station : LineTarget
 {
+    /// <summary>整线参数 ID 到工站变量 ID 的映射，不含未参与的工站参数。</summary>
+    public IReadOnlyDictionary<string,string> ParameterBindings { get; internal init; } = new Dictionary<string,string>();
     /// <summary>按产线和工站标识创建访问入口。</summary>
     public Station(string lineId,string id,string name,string deviceId) : base(lineId,id,name,deviceId)
     {
@@ -78,6 +82,8 @@ public sealed record ParameterReadback(string Summary,bool Mixed,string Details)
 /// <summary>整线参数，按当前配置分发到主控和各工站。</summary>
 public sealed record LineParameter(string LineId,string Id,string Name,string Unit)
 {
+    /// <summary>线主控的参数变量 ID。未配置时为空。</summary>
+    public string MasterVariableId { get; internal init; }="";
     /// <summary>查询当前缓存回读。无有效值时显示破折号。</summary>
     public Task<ParameterReadback> ReadAsync() =>
         Workspace.Query<ParameterReadback>(new {op="parameterRead",lineId=LineId,paramId=Id});

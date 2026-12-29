@@ -19,7 +19,9 @@ QtObject {
     readonly property var callbacks:new Map()
     readonly property var builtins: ["参数下发","整线启动","整线停止","整线复位","工站启动","工站停止","工站复位","变量写入"]
     function rule(d){
-        return {project:d.project,action:d.action,lineId:d.lineId,targetId:d.targetId,phase:d.phase,priority:d.priority}
+        const item={project:d.project,action:d.action,lineId:d.lineId,targetId:d.targetId,phase:d.phase,priority:d.priority}
+        if(d.slotTemplate){item.slotTemplate=d.slotTemplate;item.slotKey=d.slotKey}
+        return item
     }
     function signatures(list){return list.map(d=>JSON.stringify(rule(d))).sort().join("\n")}
     function sync(w){
@@ -36,11 +38,24 @@ QtObject {
     }
     function matches(d,c){
         return d.action===c.Action && (!d.lineId || d.lineId===c.LineId) &&
-            (!d.targetId || d.targetId===(c.ParameterId||c.StationId||c.VariableId||""))
+            (!d.targetId || d.targetId===(c.ParameterId||c.StationId||c.VariableId||"")) && slotMatches(d,c)
+    }
+    // The same predicate applies to live registrations and persisted guards, even in --serve.
+    function slotMatches(d,c){
+        if(!d.slotTemplate)return true
+        return !!c.Targets?.some(t=>{
+            const slot=workspace.variables.rowFor(t.VariableId)?.slotId
+            if(!slot)return false
+            try {
+                const pair=JSON.parse(slot)
+                return Array.isArray(pair) && pair.length===2 && pair[0]===d.slotTemplate && pair[1]===d.slotKey
+            } catch(e) {return false}
+        })
     }
     function handlers(c){
         if(!bridge)return []
         return bridge.router.handlers(c.Action,c.LineId||"",c.ParameterId||c.StationId||c.VariableId||"")
+            .filter(d=>slotMatches(d,c))
             .map(d=>Object.assign({},d,{worker:bridge.runtime.workers.get(d.project)}))
             .filter(d=>d.worker && bridge.live(d.worker))
     }
@@ -175,13 +190,20 @@ QtObject {
                 try{original(op,reply)}catch(e){reply(failure(String(e)))}
                 return
             }
-            let forwarded=false,child=null,returned=false
+            let forwarded=false,child=null,returned=false,postError=""
+            const forwardedResult=()=>{
+                // Preserve the actual per-station receipts, but do not report a completed
+                // parameter operation if the subsequent handshake failed.
+                if(postError && child.Success && ctx.Action==="参数下发")
+                    return Object.assign({},child,{Success:false,Error:postError})
+                return child
+            }
             const next=(data,done)=>{
                 forwarded=true
                 const submit=result=>{
                     child=result
                     done(result)
-                    if(returned)reply(child)
+                    if(returned)reply(forwardedResult())
                 }
                 const error=update(data)
                 if(error)submit(failure(error,true))
@@ -196,7 +218,8 @@ QtObject {
                         return
                     }
                     if(error)workspace.showNotice("转交后 Hook 异常 · "+error,"ERR","Hook")
-                    if(child)reply(child)
+                    postError=error || (result?.Success===false ? result.Error||"扩展执行失败" : "")
+                    if(child)reply(forwardedResult())
                     return
                 }
                 if(error || typeof result?.Success!=="boolean")return reply(failure(error||"替代操作未返回结果"))

@@ -115,7 +115,7 @@ Item {
         const preview=list(), expected=JSON.stringify(preview)
         const writeParameter=confirmed=>controller.parameter(lineId,param.id,value,confirmed,group=>{
             const key=JSON.stringify([lineId,param.id])
-            if(group.success!==group.total || monitor.parameterDrafts[key]!==value)return
+            if(group.postError || group.success!==group.total || monitor.parameterDrafts[key]!==value)return
             const drafts=Object.assign({},monitor.parameterDrafts)
             delete drafts[key];monitor.parameterDrafts=drafts
         },issuer)

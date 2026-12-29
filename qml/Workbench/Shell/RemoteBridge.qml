@@ -86,11 +86,15 @@ QtObject {
             const values=rows.map((r,i)=>{
                 const prev=compatible ? old.values[i] : null
                 if(prev && prev.key!==r.key)compatible=false
+                // A second, identical frame can arrive within the same displayed second.
+                const raw=r.access==="RAW", observedAt=raw ? r.observedAt||0 : undefined
                 if(prev && compatible && prev.lastReadAt===r.lastReadAt && prev.value===(r.value??"") &&
+                    prev.observedAt===observedAt && (!raw || (prev.rawBytes===r.rawBytes && prev.rawHex===r.rawHex)) &&
                     prev.lastReadValue===r.lastReadValue && prev.error===!!r.error && prev.stale===!!r.stale &&
                     prev.age===(r.age||"") && prev.updated===(r.updated||""))return prev
                 const entry={key:r.key,value:r.value??"",lastReadValue:r.lastReadValue,lastReadAt:r.lastReadAt,
                     error:!!r.error,stale:!!r.stale,age:r.age||"",updated:r.updated||""}
+                if(raw)Object.assign(entry,{observedAt,rawBytes:r.rawBytes,rawHex:r.rawHex})
                 if(compatible)patch.push(entry)
                 return entry
             })
@@ -397,7 +401,7 @@ QtObject {
             if(!param)return denied("参数不存在")
             const receipt=beginReceipt(owner,line.name+" · "+param.name)
             error=flow.parameter(args.line,args.id,args.value,args.confirmed===true,group=>
-                receipt.finish(group.success===group.total?"":group.details.join("；")),web)
+                receipt.finish(group.postError || (group.success===group.total?"":group.details.join("；"))),web)
             if(error){receipt.finish(error);return denied(error)}
             return Object.assign(result("参数下发已受理，请核对各站回执"),{ticket:receipt.ticket})
         }

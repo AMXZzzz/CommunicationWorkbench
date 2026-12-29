@@ -1,8 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Workbench.Primitives
-import Workbench.Domain
-import Workbench.Models
 import QtQuick.Controls
 import QtQuick.Layouts
 import "../Domain/BindingCatalog.js" as Bindings
@@ -33,24 +31,29 @@ ColumnLayout {
             readonly property int columns:cardWidth>=216?2:1
             readonly property int rowHeight:36
             readonly property int visibleRows:Math.min(Math.ceil(6/columns),
-                section.solos.reduce((rows,solo)=>Math.max(rows,Math.ceil((solo.metrics||[]).length/columns)),1))
+                section.solos.reduce((rows,solo)=>Math.max(rows,
+                    Observations.rawSolo(section.monitor.catalog.byDevice[solo.deviceId],solo)
+                    ? 2 : Math.ceil((solo.metrics||[]).length/columns)),1))
             Repeater {
                 model:section.solos
                 delegate:Rectangle {
                     id:card
                     required property var modelData
                     required property int index
-                    readonly property var device:section.monitor.catalog.byDevice[modelData.deviceId]
+                    readonly property var panel:section.monitor
+                    readonly property var device:panel.catalog.byDevice[modelData.deviceId]
                     readonly property string title:modelData.name || device?.name || "未绑定设备"
                     readonly property string address:device?[device.protocol,device.endpoint,
                         device.station!=null && /^(modbus|panasonic)/.test(device.protocol)?"站 "+device.station:""].filter(Boolean).join(" · "):"设备已从设备管理中移除"
                     readonly property var metrics:modelData.metrics || []
-                    readonly property var points:metrics.map(m=>Bindings.point(section.monitor.catalog,m.variableKey,modelData.deviceId,"read"))
+                    readonly property bool raw:Observations.rawSolo(device,modelData)
+                    readonly property var points:metrics.map(m=>Bindings.point(panel.catalog,m.variableKey,modelData.deviceId,"read"))
                     readonly property var polled:points.filter(p=>p?.poll)
                     readonly property bool stale:polled.some(p=>p.error || p.stale || p.awaitingRead || !Observations.freshReading(p,section.monitor.sampleAt))
                     readonly property string periodLabel:{
                         if(!device)return "绑定失效"
                         if(!device.online)return "离线"
+                        if(raw)return "在线"
                         if(!metrics.length)return "无指标"
                         if(points.some(p=>!p))return "绑定失效"
                         if(!polled.length)return "未轮询"
@@ -87,7 +90,19 @@ ColumnLayout {
                             ToolTip.visible:addressHover.hovered && truncated;ToolTip.delay:350;ToolTip.text:text
                         }
                         Rectangle {Layout.fillWidth:true;implicitHeight:1;color:section.theme.line}
+                        Loader {
+                            active:card.raw; visible:active
+                            Layout.fillWidth:true; Layout.fillHeight:true; Layout.minimumWidth:0
+                            sourceComponent: MesRawReading {
+                                theme:section.theme; cardItem:card; cardIndex:card.index
+                                online:!!card.device?.online
+                                revision:card.panel.frozen ? 0 : card.panel.readingRevision
+                                channel:card.panel.catalog.rows.find(r=>r.access==="RAW" &&
+                                    Bindings.deviceOf(r,card.panel.catalog.devices)===card.modelData.deviceId) || null
+                            }
+                        }
                         Flickable {
+                            visible:!card.raw
                             id:view;objectName:"fieldSoloMetrics"+card.index;Layout.fillWidth:true;Layout.fillHeight:true
                             clip:true;contentWidth:width;contentHeight:grid.implicitHeight;interactive:contentHeight>height+1
                             boundsBehavior:Flickable.StopAtBounds
@@ -98,8 +113,8 @@ ColumnLayout {
                                     model:card.metrics
                                     delegate:Item {
                                         id:metric; required property var modelData
-                                        readonly property var point:Bindings.point(section.monitor.catalog,modelData.variableKey,card.modelData.deviceId,"read")
-                                        readonly property string value:section.monitor.liveValue(modelData.variableKey,card.modelData.deviceId)
+                                        readonly property var point:Bindings.point(card.panel.catalog,modelData.variableKey,card.modelData.deviceId,"read")
+                                        readonly property string value:card.panel.liveValue(modelData.variableKey,card.modelData.deviceId)
                                         readonly property string unit:modelData.unit ?? point?.unit ?? ""
                                         width:Math.max(0,(grid.width-(grid.columns-1)*grid.columnSpacing)/grid.columns);height:cards.rowHeight
                                         Column {
@@ -118,11 +133,11 @@ ColumnLayout {
                                         HoverHandler{id:metricHover;blocking:false}
                                         TapHandler {
                                             enabled:!!metric.point;cursorShape:Qt.PointingHandCursor
-                                            onTapped:section.monitor.inspectVariable(card.modelData.deviceId,metric.modelData.variableKey)
+                                            onTapped:card.panel.inspectVariable(card.modelData.deviceId,metric.modelData.variableKey)
                                         }
                                         VariableTooltip {
                                             objectName:metric.objectName+"Tip";parent:metric
-                                            theme:section.theme;frozen:!!section.monitor.frozen
+                                            theme:section.theme;frozen:!!card.panel.frozen
                                             point:metric.point;heading:keyLabel.text;readingText:valLabel.text;unitText:metric.unit
                                             visible:metric.visible && metricHover.hovered && !view.moving
                                         }

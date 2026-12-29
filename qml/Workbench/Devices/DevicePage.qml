@@ -231,6 +231,23 @@ Item {
     component Small: Label {font.pixelSize:12;color:page.theme.muted}
     component Action: VarAction {theme:page.theme}
     component Field: VarInput {theme:page.theme}
+    function metric(value, decimals, suffix) {
+        return Number.isFinite(value) && value >= 0 ? value.toFixed(decimals) + suffix : "—"
+    }
+    component LinkMetric: Column {
+        id:metricCell
+        required property string caption
+        required property string value
+        property bool warning:false
+        Layout.fillWidth:true; Layout.preferredWidth:1
+        Small { width:parent.width; height:17; text:metricCell.caption; horizontalAlignment:Text.AlignHCenter }
+        Label {
+            width:parent.width; height:19; horizontalAlignment:Text.AlignHCenter
+            font.family:page.theme.mono; font.weight:Font.DemiBold
+            text:metricCell.value; color:metricCell.warning?page.theme.amber:page.theme.ink
+        }
+    }
+    component MetricDivider: Rectangle { implicitWidth:1; implicitHeight:26; color:page.theme.line }
     TextMetrics {
         id: widestStatus
         font.family: page.theme.font
@@ -317,7 +334,7 @@ Item {
                     id:grid;width:content.width;columnSpacing:10;rowSpacing:10
                     columns:Math.max(1,Math.floor((width+columnSpacing)/(260+columnSpacing)))
                     readonly property real cardWidth:Math.min(308,Math.floor((width-(columns-1)*columnSpacing)/columns))
-                    readonly property int cardHeight: 241
+                    readonly property int cardHeight: 220
                     Repeater {
                         model:page.matching
                         delegate:Rectangle {
@@ -375,32 +392,44 @@ Item {
                                         Small {visible:!parent.raw;text:"字节序"}
                                         Small {visible:!parent.raw;text:card.record.order ?? "—";color:page.theme.ink;font.family:page.theme.mono}
                                     }
-                                    Small {
-                                        width:parent.width;height:20
-                                        text:card.stats ? "RTT P50 / P95    "+(card.stats.p50<0?"—":card.stats.p50.toFixed(1)+" / "+card.stats.p95.toFixed(1)+" ms") : "通讯诊断 · 暂无采样"
-                                        color:card.stats?page.theme.accentInk:page.theme.muted
+                                    Item { width:1; height:5 }
+                                    AbstractButton {
+                                        id:summary
+                                        objectName:"devDiagnostics"+card.modelData
+                                        width:parent.width; height:70; padding:5; hoverEnabled:true
+                                        readonly property string error:!card.record.online && card.record.lastError || ""
+                                        readonly property string warning:card.link?.pulseWarning || error || card.link?.degraded || ""
+                                        Accessible.name:card.record.name+" 通讯诊断"
+                                        Accessible.description:warning
+                                        ToolTip.visible:hovered && !!warning
+                                        ToolTip.text:warning
+                                        onClicked:{diagnostics.deviceId=card.record.id;diagnostics.open()}
+                                        background:Rectangle {
+                                            color:summary.down?page.theme.accentSoft:page.theme.recessed
+                                            radius:page.theme.buttonRadius
+                                            border.color:summary.hovered || summary.visualFocus?page.theme.accentInk:"transparent"
+                                        }
+                                        contentItem:Column {
+                                            spacing:3
+                                            RowLayout {
+                                                width:parent.width; height:20; spacing:6
+                                                Small {
+                                                    Layout.fillWidth:true; Layout.leftMargin:4; textFormat:Text.PlainText; maximumLineCount:1
+                                                    text:summary.warning || (card.stats?"通讯诊断":"通讯诊断 · 暂无采样")
+                                                    color:card.link?.pulseWarning || summary.error?page.theme.red:card.link?.degraded?page.theme.amber:page.theme.muted
+                                                }
+                                                Small { Layout.rightMargin:4; text:"详情 ›"; color:page.theme.accentInk }
+                                            }
+                                            RowLayout {
+                                                width:parent.width; spacing:0
+                                                LinkMetric { caption:"RTT P95"; value:page.metric(card.stats?.p95,1," ms") }
+                                                MetricDivider {}
+                                                LinkMetric { caption:"超时率"; value:page.metric(card.stats?.timeoutRate,1,"%"); warning:card.stats?.timeoutRate>0 }
+                                                MetricDivider {}
+                                                LinkMetric { caption:"失败帧"; value:page.metric(card.stats?.errors,0,""); warning:card.stats?.errors>0 }
+                                            }
+                                        }
                                     }
-                                    Small {
-                                        width:parent.width;height:20
-                                        text:card.stats ? card.stats.fps.toFixed(1)+" 帧/s   "+card.stats.rps.toFixed(1)+" 寄存器/s" : ""
-                                        color:page.theme.ink
-                                    }
-                                    Small {
-                                        width:parent.width;height:20
-                                        text:card.stats?"合并节省 "+(card.stats.mergeRate===undefined?"—":card.stats.mergeRate.toFixed(0)+"%")+"   排队均值 / 最长  "+(card.stats.queueMs||0).toFixed(1)+" / "+(card.stats.maxQueueMs||0)+" ms":""
-                                        color:page.theme.ink
-                                        ToolTip.visible:queueHover.hovered;ToolTip.text:text;HoverHandler{id:queueHover}
-                                    }
-                                    Small {
-                                        width:parent.width;height:20;maximumLineCount:1;textFormat:Text.PlainText
-                                        text:card.link?.pulseWarning || card.link?.degraded || ""
-                                        color:card.link?.pulseWarning?page.theme.red:page.theme.amber
-                                        ToolTip.visible:!!text && reasonHover.hovered;ToolTip.text:text;HoverHandler{id:reasonHover}
-                                    }
-                                    Small {width:parent.width;height:18;maximumLineCount:1;textFormat:Text.PlainText
-                                        text:!card.record.online && card.record.lastError ? card.record.lastError : card.stats ? "超时 "+card.stats.timeoutRate.toFixed(1)+"%   失败 "+card.stats.errors+" / "+card.stats.frames+" 帧" : ""
-                                        color:card.stats?.errors?page.theme.amber:card.statusInk
-                                        ToolTip.visible:truncated && errorHover.hovered;ToolTip.text:text;HoverHandler{id:errorHover}}
                                 }
                             }
                             RowLayout {
@@ -423,6 +452,55 @@ Item {
                     Action {objectName:"devResetFilters";visible:page.filtered;text:"清除筛选";onClicked:{page.statusFilter="all";query.clearSearch()}}
                 }
             }
+        }
+    }
+    component DiagnosticRow: RowLayout {
+        id:row
+        required property string caption
+        required property string value
+        Layout.fillWidth:true; spacing:12
+        Small { text:row.caption; Layout.fillWidth:true }
+        Label { text:row.value; font.family:page.theme.mono; font.weight:Font.DemiBold }
+    }
+    WorkbenchPopup {
+        id:diagnostics
+        objectName:"devDiagnosticsDialog"
+        property string deviceId:""
+        readonly property var device:page.devices.find(d=>d.id===deviceId)
+        readonly property var link:device?page.runtime?.diagnostics?.[deviceId]:null
+        readonly property var stats:link?.frames?link:null
+        onClosed:deviceId=""
+        theme:page.theme; parent:Overlay.overlay; anchors.centerIn:parent
+        width:Math.min(380,parent?parent.width-32:380)
+        height:Math.min(diagnosticForm.implicitHeight+32,parent?parent.height-16:500)
+        modal:true; focus:true; padding:16
+        background:Rectangle { radius:8; color:page.theme.surface; border.color:page.theme.borderStrong }
+        contentItem:ColumnLayout {
+            id:diagnosticForm
+            spacing:12
+            Label { Layout.fillWidth:true; textFormat:Text.PlainText; text:"通讯诊断 · "+(diagnostics.device?.name||"设备已移除"); font.pixelSize:16; font.weight:Font.DemiBold }
+            FormViewport {
+                Layout.fillWidth:true; Layout.fillHeight:true; Layout.minimumHeight:0; spacing:9
+                Label { Layout.fillWidth:true; visible:!!text; text:diagnostics.link?.pulseWarning||""; textFormat:Text.PlainText; wrapMode:Text.Wrap; color:page.theme.red }
+                Label { Layout.fillWidth:true; visible:!!text; text:!diagnostics.device?.online && diagnostics.device?.lastError || ""; textFormat:Text.PlainText; wrapMode:Text.Wrap; color:page.theme.red }
+                Label { Layout.fillWidth:true; visible:!!text; text:diagnostics.link?.degraded||""; textFormat:Text.PlainText; wrapMode:Text.Wrap; color:page.theme.amber }
+                Small { visible:!diagnostics.stats; text:"暂无采样" }
+                ColumnLayout {
+                    visible:!!diagnostics.stats; Layout.fillWidth:true; spacing:9
+                    DiagnosticRow { caption:"RTT P50"; value:page.metric(diagnostics.stats?.p50,1," ms") }
+                    DiagnosticRow { caption:"RTT P95"; value:page.metric(diagnostics.stats?.p95,1," ms") }
+                    DiagnosticRow { caption:"平均排队"; value:page.metric(diagnostics.stats?.queueMs,1," ms") }
+                    DiagnosticRow { caption:"最长排队"; value:page.metric(diagnostics.stats?.maxQueueMs,0," ms") }
+                    Rectangle { Layout.fillWidth:true; implicitHeight:1; color:page.theme.line }
+                    DiagnosticRow { caption:"帧率"; value:page.metric(diagnostics.stats?.fps,1," 帧/s") }
+                    DiagnosticRow { caption:"寄存器吞吐"; value:page.metric(diagnostics.stats?.rps,1," 寄存器/s") }
+                    DiagnosticRow { caption:"合并节省"; value:page.metric(diagnostics.stats?.mergeRate,0,"%") }
+                    Rectangle { Layout.fillWidth:true; implicitHeight:1; color:page.theme.line }
+                    DiagnosticRow { caption:"超时率"; value:page.metric(diagnostics.stats?.timeoutRate,1,"%") }
+                    DiagnosticRow { caption:"失败 / 总帧"; value:page.metric(diagnostics.stats?.errors,0,"")+" / "+page.metric(diagnostics.stats?.frames,0," 帧") }
+                }
+            }
+            Action { Layout.alignment:Qt.AlignRight; text:"关闭"; onClicked:diagnostics.close() }
         }
     }
     WorkbenchPopup {

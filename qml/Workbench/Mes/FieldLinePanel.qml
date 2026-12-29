@@ -148,10 +148,12 @@ ColumnLayout {
                             onActivated:index=>param.setDraft(["","0","1"][index])
                         }
                         ShellButton {
-                            objectName:"fieldSendParam_"+param.suffix;theme:monitor.theme;text:"下发"
+                            objectName:"fieldSendParam_"+param.suffix;theme:monitor.theme
+                            readonly property bool working:controller.parameterBusy(panel.line.id,param.modelData.id)
+                            text:working?"执行中":"下发"
                             Layout.minimumWidth:56
                             Accessible.name:param.modelData.name+"整线下发";primary:true
-                            enabled:monitor.canOperate && !controller.pendingGroups && (param.isBool?["0","1"].includes(param.draft):param.draft.trim()!=="")
+                            enabled:monitor.canOperate && !working && (param.isBool?["0","1"].includes(param.draft):param.draft.trim()!=="")
                             onClicked:monitor.perform(panel.line,null,"",param.modelData,param.draft)
                         }
                     }

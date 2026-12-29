@@ -102,9 +102,10 @@ CommunicationWorkbench.exe --page mes --theme starry-town
 
 ## 扩展开发
 
-两个示例都自带模拟设备。用 VS Code 或 Visual Studio 生成 C# 工程，回到工作台启动。
+以下示例均自带模拟设备。用 VS Code 或 Visual Studio 生成 C# 工程，回到工作台启动。
 
 - [三工站调宽](examples/WidthControl/README.md)　任一站未就绪时拦截下发。全线就绪后统一调宽，各站到位后独立复位。
+- [视界相机扫码（模拟）](examples/CameraScan/README.md)　PLC 发请求，C# 经自由协议 TCP 触发相机，写入条码并等 PLC 确认。可测试重码、未读码和超时。
 - [扫码写入 PLC](examples/BarcodeToPlc/README.md)　连续发送两次相同的条码，检查两次写入和回读。
 
 [开发指南](docs/CSharp-Extensions.md) · [变量订阅](docs/CSharp-Extensions.md#读取和订阅) · [Hook](docs/CSharp-Extensions.md#操作-hook) · [SDK 源码](extensions/Workbench.SDK)

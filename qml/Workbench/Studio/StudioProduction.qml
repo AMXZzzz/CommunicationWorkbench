@@ -56,7 +56,7 @@ QtObject {
             if(!param || !b.value.trim())return fail("请选择参数并填写下发值")
         }else if(b.op!=="execute" || !["start","stop","reset"].includes(b.command))return fail("不支持的操作")
         const check=()=>{
-            if(parameter)return flow.pendingGroups?"等待当前指令应答":""
+            if(parameter)return flow.parameterBusy(l.id,b.paramId)?"本线参数正在下发":""
             if(b.command==="reset")return flow.resetReview(l.id,b.stationId)
             return s?flow.stationDisabledReason(s,b.command):flow.lineDisabledReason(l,b.command)
         }
@@ -71,7 +71,7 @@ QtObject {
             if(JSON.stringify(list())!==expected)return fail("目标配置已改变，请重新核对")
             const problem=check()
             if(problem)return fail(problem)
-            const finish=(g,items)=>done({total:g.total,success:g.success,details:g.details,items})
+            const finish=(g,items)=>done({total:g.total,success:g.success,details:g.details,items,postError:g.postError||""})
             const owner=route?Object.assign({},w.owner,{parent:w.owner,valid:()=>hub.hooks.lease(w,route)}):w.owner
             const error=parameter?flow.parameter(l.id,param.id,b.value,confirmed,finish,owner)
                 :flow.execute(l.id,b.stationId,b.command,confirmed,null,owner,finish)

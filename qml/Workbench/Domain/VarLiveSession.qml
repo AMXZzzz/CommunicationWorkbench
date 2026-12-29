@@ -373,12 +373,17 @@ QtObject {
             session.channelState(channel,true,"")
             session.invalidate()
         }
-        function onRawFrame(id,token,text,hex) {
+        function onRawFrame(id,token,text,hex,bodyBytes) {
             const channel=session.rawReply(id,token)
             if(channel?.phase!=="active")return
             const row=session.store.lookup(channel.key)
             if(!row || session.wireSignature(row)!==channel.signature)return
-            session.store.update(row.key,{value:row.rxHex ? hex : text,observedAt:Date.now(),updated:session.store.clock(),age:"0.0s",error:false,stale:false,awaitingRead:false})
+            // Snapshot the format with the value. A later terminal setting must not relabel old data.
+            const now=Date.now(), rawHex=!!row.rxHex
+            session.store.update(row.key,{value:rawHex ? hex : text,rawHex,
+                rawBytes:rawHex ? Math.floor((hex.length+1)/3) : bodyBytes,
+                observedAt:now,updated:Qt.formatTime(new Date(now),"HH:mm:ss"),age:"0.0s",
+                error:false,stale:false,awaitingRead:false})
             if(!channel.client)session.terminalFrame(text,hex)
             session.channelFrame(channel,text,hex)
         }

@@ -83,9 +83,13 @@ internal static partial class Program
         var time=Time(packet);
         if (op=="channelError")
         {
+            if (point is RawChannel closed && packet.TryGetProperty("requestTag",out var tag))
+                closed.ChannelError(tag.GetString(),packet.Text("error"));
             Failed(e,new Error("ChannelClosed",packet.Text("error"),"raw",point.DeviceId,point.Id,point.Address,time));
             return;
         }
+        if (op=="frame" && point is RawChannel raw && packet.TryGetProperty("requestTag",out var requestTag))
+            raw.AcceptResponse(requestTag.GetString(),new RawFrame(raw,packet.Text("text"),packet.Text("hex"),time));
         var text=packet.GetProperty("value").GetString();
         bool changed;
         object? value;

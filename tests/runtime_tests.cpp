@@ -1325,6 +1325,8 @@ private slots:
         QTest::qWait(10);QVERIFY(frames.isEmpty());
         peer->write(QByteArray::fromHex("03610d0a0203620d0a020363"));peer->flush();
         QTRY_COMPARE(frames.size(),2);QCOMPARE(frames.last()[2].toString(),"b");
+        QCOMPARE(frames.last()[3].toString(),"02 03 62 0D 0A");
+        QCOMPARE(frames.last()[4].toInt(),1);
         runtime.sendRaw("a","raw","41 42",true);
         QTRY_COMPARE(sent.size(),1);QCOMPARE(sent[0][2].toInt(),4);QVERIFY(sent[0][3].toString().isEmpty());
         QTRY_COMPARE(peer->bytesAvailable(),4);QCOMPARE(peer->readAll(),"<AB>");

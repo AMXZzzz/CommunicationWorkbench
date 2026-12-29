@@ -19,6 +19,8 @@ public sealed class HookContext
     public string Action { get; init; } = "";
     /// <summary>触发来源，包含本机、浏览器或扩展标识。</summary>
     public string Source { get; init; } = "";
+    /// <summary>发起直接写入的扩展 ID。手动操作无此标识。</summary>
+    public string SourceProject { get; init; } = "";
     /// <summary>产线 ID。</summary>
     public string LineId { get; init; } = "";
     /// <summary>工站 ID，整线操作时为空。</summary>
@@ -86,26 +88,32 @@ public static class Hooks
 
     /// <summary>执行前检查。可取消或修改值。lineId 限定产线，targetId 限定参数、工站或变量 ID。</summary>
     public static IDisposable Before(string action, Func<HookContext, Task> handler,
-        int priority = 0, string lineId = "", string targetId = "") =>
-        Register("before", action, handler, null, priority, lineId, targetId);
+        int priority = 0, string lineId = "", string targetId = "", string slotTemplate = "", string slotKey = "") =>
+        Register("before", action, handler, null, priority, lineId, targetId, slotTemplate, slotKey);
 
     /// <summary>结束后接收一次结果，包括取消、部分失败和替代执行。异常会记入工作台日志。</summary>
     public static IDisposable After(string action, Func<HookContext, Task> handler,
-        int priority = 0, string lineId = "", string targetId = "") =>
-        Register("after", action, handler, null, priority, lineId, targetId);
+        int priority = 0, string lineId = "", string targetId = "", string slotTemplate = "", string slotKey = "") =>
+        Register("after", action, handler, null, priority, lineId, targetId, slotTemplate, slotKey);
 
     /// <summary>替代默认操作。返回 e.Ok 或 e.Fail，或 await e.NextAsync() 转交执行。</summary>
     public static IDisposable Replace(string action, Func<HookContext, Task<HookResult>> handler,
-        int priority = 0, string lineId = "", string targetId = "") =>
-        Register("replace", action, null, handler, priority, lineId, targetId);
+        int priority = 0, string lineId = "", string targetId = "", string slotTemplate = "", string slotKey = "") =>
+        Register("replace", action, null, handler, priority, lineId, targetId, slotTemplate, slotKey);
 
     private static IDisposable Register(string phase, string action, Func<HookContext, Task>? observe,
-        Func<HookContext, Task<HookResult>>? replace, int priority, string lineId, string targetId)
+        Func<HookContext, Task<HookResult>>? replace, int priority, string lineId, string targetId,
+        string slotTemplate, string slotKey)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(action);
+        if (slotTemplate.Length!=0 || slotKey.Length!=0)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(slotTemplate);
+            ArgumentException.ThrowIfNullOrWhiteSpace(slotKey);
+        }
         if (observe == null && replace == null) throw new ArgumentNullException("handler");
         string name = "@hook/" + System.Text.Json.JsonSerializer.Serialize(new {
-            phase, action, priority, lineId, targetId, index = Interlocked.Increment(ref serial)
+            phase, action, priority, lineId, targetId, slotTemplate, slotKey, index = Interlocked.Increment(ref serial)
         });
         return Services.RegisterAsync<HookContext, object>(name, async (e, token) =>
         {

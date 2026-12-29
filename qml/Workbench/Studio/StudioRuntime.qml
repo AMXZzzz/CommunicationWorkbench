@@ -12,6 +12,35 @@ QtObject {
     readonly property var vars: workspace.variables
     readonly property var live: vars.live
     readonly property var workers: new Map()
+    readonly property var reloads: new Map()
+    readonly property Timer reloadTimer: Timer {interval:400;onTriggered:engine.reloadCatalogs()}
+    // Only a running, opted-in binary may follow an engineer's configuration edit.
+    // An edited assembly, logout, explicitly stopped project or debug run needs a fresh start.
+    function rebind(w,reason){
+        if(w.stopped)return
+        if(w.runtimeCatalog && w.since && !w.debug && studio.editing && !checks.has(w.id)
+                && !quitting && !workspace.stopping && !workspace.transientPreview)
+            w.refresh={version:w.version,user:studio.access?.user||""}
+        stop(w.id,reason)
+    }
+    function reloadCatalogs(){
+        for(const [id,request] of Array.from(reloads)){
+            reloads.delete(id)
+            const index=studio.projects.findIndex(p=>p.id===id)
+            if(index<0 || quitting || workspace.stopping || workers.has(id) || checks.has(id)
+                    || !studio.editing || request.user!==(studio.access?.user||"")
+                    || deployments[id]?.version!==request.version)continue
+            loadGenerated(index,"start",0,request)
+        }
+    }
+    function configurationProblem(){
+        for(const w of workers.values()){
+            if(w.stopped)continue
+            if(w.holds.size)return w.id+" · "+w.holds.values().next().value+"，请等待任务结束"
+            if(w.runtimeCatalog && workspace.hooks.activeCount)return "扩展正在执行现场操作，请等待回执"
+        }
+        return ""
+    }
     property var states: ({})
     property var plans: ({})
     property bool quitting:false
@@ -65,10 +94,12 @@ QtObject {
         setPlan(id,"")
     }
     function canRequest(id,action) {
-        return !workers.get(id)?.stopped && router.canRequest(id,action)
+        const w=workers.get(id)
+        return !w?.stopped && !w?.holds.size && router.canRequest(id,action)
     }
-    function loadGenerated(index,mode,ticket=0) {
+    function loadGenerated(index,mode,ticket=0,refresh=null) {
         const id=studio.projects[index].id, w=workers.get(id)
+        reloads.delete(id)
         if(!["start","restart","debug"].includes(mode) || !studio.editing || quitting || studio.loadFailed || workspace.transientPreview ||
            !canRequest(id,mode) || !studio.prepare() || studio.projects[index]?.id!==id) {
             reply(ticket,{error:"无法加载，请检查工程状态和权限"})
@@ -91,7 +122,13 @@ QtObject {
             checks.delete(id)
             busyIds=Array.from(checks.keys())
             if(quitting)return
+            if(refresh && studio.editing && owner===(studio.access?.user||"") && stamp!==binding()){
+                reloads.set(id,refresh)
+                reloadTimer.restart()
+                return
+            }
             if(!studio.editing || owner!==(studio.access?.user||"") || stamp!==binding())failure="账号或现场配置已变化，请重新检查工程"
+            if(refresh && version && version!==refresh.version)failure="扩展版本已改变，需工程师手动检查启动"
             if(w && (w.stopped || workers.get(id)!==w))failure="工程已停止，操作已取消"
             if(!version || error || failure){
                 const reason=failure||error||"请在 VS 生成工程后重试"
@@ -113,7 +150,7 @@ QtObject {
                 return
             }
             commitVersion(index,deployment)
-            start(index,"",(ticket?"VS Code":"开发者启动")+" · "+owner,null,ticket)
+            start(index,"",(refresh?"运行时目录重新校验":ticket?"VS Code":"开发者启动")+" · "+owner,null,ticket)
         })
         router.inspect(process,studio.disk.root()+"/"+id,studio.disk.runtime())
     }
@@ -131,7 +168,7 @@ QtObject {
     }
     function source(id) {
         const index=studio.projects.findIndex(p=>p.id===id)
-        return {id,name:"扩展 · "+studio.info(index).name+" ("+id+")"}
+        return {id,extensionId:id,name:"扩展 · "+studio.info(index).name+" ("+id+")"}
     }
     function audit(id,kind,text,failed=false){
         workspace.journal.record(source(id),kind,text,failed)
@@ -153,7 +190,8 @@ QtObject {
         }
         const process=router.reserve(id,false)
         if(!process)return reply(ticket,{error:"工程已在运行"})
-        const w={id,process,hash,schema,lines:lineBinding(),ticket,debug:!!debugBuild,stopped:false,actor:actor||(expected?"自动启动":"开发者启动")}
+        const w={id,process,hash,schema,lines:lineBinding(),version:deployment.version,holds:new Map(),
+            ticket,debug:!!debugBuild,stopped:false,actor:actor||(expected?"自动启动":"开发者启动")}
         audit(id,"启动",w.actor+" · "+deployment.version.slice(0,12))
         workers.set(id,w)
         setStatus(id,debugBuild?"等待调试":"启动中")
@@ -175,7 +213,10 @@ QtObject {
                 report(id,error||"已停止",error?"ERR":"INF")
                 broadcast({op:"running",ids:running()})
             }
-            if(w.restart){
+            if(w.refresh && !error && !quitting){
+                reloads.set(id,w.refresh)
+                reloadTimer.restart()
+            } else if(w.restart){
                 const {ticket,owner,deployment}=w.restart
                 if(error || quitting || !studio.editing || (studio.access?.user||"")!==owner || deployment.binding!==binding())
                     reply(ticket,{error:error||"重启已取消"})
@@ -185,12 +226,17 @@ QtObject {
                 }
             }
         })
-        router.start(process,{runtime:studio.disk.runtime(),debug:w.debug,devices,running:running(),directory:studio.path.replace(/[\\/][^\\/]+$/,"")},deployment,binding(),expected,studio.editing)
+        router.start(process,{runtime:studio.disk.runtime(),debug:w.debug,devices,lines:Code.runtimeLines(workspace.lineRecords),
+                     running:running(),directory:studio.path.replace(/[\\/][^\\/]+$/,"")},deployment,binding(),expected,studio.editing)
     }
     function restart(index,ticket=0) { loadGenerated(index,"restart",ticket) }
     function stop(id,reason="开发者停止") {
         const w=workers.get(id)
         if(!w || w.stopped)return
+        if(!quitting && w.holds.size){
+            report(id,"现场任务尚未完成，请等待任务结束再停止","WRN")
+            return
+        }
         audit(id,"停止",quitting?"工作台退出":reason)
         w.stopped=true
         setStatus(id,"停止中")
@@ -212,12 +258,24 @@ QtObject {
             return
         }
         if(w.stopped || quitting || workspace.stopping)return
+        if(p.op==="holdConfiguration"){
+            w.holds.set(p.id,p.description)
+            if(p.lineId && p.parameterId)workspace.workflow.parameterTasks=workspace.workflow.parameterTasks.concat(
+                [{project:w.id,id:p.id,line:p.lineId,param:p.parameterId}])
+            return
+        }
+        if(p.op==="releaseConfiguration"){
+            w.holds.delete(p.id)
+            workspace.workflow.parameterTasks=workspace.workflow.parameterTasks.filter(t=>t.project!==w.id || t.id!==p.id)
+            return
+        }
         if(bridge.receive(w,p))return
         if(p.op==="attach" && w.debug){
             w.pid=p.pid
             reply(w.ticket,{pid:p.pid})
             w.ticket=0
         } else if(p.op==="started"){
+            w.runtimeCatalog=!!p.runtimeCatalog
             try { workspace.hooks.sync(w) }
             catch(e) { report(w.id,String(e),"ERR");stop(w.id,"Hook 注册失败");return }
             router.started(w.process)
@@ -296,6 +354,7 @@ QtObject {
         if(!ok)reply(done.problem?.message||"读写被拒绝，请检查设备状态","",done.problem?.code||"Rejected")
     }
     function release(w) {
+        if(w.holds.size)workspace.workflow.parameterTasks=workspace.workflow.parameterTasks.filter(t=>t.project!==w.id)
         history.release(w.id)
         router.release(w.process)
         bridge.release(w)
@@ -316,20 +375,28 @@ QtObject {
         if(!channel)return reply("通道未打开","","ChannelClosed")
         if(channel.client?.owner!==w || channel.key!==row.key || channel.client.pending || channel.phase!=="active")
             return reply("通道被占用或正在处理其他请求","","ChannelBusy")
+        if(b.op==="rawSend" && b.expiresAt && Date.now()>=b.expiresAt)
+            return reply("请求已超时，未发送","","RequestExpired")
         channel.client.pending={op:b.op,reply}
         if(b.op==="rawStop")live.endRaw(channel)
-        else live.sendRaw(b.text,b.hex,channel)
+        else {
+            // Local correlation only. A device sequence number still belongs in the protocol.
+            channel.client.requestTag=b.requestTag||""
+            live.sendRaw(b.text,b.hex,channel)
+        }
     }
     function syncConfig() {
         studio.refreshSoon()
+        if(reloads.size)reloadTimer.restart()
         if(!workers.size || quitting)return
         const devices=Code.snapshot(studio)
         const schema=Code.schema(devices)
         workers.forEach(w=>{
             if(w.stopped)return
-            if(w.schema.some((d,i)=>JSON.stringify(d)!==JSON.stringify(schema[i]))) {
-                report(w.id,"绑定已改变，已停止，请重新检查工程。","WRN")
-                stop(w.id,"绑定已改变，自动停止")
+            if((w.runtimeCatalog && w.schema.length!==schema.length) ||
+               w.schema.some((d,i)=>JSON.stringify(d)!==JSON.stringify(schema[i]))) {
+                report(w.id,w.runtimeCatalog?"设备绑定已改变，等待重新校验":"绑定已改变，已停止，请重新检查工程。","WRN")
+                rebind(w,"绑定已改变，自动停止")
             } else {
                 w.schema=schema
             }
@@ -340,9 +407,10 @@ QtObject {
         target:engine.workspace
         function onLineRecordsChanged(){
             engine.studio.refreshSoon()
+            if(engine.reloads.size)engine.reloadTimer.restart()
             const lines=engine.lineBinding()
             engine.workers.forEach(w=>{
-                if(!w.stopped && w.lines!==lines)engine.stop(w.id,"产线绑定已改变，请重新检查工程")
+                if(!w.stopped && w.lines!==lines)engine.rebind(w,"产线绑定已改变，请重新检查工程")
             })
         }
         function onDevicesDataChanged(){engine.syncConfig()}
@@ -357,7 +425,7 @@ QtObject {
         function onChannelFrame(channel,text,hex){
             const row=engine.vars.rowFor(channel.key)
             if(channel.client)engine.audit(channel.client.owner.id,"接收报文",row.name+" · "+text)
-            engine.router.frame(channel.key,text,hex,row.value)
+            engine.router.frame(channel.key,text,hex,row.value,channel.client?.requestTag||"")
         }
         function onChannelState(channel,active,error){
             const client=channel.client
@@ -367,8 +435,9 @@ QtObject {
                 client.pending=null
                 if(!active && pending.op!=="rawStop" && !error)pending.reply("通道已关闭","","ChannelClosed")
                 else pending.reply(error)
-            } else if(!active && error && !client.owner.stopped) {
-                client.owner.process.send({op:"channelError",key:channel.key,error,timestamp:Date.now()})
+            } else if(!active && !client.owner.stopped) {
+                client.owner.process.send({op:"channelError",key:channel.key,error:error||"通道已关闭",
+                                           requestTag:client.requestTag||"",timestamp:Date.now()})
             }
         }
         function onChannelSent(channel,count,error){

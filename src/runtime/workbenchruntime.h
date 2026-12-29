@@ -46,7 +46,7 @@ signals:
     void deviceStateChanged(QString deviceId, QString state, QString message);
     void variableResult(QString deviceId, QString key, QString operation, QString value, QString error);
     void rawStateChanged(QString deviceId, QString key, bool active, QString error);
-    void rawFrame(QString deviceId, QString key, QString text, QString hex);
+    void rawFrame(QString deviceId, QString key, QString text, QString hex, int bodyBytes);
     void rawBytesReceived(QString deviceId,QString key,qint64 size);
     void rawSent(QString deviceId, QString key, int byteCount, QString error);
 

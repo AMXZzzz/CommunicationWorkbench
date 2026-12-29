@@ -133,6 +133,7 @@ ApplicationWindow {
     }
     function projectFor(id) {
         if(id==="WidthControl")return widthTemplate()
+        if(id==="CameraScan")return {id,name:"视界相机扫码",purpose:"PLC 请求扫码，通过 TCP 触发模拟相机，将条码写回 PLC 并等待确认"}
         if(id==="BarcodeToPlc")return {id,name:"扫码写入 PLC",purpose:"接收扫码枪报文，写入测试 PLC 并回读核对"}
         return Catalog.templates().find(p=>p.id===id)||{id,name:id}
     }
@@ -199,8 +200,8 @@ ApplicationWindow {
             if(!reconcile(scanProjects()))return false
             if(!materialized) {
                 const example=workspace.extensionExample
-                const widthExample=example==="WidthControl"
-                if(widthExample)projects=[widthTemplate()]
+                const singleExample=example==="WidthControl" || example==="CameraScan"
+                if(singleExample)projects=[projectFor(example)]
                 const entries=projects.map(p=>{
                     if(p.source)return [{path:p.id+".cs",source:p.source}]
                     const sources=files.exampleSources(p.id,example==="BarcodeToPlc")
@@ -208,7 +209,7 @@ ApplicationWindow {
                     return sources
                 })
                 const ids=projects.map(p=>p.id)
-                if(example && !widthExample){
+                if(example && !singleExample){
                     const sources=files.exampleSources(example)
                     if(!sources.length)throw Error("未找到内置示例 "+example)
                     ids.push(example)
@@ -216,7 +217,7 @@ ApplicationWindow {
                 }
                 const error=files.initializeSources(ids,entries)
                 if(error)throw Error(error)
-                if(example && !widthExample){
+                if(example && !singleExample){
                     projects=projects.concat([projectFor(example)])
                 }
                 materialized=true

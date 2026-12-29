@@ -115,6 +115,7 @@ QtObject {
             const device=live.device(target)
             const signature=live.wireSignature(target)
             const ctx={Action:"变量写入",Name:target.name,Source:source?.name||"本机手动",
+                SourceProject:source?.extensionId||"",
                 VariableId:key,DeviceId:device.id,Value:String(result.value),
                 Targets:[{StationId:"",Name:target.name,DeviceId:device.id,VariableId:key,Value:String(result.value),Error:""}]}
             const validate=()=>{

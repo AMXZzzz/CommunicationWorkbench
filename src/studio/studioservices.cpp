@@ -23,6 +23,12 @@ QVariantMap hookDefinition(const QString &name)
     QVariantMap result;
     for (const auto field : {"phase","action","lineId","targetId","priority","index"})
         result.insert(field,d.value(field).toVariant());
+    const auto owner=d.value("slotTemplate").toString(), slot=d.value("slotKey").toString();
+    if (owner.isEmpty()!=slot.isEmpty()) return {};
+    if (!owner.isEmpty()) {
+        result.insert("slotTemplate",owner);
+        result.insert("slotKey",slot);
+    }
     return result;
 }
 }

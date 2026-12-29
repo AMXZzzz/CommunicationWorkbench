@@ -1,0 +1,76 @@
+{
+  "format": "CommunicationWorkbench",
+  "version": 1,
+  "extensionExample": "CameraScan",
+  "devices": [
+    {
+      "id": "cam-demo", "name": "视界相机", "protocol": "raw-tcp",
+      "endpoint": "127.0.0.1:19601", "station": 1, "order": "ABCD",
+      "autoConnect": false, "autoReconnect": false, "timeoutMs": 2000
+    },
+    {
+      "id": "plc-demo", "name": "模拟PLC", "protocol": "modbus-tcp",
+      "endpoint": "127.0.0.1:19602", "station": 1, "order": "ABCD", "minIoIntervalMs": 10,
+      "autoConnect": false, "autoReconnect": false, "timeoutMs": 2000
+    }
+  ],
+  "variables": [
+    {
+      "deviceId": "cam-demo", "key": "scan-channel", "name": "扫码",
+      "address": "", "kind": "自由协议", "access": "RAW", "poll": false,
+      "split": true, "rxStart": "", "rxEnd": "0D 0A", "txStart": "", "txEnd": "0D 0A", "rxHex": false,
+      "note": "模拟视界相机，ASCII 行协议。收发均使用 CR LF，示例指令仅用于回环。"
+    },
+    {
+      "deviceId": "plc-demo", "key": "scan-request", "name": "请求号",
+      "address": "400001", "kind": "UInt32", "access": "RO",
+      "byteLength": 4, "poll": true, "period": 100, "decimals": 0,
+      "note": "PLC 每次请求递增，非零新编号触发一次扫码。"
+    },
+    {
+      "deviceId": "plc-demo", "key": "scan-code", "name": "条码",
+      "address": "400101", "kind": "String", "access": "RW",
+      "byteLength": 32, "poll": true, "period": 1000, "decimals": 0,
+      "note": "400101 至 400116，仅当本次结果号匹配且结果码为 1 时绑定。"
+    },
+    {
+      "deviceId": "plc-demo", "key": "scan-status", "name": "结果码",
+      "address": "400003", "kind": "UInt16", "access": "RW",
+      "byteLength": 2, "poll": true, "period": 1000, "decimals": 0,
+      "note": "1 读码成功，2 未读码，3 相机超时。"
+    },
+    {
+      "deviceId": "plc-demo", "key": "scan-result", "name": "结果号",
+      "address": "400004", "kind": "UInt32", "access": "RW",
+      "byteLength": 4, "poll": true, "period": 1000, "decimals": 0,
+      "note": "最后写入请求对应的结果号，通知 PLC 处理。"
+    },
+    {
+      "deviceId": "plc-demo", "key": "scan-ack", "name": "确认号",
+      "address": "400006", "kind": "UInt32", "access": "RO",
+      "byteLength": 4, "poll": true, "period": 1000, "decimals": 0,
+      "note": "PLC 完成绑定或接收异常状态后，回填本轮编号。"
+    }
+  ],
+  "lines": [
+    {
+      "id": "scan-line", "name": "模拟扫码产线",
+      "stations": [
+        {
+          "id": "scan-station", "name": "模拟PLC", "deviceId": "plc-demo", "followDeviceName": true,
+          "relatedKeys": ["scan-request", "scan-code", "scan-status", "scan-result", "scan-ack"]
+        }
+      ],
+      "solos": [
+        { "id": "scan-camera", "deviceId": "cam-demo", "metrics": [] }
+      ],
+      "kpis": [
+        { "id": "request", "name": "请求号", "source": "variable", "deviceId": "plc-demo", "variableKey": "scan-request" },
+        { "id": "code", "name": "最近条码", "source": "variable", "deviceId": "plc-demo", "variableKey": "scan-code" },
+        { "id": "status", "name": "结果码", "source": "variable", "deviceId": "plc-demo", "variableKey": "scan-status" },
+        { "id": "ack", "name": "确认号", "source": "variable", "deviceId": "plc-demo", "variableKey": "scan-ack" }
+      ]
+    }
+  ],
+  "templates": []
+}

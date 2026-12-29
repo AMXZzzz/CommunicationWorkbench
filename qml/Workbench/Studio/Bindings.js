@@ -11,17 +11,24 @@ function snapshot(studio,includeNotes=false) {
         const points=studio.pointsFor(i).map(p=>{
             const r=p.row
             return {key:r.key,name:r.name,alias:p.name,address:r.address||"",unit:r.unit||"",kind:r.kind,decimals:Number(r.decimals||0),
+                templateId:r.templateId||"",slotId:r.slotId||"",
                 note:includeNotes ? r.note||"" : undefined,
                 access:r.access,wire:JSON.stringify([Bindings.signalSignature(row,r),r.rxStart,r.rxEnd,r.txStart,r.txEnd,r.split,r.rxHex]),
                 value:row.online && !r.error && !r.stale && r.observedAt && r.access!=="WO" ? String(r.value) : null}
         })
-        return {id:row.id,name:row.name,alias:d.name,protocol:row.protocol,endpoint:row.endpoint||"",
+        return {id:row.id,name:row.name,alias:d.name,protocol:row.protocol,endpoint:row.endpoint||"",station:String(row.station??1),
             online:!!row.online,state:row.state||"",lastError:row.lastError||"",route:Bindings.routeSignature(row),points}
     })
 }
 function schema(devices) {
     return devices.map(d=>({id:d.id,route:d.route,name:d.name,
-        points:d.points.map(p=>[p.key,p.wire,p.name,p.unit])}))
+        points:d.points.map(p=>p.slotId || p.templateId ? [p.key,p.wire,p.name,p.unit,p.templateId,p.slotId] : [p.key,p.wire,p.name,p.unit])}))
+}
+// The runtime catalog travels with the approved deployment, never in the dynamic project's source.
+function runtimeLines(lines) {
+    return (lines||[]).map(l=>({id:l.id,name:l.name,deviceId:l.masterDeviceId||"",
+        params:(l.params||[]).map(p=>({id:p.id,name:p.name,unit:p.unit||"",variableKey:p.variableKey||""})),
+        stations:(l.stations||[]).map(s=>({id:s.id,name:s.name||s.deviceId,deviceId:s.deviceId||"",paramBindings:s.paramBindings||{}}))}))
 }
 // Track the shared C# catalog and control configuration. Editing display-only
 // metrics on the dashboard does not change the targets available to extensions.

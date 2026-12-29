@@ -28,7 +28,8 @@ public:
     Q_INVOKABLE QVariantList handlers(const QString &action, const QString &line, const QString &target) const;
     Q_INVOKABLE void release(ExtensionProcess *host);
     Q_INVOKABLE void updateDevices(const QVariantList &devices);
-    Q_INVOKABLE void frame(const QString &key, const QString &text, const QString &hex, const QString &value);
+    Q_INVOKABLE void frame(const QString &key, const QString &text, const QString &hex, const QString &value,
+                           const QString &requestTag = {});
     Q_INVOKABLE bool provides(ExtensionProcess *host, const QString &name) const;
     Q_INVOKABLE void call(ExtensionProcess *host, int ticket, const QVariantMap &body);
     Q_INVOKABLE int routeCount() const { return m_routes.size(); }

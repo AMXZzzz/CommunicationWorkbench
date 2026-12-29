@@ -120,9 +120,15 @@ function lineState(catalog,line,now,states) {
     if(list.includes("run"))return "run"
     return list.every(s=>s==="stop")?"stop":"unknown"
 }
+function rawSolo(device,solo){
+    return !solo.metrics?.length && (device?.protocol==="raw-tcp" || device?.protocol==="raw-serial")
+}
 function soloStale(catalog,solo,now){
-    return !catalog.byDevice[solo.deviceId]?.online || !solo.metrics?.length ||
-        solo.metrics.some(m=>sample(catalog,solo.deviceId,m.variableKey,now)===null)
+    const device=catalog.byDevice[solo.deviceId]
+    if(!device?.online)return true
+    // A raw channel receives events, so silence between triggers is normal.
+    if(!solo.metrics?.length)return !rawSolo(device,solo)
+    return solo.metrics.some(m=>sample(catalog,solo.deviceId,m.variableKey,now)===null)
 }
 function overview(catalog,lines,now){
     const used=new Set()

@@ -79,7 +79,8 @@ QtObject {
         notice(message,level||"INF",source||"",receiptSerial||0)
     }
     function transitionProblem() {
-        return variables.live.transitionProblem() || (workflow.pendingGroups || hooks.activeCount?"现场操作尚未完成，请等待回执":"")
+        return variables.live.transitionProblem() || hooks.bridge?.runtime.configurationProblem() ||
+               (workflow.pendingGroups || hooks.activeCount?"现场操作尚未完成，请等待回执":"")
     }
     function beginShutdown(){
         variables.live.stopping=true
@@ -99,6 +100,10 @@ QtObject {
     function commit(changes) {
         if(transientPreview)return ""
         if(stopping || !workspaceReady)return "工程正在切换或关闭"
+        if(changes.lines || changes.devices || changes.variables || changes.templates){
+            const problem=hooks.bridge?.runtime.configurationProblem()
+            if(problem)return problem
+        }
         const next=Object.assign({},document(),changes)
         const error=readableProject ? projectStore.save(next) : "原工程无法读取，请先导出当前配置"
         saveProblem=error
@@ -124,7 +129,7 @@ QtObject {
         data=JSON.parse(JSON.stringify(data))
         importedAlarmHistory=data.importedAlarmHistory||[]
         hooks.guards=data.operationHooks||[]
-        extensionExample=["BarcodeToPlc","WidthControl"].includes(data.extensionExample)?data.extensionExample:""
+        extensionExample=["BarcodeToPlc","CameraScan","WidthControl"].includes(data.extensionExample)?data.extensionExample:""
         devicesData=data.devices.map(d=>Object.assign(deviceConfig(d),{online:false,state:"未连接"}))
         variables.loadConfig(data.variables)
         lineRecords=normalizeRemoteLines(data.lines)

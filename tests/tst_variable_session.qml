@@ -31,7 +31,7 @@ TestCase {
         signal deviceStateChanged(string id,string state,string message)
         signal variableResult(string id,string token,string operation,string value,string error)
         signal rawStateChanged(string id,string token,bool active,string error)
-        signal rawFrame(string id,string token,string text,string hex)
+        signal rawFrame(string id,string token,string text,string hex,int bodyBytes)
         signal rawSent(string id,string token,int count,string error)
         function sharesTransport(first,second) {
             return [first,second].every(id=>id==="line" || id==="neighbor")
@@ -130,8 +130,8 @@ TestCase {
         acknowledge(2,"2");tryVerify(()=>transport.calls.length===4);compare(transport.calls[3].value,"3")
         acknowledge(3,"3");tryVerify(()=>transport.calls.length===5);compare(transport.calls[4].type,"start")
         transport.rawStateChanged("line",transport.calls[4].token,true,"")
-        transport.rawFrame("line",transport.calls[4].token,"first","61")
-        transport.rawFrame("line",transport.calls[4].token,"last","62");compare(points.lookup("raw").value,"last")
+        transport.rawFrame("line",transport.calls[4].token,"first","66 69 72 73 74",5)
+        transport.rawFrame("line",transport.calls[4].token,"last","6C 61 73 74",4);compare(points.lookup("raw").value,"last")
         compare(points.lookup("start").value,"")
     }
     function test_mes_receipt_follows_real_ack_and_rejects_revoked_queued_commands() {
@@ -291,7 +291,7 @@ TestCase {
         verify(session.beginRaw(points.lookup("raw")))
         const token=transport.calls[4].token
         transport.rawStateChanged("line",token,true,"")
-        transport.rawFrame("line",token,"new","6E 65 77")
+        transport.rawFrame("line",token,"new","6E 65 77",3)
         compare(points.lookup("raw").value,"new")
         verify(!points.lookup("raw").stale)
     }
@@ -347,7 +347,7 @@ TestCase {
             const fresh=session.rawChannels.get("line")
             transport.rawStateChanged("line",fresh.token,true,"")
             transport.rawStateChanged("line",old.token,false,"late")
-            transport.rawFrame("line",old.token,"stale","")
+            transport.rawFrame("line",old.token,"stale","",5)
             verify(points.lookup("line").value!=="stale")
             compare(session.rawChannels.get("line").token,fresh.token)
             compare(session.terminal.token,manual.token)
@@ -627,6 +627,28 @@ TestCase {
         compare(transport.calls[0].type,"write");compare(transport.calls[0].addr,"40001");compare(transport.calls[0].value,"42")
         acknowledge(0,"42")
     }
+    function test_device_diagnostics_read_only_and_live(){
+        const win=createTemporaryObject(fieldWindow,test,{width:760,height:520})
+        const cards=findChild(win,"cards")
+        cards.canOperate=false
+        cards.canConfigure=false
+        cards.devices=[Object.assign({},routes[0],{name:"相机",protocol:"raw-tcp"})]
+        cards.runtime={diagnostics:{line:{pulseWarning:"脉冲待核对"}}}
+        const summary=findChild(cards,"devDiagnostics0")
+        const dialog=findChild(cards,"devDiagnosticsDialog")
+        compare(summary.warning,"脉冲待核对")
+        summary.clicked()
+        tryCompare(dialog,"opened",true)
+        compare(dialog.stats,null)
+        cards.runtime={diagnostics:{line:{frames:25,p95:1.5,timeoutRate:0,errors:0}}}
+        compare(summary.warning,"")
+        compare(dialog.stats.frames,25)
+        compare(cards.metric(dialog.stats.p95,1," ms"),"1.5 ms")
+        compare(cards.metric(-1,1," ms"),"—")
+        dialog.close()
+        tryCompare(dialog,"visible",false)
+        compare(cards.requests,0)
+    }
     function test_bit_write_mode_is_per_device_and_survives_transfer(){
         const win=createTemporaryObject(fieldWindow,test,{width:1100,height:800})
         const cards=findChild(win,"cards")
@@ -684,6 +706,29 @@ TestCase {
         cards.devices=[Object.assign({},cards.devices[0],{endpoint:"localhost:1503"})]
         verify(!editor.routeUnchanged())
     }
+    function test_raw_frame_metadata_follows_received_format() {
+        verify(session.beginRaw(points.lookup("raw")))
+        const token=transport.calls[0].token
+        transport.rawStateChanged("line",token,true,"")
+        transport.rawFrame("line",token,"中","02 E4 B8 AD 03",3)
+        const first=points.lookup("raw")
+        compare(first.value,"中")
+        compare(first.rawHex,false)
+        compare(first.rawBytes,3)
+        points.updateConfig("raw",{rxHex:true})
+        compare(points.lookup("raw").rawHex,false)
+        transport.rawFrame("line",token,"中","02 E4 B8 AD 03",3)
+        compare(points.lookup("raw").rawHex,true)
+        compare(points.lookup("raw").rawBytes,5)
+        compare(points.lookup("raw").value,"02 E4 B8 AD 03")
+        points.updateConfig("raw",{rxHex:false})
+        transport.rawFrame("line",token,"","02 03",0)
+        compare(points.lookup("raw").value,"")
+        compare(points.lookup("raw").rawBytes,0)
+        verify(points.lookup("raw").observedAt>0)
+        session.endRaw()
+        transport.rawStateChanged("line",token,false,"")
+    }
     function test_device_request_and_raw_send_need_runtime_events() {
         const win=createTemporaryObject(fieldWindow,test)
         verify(!!win)
@@ -705,7 +750,7 @@ TestCase {
         terminal.sendFrame();compare(transport.calls[1].type,"send");verify(terminal.sending)
         transport.rawSent("line",token,4,"")
         compare(terminal.lastFrame,"");compare(vars.variableRows[0].value,"")
-        transport.rawFrame("line",token,"PONG","50 4F 4E 47")
+        transport.rawFrame("line",token,"PONG","50 4F 4E 47",4)
         compare(terminal.lastFrame,"PONG");compare(vars.variableRows[0].value,"PONG")
         terminal.close();transport.rawStateChanged("line",token,false,"")
     }

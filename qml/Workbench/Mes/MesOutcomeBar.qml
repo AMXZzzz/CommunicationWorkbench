@@ -10,13 +10,15 @@ Rectangle {
     objectName: "fieldOutcomeBar"
     readonly property bool hasOutcome: !!outcome.title
     readonly property int serial: outcome.serial || 0
-    readonly property bool pending: hasOutcome && outcome.complete < outcome.total
-    readonly property bool failed: hasOutcome && outcome.complete > outcome.success
+    readonly property bool pending: hasOutcome && (outcome.checking || outcome.complete < outcome.total)
+    readonly property bool failed: hasOutcome && (!!outcome.postError || outcome.complete > outcome.success)
     readonly property color ink: outcome.cancelled ? theme.amber : failed ? theme.red : pending ? theme.accentInk : theme.okInk
     readonly property string caption: outcome.caption || outcome.title || ""
     readonly property string status: {
         if (!hasOutcome) return ""
         if (outcome.cancelled) return "已取消"
+        if (outcome.checking) return "扩展核对中"
+        if (outcome.postError) return "后续操作失败"
         if (outcome.replaced) return failed ? "扩展执行失败" : "扩展已执行"
         if (pending) return "下发中  " + outcome.complete + "/" + outcome.total + " 已应答"
         const count = outcome.success + "/" + outcome.total

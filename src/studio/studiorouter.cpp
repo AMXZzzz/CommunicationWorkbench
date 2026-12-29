@@ -165,14 +165,16 @@ void StudioRouter::reading(const QString &key, const QString &value, const QStri
             if (!m_all.contains(host) && (watchers==m_watch.cend() || !watchers->contains(host))) host->enqueue(item);
 }
 
-void StudioRouter::frame(const QString &key, const QString &text, const QString &hex, const QString &value)
+void StudioRouter::frame(const QString &key, const QString &text, const QString &hex, const QString &value,
+                         const QString &requestTag)
 {
     if (m_projects.isEmpty()) return;
     m_values.insert(key,value);
     auto targets = m_frames;
     targets.unite(m_watch.value(key));
-    const QVariantMap packet{{"op","frame"},{"key",key},{"text",text},{"hex",hex},{"value",value},
-                             {"timestamp",QDateTime::currentMSecsSinceEpoch()}};
+    QVariantMap packet{{"op","frame"},{"key",key},{"text",text},{"hex",hex},{"value",value},
+                       {"timestamp",QDateTime::currentMSecsSinceEpoch()}};
+    if (!requestTag.isEmpty()) packet.insert("requestTag",requestTag);
     for (auto *host : std::as_const(targets)) host->send(packet);
 }
 

@@ -139,6 +139,9 @@ QString validate(const QJsonObject &p)
     for (const auto entry : p.value("operationHooks").toArray()) {
         const auto rule = entry.toObject();
         const auto phase = rule.value("phase").toString();
+        if ((rule.contains("slotTemplate") || rule.contains("slotKey")) &&
+            (rule.value("slotTemplate").toString().trimmed().isEmpty() || rule.value("slotKey").toString().trimmed().isEmpty()))
+            return QStringLiteral("Hook 模板点位标识不完整");
         if (rule.value("project").toString().isEmpty() || rule.value("action").toString().trimmed().isEmpty() ||
             !rule.value("lineId").isString() || !rule.value("targetId").isString() || !rule.value("priority").isDouble() ||
             (phase != "before" && phase != "replace"))

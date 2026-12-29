@@ -527,7 +527,8 @@ public:
         auto publish = [this,preview](const QByteArray &body,const QByteArray &frame) {
             const QString text=QString::fromUtf8(body), hex=QString::fromLatin1(frame.toHex(' ').toUpper());
             if(preview){preview->insert("text",text);preview->insert("hex",hex);}
-            else emit owner->rawFrame(id,raw.key,text,hex);
+            // Count the body before UTF-8 decoding. HEX includes framing bytes.
+            else emit owner->rawFrame(id,raw.key,text,hex,int(body.size()));
         };
         if (raw.rxStart.isEmpty() && raw.rxEnd.isEmpty()) { if(!chunk.isEmpty())publish(chunk,chunk); return; }
         buffer += chunk;

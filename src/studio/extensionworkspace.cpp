@@ -96,13 +96,14 @@ QVariantMap ExtensionWorkspace::scan() const
 QVariantList ExtensionWorkspace::exampleSources(const QString &id, bool simulate) const
 {
     // Field documents can select a built-in example, never supply executable source or paths.
-    if (id != "BarcodeToPlc" && id != "Collector" && id != "Traceability" && id != "WidthControl") return {};
+    if (id != "BarcodeToPlc" && id != "CameraScan" && id != "Collector" && id != "Traceability" && id != "WidthControl") return {};
     QStringList names{id + ".cs"};
     if (id == "WidthControl") names << "Axis.cs" << "LoopbackPlc.cs";
-    if (id == "BarcodeToPlc" || (id == "Collector" && simulate)) names.append("DemoDevices.cs");
+    if (id == "BarcodeToPlc" || id == "CameraScan" || (id == "Collector" && simulate)) names.append("DemoDevices.cs");
+    const auto folder = (id == "WidthControl" || id == "CameraScan") ? id : QStringLiteral("BarcodeToPlc");
     QVariantList files;
     for (const auto &name : names) {
-        QFile file((id == "WidthControl" ? QStringLiteral(":/examples/WidthControl/") : QStringLiteral(":/examples/BarcodeToPlc/")) + name);
+        QFile file(QStringLiteral(":/examples/") + folder + '/' + name);
         if (!file.open(QIODevice::ReadOnly)) return {};
         auto source = QString::fromUtf8(file.readAll());
         if (simulate && name == "Collector.cs") source.prepend("#define BARCODE_DEMO\n");
@@ -147,7 +148,13 @@ QString ExtensionWorkspace::refresh(const QStringList &ids,const QString &genera
     const auto rules=targets.readAll();
     QFile hooks(":/extensions/Hooks.cs");
     if(!hooks.open(QIODevice::ReadOnly))return "缺少 Hook 代码";
-    const auto bindings=generated.toUtf8()+hooks.readAll();
+    const auto hookSource=hooks.readAll();
+    const auto bindings=generated.toUtf8()+hookSource;
+    // No site-specific CLR members for projects that explicitly use runtime discovery.
+    // Keep this file in the normal MSBuild input list and verify its full contents.
+    QFile runtimeHeader(":/extensions/Workbench.runtime.cs");
+    if(!runtimeHeader.open(QIODevice::ReadOnly))return "缺少运行时目录代码";
+    const auto runtimeBindings=runtimeHeader.readAll()+"\n"+hookSource;
     for(const auto &id:ids) {
         const auto base=m_root+"/"+id+"/";
         if(!QFileInfo::exists(base+id+".sln"))return "解决方案缺失 "+base+id+".sln";
@@ -162,9 +169,11 @@ QString ExtensionWorkspace::refresh(const QStringList &ids,const QString &genera
         if(removeLink)xml.replace(link,"");
         // Add only the managed import. Keep custom references, properties and formatting.
         QXmlStreamReader reader(xml);
-        bool imported=false;
+        bool imported=false, runtimeCatalog=false;
         while(!reader.atEnd()){
             reader.readNext();
+            if(reader.isStartElement() && reader.name()==u"WorkbenchRuntimeCatalog")
+                runtimeCatalog=reader.readElementText().trimmed().compare("true",Qt::CaseInsensitive)==0;
             if(reader.isStartElement() && reader.name()==u"Import" &&
                QDir::fromNativeSeparators(reader.attributes().value("Project").toString())=="../Workbench.g.targets")
                 imported=true;
@@ -181,7 +190,7 @@ QString ExtensionWorkspace::refresh(const QStringList &ids,const QString &genera
             return "已有同名文件，未覆盖 "+existing.fileName();
         existing.close();
         if(!updateFile(existing.fileName(),rules) || !updateFile(project.fileName(),xml) ||
-           !updateFile(base+"Workbench.g.cs",bindings) ||
+           !updateFile(base+"Workbench.g.cs",runtimeCatalog?runtimeBindings:bindings) ||
            !updateFile(base+"Workbench.SDK.dll",bytes) ||
            !updateFile(base+"Workbench.SDK.xml",comments)) return "无法同步项目、SDK 或设备绑定 "+id;
         if(removeLink)emit message(id+" 已移除共享事件引用。若源码仍使用 Topics，请在入口类中声明所需的 Topic<T>。");

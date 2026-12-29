@@ -220,6 +220,37 @@ TestCase {
         compare(read(one.cursor,true).readingPatch[0].key,"c")
         compare(read(first.cursor,true).readings.length,4)
     }
+    function test_raw_delta_identical_packets_and_history(){
+        storage.saved.devices[0].protocol="raw-tcp"
+        storage.saved.variables.push({key:"rx",deviceId:"d",name:"接收",kind:"自由协议",address:"",access:"RAW"},
+                                     {key:"b",deviceId:"d",name:"计数",kind:"UInt16",address:"40002",access:"RO"})
+        work.openProject()
+        const read=(cursor="")=>work.remoteRequest("state",{owner:"test",cursor,deltas:true})
+        const store=work.variables.store
+        const first=read()
+        compare(first.readings[1].observedAt,0)
+        verify(!("rawBytes" in first.readings[0]))
+        const frame={value:"测试",observedAt:1710000000120,updated:"08:00:00",rawBytes:6,rawHex:false}
+        store.update("rx",frame)
+        store.tableModel.flushNow()
+        const a=read(first.cursor)
+        compare(a.readingPatch[0].rawBytes,6)
+        compare(a.readingPatch[0].observedAt,frame.observedAt)
+        store.update("rx",{observedAt:frame.observedAt+12})
+        store.tableModel.flushNow()
+        const b=read(a.cursor)
+        compare(b.readingPatch.length,1)
+        compare(b.readingPatch[0].observedAt,frame.observedAt+12)
+        compare(b.readingPatch[0].value,frame.value)
+        store.markDeviceOffline("d")
+        store.tableModel.flushNow()
+        const cached=read().readings.find(r=>r.key==="rx")
+        verify(cached.stale)
+        compare(cached.observedAt,frame.observedAt+12)
+        compare(cached.value,frame.value)
+        const config=work.document().variables.find(r=>r.key==="rx")
+        verify(!("rawHex" in config) && !("value" in config) && !("rawBytes" in config))
+    }
     function test_state_cursor_is_per_owner_and_tracks_log_deletion(){
         const read=(owner,cursor)=>work.remoteRequest("state",{owner:owner,cursor:cursor})
         const first=read("a","")

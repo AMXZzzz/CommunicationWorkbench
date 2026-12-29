@@ -279,6 +279,9 @@ Item {
             }
             monitor.devices=oldDevices.concat([Object.assign({},aux,{online:true})])
             tryCompare(findChild(monitor,"fieldSoloPeriod0"),"text","无指标")
+            monitor.devices=oldDevices.concat([Object.assign({},aux,{online:true,protocol:"raw-tcp"})])
+            tryCompare(findChild(monitor,"fieldSoloPeriod0"),"text","在线")
+            verify(findChild(monitor,"fieldSoloChannel0").visible)
             monitor.devices=oldDevices
             tryCompare(findChild(monitor,"fieldSoloPeriod0"),"text","绑定失效")
         } finally {
@@ -286,6 +289,103 @@ Item {
             monitor.lines=oldLines
             wait(0) // Allow the old line delegates to be released before restoring the shared device list.
             monitor.devices=oldDevices
+            theme.themeId=oldTheme
+        }
+    }
+
+    function test_solo_raw_reading_and_snapshot() {
+        const oldTheme=theme.themeId,oldLines=monitor.lines,oldDevices=monitor.devices,oldRows=monitor.rows
+        const aux={id:"aux",name:"TCP 设备",online:true,protocol:"raw-tcp",endpoint:"127.0.0.1:1234"}
+        const row={key:"rx",deviceId:"aux",name:"通道 01",kind:"自由协议",access:"RAW",rxHex:false}
+        const part=id=>findChild(monitor,"fieldSolo"+id+"0")
+        const timestamp=new Date(2026,11,28,22,42,53,186).getTime()
+        function patch(reading) {
+            Object.assign(monitor.rows[1],reading)
+            ++monitor.readingRevision
+        }
+        try {
+            monitor.devices=oldDevices.concat([aux])
+            monitor.lines=[Object.assign({},oldLines[0],{stations:[],solos:[
+                {id:"stream",deviceId:"aux",metrics:[]},
+                {id:"plc",deviceId:"d2",metrics:[{variableKey:"r_ro"}]}
+            ]})]
+            monitor.visible=true
+            tryVerify(()=>!!part("Preview")?.visible)
+            compare(part("Preview").text,"未配置自由协议通道")
+            monitor.rows=[oldRows[0],row]
+            tryCompare(part("Preview"),"text","暂无接收数据")
+            compare(part("Inspect").enabled,false)
+            compare(part("Time").text,"—")
+            compare(part("Channel").text,row.name)
+            const height=part("Card").height
+            compare(height,findChild(monitor,"fieldSoloCard1").height)
+
+            patch({value:"",rawBytes:0,observedAt:timestamp})
+            tryCompare(part("Inspect"),"enabled",true)
+            compare(part("Time").text,"22:42:53.186")
+            compare(part("Bytes").text,"0 B")
+            compare(part("Preview").text,"空报文")
+            const data="<b>原文</b>\n"+ "0123456789".repeat(40)
+            patch({value:data,rawBytes:414,rawHex:false,rxHex:true})
+            compare(part("Format").text,"文本")
+            compare(part("Bytes").text,"414 B")
+            const preview=part("Preview")
+            tryVerify(()=>preview.truncated && preview.lineCount===1)
+            compare(preview.textFormat,Text.PlainText)
+            verify(preview.text.startsWith("<b>原文</b>↵"))
+            compare(part("Card").height,height)
+            const button=part("Inspect")
+            waitForRendering(button)
+            mouseClick(button,button.width/2,button.height/2)
+            const detail=findChild(button.parent,"fieldSoloDetail0")
+            verify(!!detail)
+            tryCompare(detail,"opened",true)
+            compare(detail.width,part("Card").width)
+            compare(detail.height,height)
+            const message=findChild(detail.contentItem,"fieldSoloMessage0")
+            verify(message.readOnly && message.selectByMouse && message.textFormat===TextEdit.PlainText)
+            compare(message.text,data)
+            patch({value:"01 02",rawHex:true,rxHex:false,observedAt:timestamp+1,rawBytes:2})
+            compare(message.text,data) // The visible selection stays pinned to the opened frame.
+            compare(preview.text,"01 02")
+            compare(part("Format").text,"HEX")
+            compare(part("Bytes").text,"2 B")
+            keyClick(Qt.Key_Escape)
+            tryCompare(detail,"visible",false)
+            mouseClick(button,button.width/2,button.height/2)
+            tryCompare(detail,"opened",true)
+            compare(message.text,"01 02")
+            mouseClick(findChild(detail.contentItem,"fieldSoloClose0"))
+            tryCompare(detail,"visible",false)
+
+            monitor.toggleFreeze()
+            patch({value:"DATA",rawBytes:4,rawHex:false,observedAt:timestamp+2})
+            compare(preview.text,"01 02")
+            compare(part("Time").text,"22:42:53.187")
+            monitor.toggleFreeze()
+            tryCompare(preview,"text","DATA")
+            monitor.devices=oldDevices.concat([Object.assign({},aux,{online:false})])
+            tryCompare(part("Format"),"text","历史数据 · 文本")
+            compare(preview.color,theme.muted)
+            patch({stale:true})
+            monitor.devices=oldDevices.concat([aux])
+            compare(part("Format").text,"历史数据 · 文本")
+            patch({stale:false,observedAt:timestamp+3})
+            for (const id of ["light","dark"]) {
+                theme.themeId=id
+                compare(preview.color,theme.accentInk)
+                compare(part("Format").text,"文本")
+                compare(part("Time").text,"22:42:53.189")
+                compare(part("Card").height,height)
+            }
+            monitor.devices=oldDevices.concat([Object.assign({},aux,{protocol:"raw-serial",endpoint:"COM1"})])
+            verify(part("Inspect").visible)
+        } finally {
+            monitor.visible=false
+            monitor.lines=oldLines
+            monitor.frozen=null
+            monitor.devices=oldDevices
+            monitor.rows=oldRows
             theme.themeId=oldTheme
         }
     }

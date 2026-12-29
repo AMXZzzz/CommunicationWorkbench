@@ -198,6 +198,17 @@ async function variableFeedback(page,go,push,dir){
   await page.mouse.move(1,1);
   const bar=page.locator("#mesOutcome");
   const input=page.locator(".line-param input").first();
+  const sendWidth=page.locator(".line-param button").first();
+  await input.fill("167.5");
+  await push({mes:{...mes,pendingGroups:1,pendingLines:["other"],parameterTasks:[{line:"other",param:"width"}]}});
+  assert.ok(await sendWidth.isEnabled(),"另一条线的回执不能锁住当前线");
+  await push({mes:{...mes,parameterTasks:[{line:"line",param:"width"}]}});
+  assert.ok(await sendWidth.isDisabled());
+  assert.equal(await sendWidth.innerText(),"执行中");
+  await push({mes});
+  assert.equal(await input.inputValue(),"167.5");
+  assert.ok(await sendWidth.isEnabled());
+  await input.fill("");
   const y=(await input.boundingBox()).y;
   await input.evaluate(n=>window.receiptInput=n);
   assert.ok(await bar.isHidden());
@@ -228,7 +239,15 @@ async function variableFeedback(page,go,push,dir){
   await go("mes");
   assert.ok(await bar.isHidden());
   await page.mouse.move(1,1);
-  Object.assign(mes.lastOutcome,{serial:2,success:2,firstError:"",details:["完成"]});
+  Object.assign(mes.lastOutcome,{serial:2,success:2,firstError:"",checking:true,details:["完成"]});
+  await push({mes});
+  assert.equal(await bar.getAttribute("data-tone"),"pending");
+  assert.match(await bar.innerText(),/扩展核对中/);
+  Object.assign(mes.lastOutcome,{checking:false,postError:"确认字写入失败"});
+  await push({mes});
+  assert.equal(await bar.getAttribute("data-tone"),"failed");
+  assert.match(await bar.innerText(),/后续操作失败/);
+  Object.assign(mes.lastOutcome,{serial:3,postError:""});
   await push({mes});
   assert.equal(await bar.getAttribute("data-tone"),"success");
   await page.locator(".station-readings button").first().hover();
@@ -303,6 +322,96 @@ async function soloCards(page,go,push,dir) {
   await push({config:data.config,revision:14});
   assert.equal(await grid.locator(".card").last().locator(".badge").count(),0);
   assert.equal(await grid.locator(".station-link").last().textContent(),"设备已移除");
+  const device={id:"aux",name:"TCP 设备",protocol:"raw-tcp",endpoint:"127.0.0.1:19601"};
+  data.config.devices.push(device);
+  const link={id:device.id,online:true,status:"在线"};
+  data.devices.push(link);
+  const plc=line.solos[0];
+  Object.assign(aux[0],{name:"PLC 设备",protocol:"modbus-tcp",endpoint:"127.0.0.1:19602"});
+  const plcValues=[];
+  plc.metrics=[["当前宽度","160.0","mm"],["目标宽度","160.0","mm"],["运行信号","ON",""],["累计数量","1258","pcs"]].map(([label,value,unit],i)=>{
+    const key="plc-"+i;
+    data.config.variables.push({deviceId:plc.deviceId,key,name:label,unit,kind:i===2?"Bool":"UInt16",address:String(400005+i),access:"RO",poll:true,period:200});
+    plcValues.push({key,value,lastReadValue:value,lastReadAt:Date.now()});
+    return {label,variableKey:key,unit};
+  });
+  line.solos=[{id:"channel",deviceId:device.id,metrics:[]},plc];
+  data.mes.lines.line.solos={channel:{stale:false}};
+  data.readings.push(...plcValues);
+  await push({...data,revision:15});
+  assert.equal(await grid.locator(".solo-empty").textContent(),"未配置自由协议通道");
+  assert.deepEqual(await grid.locator(".solo-reading strong").allTextContents(),plcValues.map(v=>v.value));
+  assert.deepEqual(await grid.locator(".solo-reading small").allTextContents(),["mm","mm","pcs"]);
+  await grid.locator(".solo-metrics button").first().click();
+  await page.locator(".inspected-variable").waitFor();
+  await go("mes");
+  const channel={deviceId:device.id,key:"rx",name:"通道 01",kind:"自由协议",access:"RAW",poll:false};
+  data.config.variables.push(channel);
+  const r={key:channel.key,observedAt:0,rawBytes:0,rawHex:false,value:"",updated:""};
+  data.readings.push(r);
+  await push({config:data.config,readings:data.readings,revision:16});
+  const preview=grid.locator(".channel-preview"),raw=grid.locator(".solo-channel");
+  const originalHeight=(await raw.boundingBox()).height;
+  assert.equal(await preview.isDisabled(),true);
+  assert.equal(await preview.textContent(),"暂无接收数据");
+  assert.equal(await raw.locator(".channel-name").textContent(),channel.name);
+  const send=async fields=>{
+    Object.assign(r,fields);
+    await push({readingPatch:[r]});
+    assert.equal((await raw.boundingBox()).height,originalHeight);
+  };
+  await send({observedAt:new Date().setHours(12,0,3,127),updated:"12:00:03"});
+  assert.equal(await preview.textContent(),"空报文");
+  assert.match(await raw.locator(".channel-meta").textContent(),/文本0 B/);
+  const payload="<span>DATA</span>\r\n\t"+"测量".repeat(500);
+  await send({value:payload,rawBytes:Buffer.byteLength(payload)});
+  assert.ok((await preview.textContent()).startsWith("<span>DATA</span>↵⇥"));
+  assert.equal(await raw.locator(".channel-meta span").last().textContent(),Buffer.byteLength(payload)+" B");
+  assert.equal(await raw.locator("time").textContent(),"12:00:03.127");
+  await send({observedAt:r.observedAt+1});
+  assert.equal(await raw.locator("time").textContent(),"12:00:03.128");
+  await checkLayout(page,"long raw packet",320);
+  await preview.click();
+  const frame=page.locator("#dialog .packet-detail pre");
+  assert.equal(await frame.textContent(),payload);
+  assert.equal(await frame.locator("*").count(),0);
+  await checkLayout(page,"raw packet detail",320);
+  if(dir)await page.locator("#dialog").screenshot({path:path.join(dir,"raw-detail-320.png")});
+  await send({value:"FF 00 02",rawHex:true,rawBytes:3});
+  assert.equal(await frame.textContent(),payload);
+  await page.keyboard.press("Escape");
+  assert.equal(await preview.textContent(),"FF 00 02");
+  assert.match(await raw.locator(".channel-meta").textContent(),/HEX3 B/);
+  await page.getByRole("button",{name:"冻结读数"}).click();
+  await send({value:"DATA,005,160.0,ON",rawHex:false,rawBytes:17});
+  assert.equal(await preview.textContent(),"FF 00 02");
+  await page.getByRole("button",{name:"恢复实时显示"}).click();
+  assert.equal(await preview.textContent(),r.value);
+  for(const width of [320,390,680,1440]){
+    await page.setViewportSize({width,height:820});
+    await checkLayout(page,"raw/PLC cards",width);
+    if(dir && [390,1440].includes(width))await grid.screenshot({path:path.join(dir,"raw-"+width+".png")});
+  }
+  const theme=await page.locator("#themePicker").inputValue();
+  await page.selectOption("#themePicker","light");
+  link.online=false;
+  await push({devices:data.devices});
+  assert.equal(await grid.locator(".card").first().locator(".badge").textContent(),"离线");
+  assert.match(await raw.textContent(),/历史数据/);
+  assert.equal(await preview.textContent(),r.value);
+  await checkLayout(page,"raw offline light",1440);
+  if(dir)await grid.screenshot({path:path.join(dir,"raw-light-1440.png")});
+  await page.selectOption("#themePicker",theme);
+  link.online=true;r.stale=true;
+  await push({devices:data.devices,readings:data.readings});
+  assert.match(await raw.textContent(),/历史数据/);
+  await send({stale:false,observedAt:r.observedAt+1000,updated:"12:00:04"});
+  assert.doesNotMatch(await raw.textContent(),/历史数据/);
+  Object.assign(device,{protocol:"raw-serial",endpoint:"COM3"});
+  channel.name="自由协议通道".repeat(12);
+  await push({config:data.config,revision:17});
+  await checkLayout(page,"serial solo",1440);
+  assert.equal(await raw.locator(".channel-name").getAttribute("title"),channel.name);
 }
 
 async function checkLayout(page,id,width) {
@@ -310,11 +419,11 @@ async function checkLayout(page,id,width) {
     const problems=[];
     // The flow arrows extend outside each card. Check the content and its containing panel.
     const surfaces=["body","body>header","#pageHead","#filters","#tools","#panel",".table-body",
-      ".device-grid",".device-card",".device-card>.actions",".point-detail",".variable-table td .actions",
+      ".device-grid",".device-card",".device-card>.actions",".link-stats",".link-metric",".link-detail",".point-detail",".variable-table td .actions",
       ".variable-table",".registers",".log-viewport",".topology",".station-top",".station-link",
       ".line-section",".metric-owner",".line-header",".point-bindings",".engine-overview",
       ".station-title",".station-readings",".station-head",".station .commands",".station-face",".flow-heading",".line-general",
-      ".solo-grid .card",".solo-title",
+      ".solo-grid .card",".solo-title",".channel-heading",".channel-preview",".packet-detail",".solo-metrics",
       "#dialog[open]",".line-editor",".command-settings"];
     for(const node of document.querySelectorAll(surfaces.join(","))){
       if(node.clientWidth && node.scrollWidth>node.clientWidth+1)
@@ -595,6 +704,23 @@ async function interactions(page,snapshot,go,push) {
   await click("连接失败 0");
   await click("清除筛选");
   assert.equal(await page.locator(".device-card").count(),2);
+  const summaries=page.locator(".device-card .link-stats"), summary=summaries.first();
+  assert.deepEqual(await summary.locator("strong").allTextContents(),["10.0 ms","0.0%","1"]);
+  assert.equal(await summary.locator("strong.stop").count(),1);
+  assert.match(await summaries.last().textContent(),/脉冲待核对/);
+  assert.doesNotMatch(await summary.textContent(),/合并节省|寄存器/);
+  await summary.click();
+  const diagnostic=page.locator("#dialog[open] .link-detail");
+  assert.deepEqual(await diagnostic.locator("dd").allTextContents(),
+    ["5.0 ms","10.0 ms","3.0 ms","12 ms","2.5 帧/s","8.0 寄存器/s","36%","0.0%","1 / 25 帧"]);
+  await checkLayout(page,"mobile diagnostics",360);
+  const original=snapshot.diagnostics;
+  await push({diagnostics:{d0:{frames:4,errors:4,p50:-1,p95:-1,timeoutRate:100}}});
+  assert.equal(await diagnostic.locator("dd").last().textContent(),"4 / 4 帧");
+  assert.deepEqual(await summary.locator("strong").allTextContents(),["—","100.0%","4"]);
+  assert.match(await summaries.last().textContent(),/暂无采样/);
+  await page.keyboard.press("Escape");
+  await push({diagnostics:original});
   await go("lines");
   await page.locator(".config-station").first().click();
   await page.locator("#dialog[open]").waitFor();

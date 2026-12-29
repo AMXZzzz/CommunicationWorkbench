@@ -101,6 +101,21 @@ private slots:
         QVERIFY(model.readingOf("k0").value("awaitingRead").toBool());
     }
 
+    void rawChannelIsEventDriven()
+    {
+        VariableTableModel model;
+        model.resetRows({QVariantMap{{"key","rx"},{"deviceId","dev"},{"kind","自由协议"},
+                                    {"access","RAW"},{"value","last"},{"observedAt",1000.0}}});
+        model.refreshAges(121000.0, {"dev"});
+        QVERIFY(!model.readingOf("rx").value("stale").toBool());
+        model.markDeviceOffline("dev");
+        model.refreshAges(122000.0, {"dev"});
+        const auto previous = model.readingOf("rx");
+        QVERIFY(previous.value("stale").toBool());
+        QCOMPARE(previous.value("value").toString(), "last");
+        QCOMPARE(previous.value("age").toString(), "等待报文");
+    }
+
     void fourThousandPointPerformanceGate()
     {
         // Time bulk ingestion and age refresh separately across 20 devices.
