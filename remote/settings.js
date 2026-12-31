@@ -247,7 +247,6 @@ function settingsDialog(section, current) {
         say("设置已保存");
         return;
       }
-      serial++;
       auth(false);
       if (!res.settings.enabled) {
         say("浏览器服务已停止，可在现场 Qt 工作台重新开启。");

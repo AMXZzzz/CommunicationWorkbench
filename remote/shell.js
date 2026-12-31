@@ -1,5 +1,54 @@
 "use strict";
 
+const el = (id) => document.getElementById(id);
+const D = el("dialog"),
+  panel = el("panel");
+
+function node(tag, s, cls) {
+  const n = document.createElement(tag);
+  if (s != null) n.textContent = s;
+  if (cls) n.className = cls;
+  return n;
+}
+function button(s, fn) {
+  const b = node("button", s);
+  if (/^(删除|清空日志|移除)/.test(s)) b.className="danger";
+  b.type = "button";
+  b.onclick = () =>
+    Promise.resolve()
+      .then(fn)
+      .catch((e) => say(e.message));
+  return b;
+}
+function actions(...items) {
+  const a = node("div", null, "actions");
+  a.append(...items);
+  return a;
+}
+let noticeTicket=0;
+function say(s,ticket=0) {
+  noticeTicket=ticket;
+  const notice=el("notice");
+  notice.replaceChildren();
+  if(s){
+    const close=button("×",()=>say(""));
+    close.setAttribute("aria-label","关闭提示");
+    notice.append(node("span",s),close);
+  }
+  if(el("alarms").open&&!D.open){const feedback=el("alarms").querySelector(".drawer-message");if(feedback)feedback.textContent=s||""}
+}
+
+function title(name, ...items) {
+  const row = node("div", null, "toolbar");
+  row.append(node("h1", name), actions(...items));
+  return row;
+}
+
+const mobileTabKeys = [["mes","监控"],["variables","变量"],["devices","设备"],["log","日志"],["settings","设置"]];
+if (/Huawei|HarmonyOS|Mobile|Android|iPhone/i.test(navigator.userAgent)) {
+  document.documentElement.classList.add("is-phone");
+}
+
 const glyphs = {
   mes: "M3 4h18v13H3z M6 11h3l2-4 3 7 2-4h2 M12 17v3 M8 20h8",
   state: "M2 12h5l3-8 4 16 3-8h5",
@@ -141,117 +190,55 @@ function updateShell(){
   el("pageHint").textContent=!el("searchLabel").hidden?"Ctrl + F 搜索　·　Esc 清空关键词":
     page==="mes" && panel.querySelector(".station-readings button")?"点击工站读数查看对应变量":"";
 }
-// Keep the receipt outside the scrolling panel. Polling may rebuild the panel
-// repeatedly without reopening a dismissed receipt or restarting its timer.
-const updateMesOutcome = (() => {
-  const bar=document.getElementById("mesOutcome");
-  let identity, signature, timer, dismissed=false, minimized=false, detailBody=null;
-  function collapseLater(){
-    clearTimeout(timer);
-    if(bar.hidden || minimized || bar.dataset.tone!=="success" ||
-       bar.matches(":hover,:focus-within") || document.querySelector("dialog[open]"))return;
-    timer=setTimeout(()=>{
-      minimized=true;
-      bar.classList.add("minimized");
-    },6000);
+
+const stationProtocols={
+  "modbus-tcp":"Modbus TCP","modbus-rtu":"Modbus RTU","modbus-ascii":"Modbus ASCII",
+  "siemens-s7-1200":"S7-1200","siemens-s7-1500":"S7-1500","panasonic-mewtocol":"MEWTOCOL",
+  "mitsubishi-mc":"三菱 MC 3E","omron-fins":"欧姆龙 FINS/TCP","opc-ua":"OPC UA",
+  "raw-tcp":"Raw TCP","raw-serial":"Raw Serial"
+};
+function stationConnection(device,missing=false) {
+  const detail=node("span",null,"station-link");
+  if(device) {
+    let endpoint=(device.endpoint||"").trim();
+    if(device.transport?.toLowerCase()==="serial" || /^COM\d+\b/i.test(endpoint)){
+      endpoint=endpoint.split("·")[0].trim();
+      if(device.station!=null && device.protocol!=="raw-serial")endpoint+=" · 站 "+device.station;
+    }
+    detail.title=[device.name,device.protocol,device.endpoint].filter(Boolean).join(" · ");
+    detail.dataset.protocol=device.protocol||"";
+    detail.append(icon("devices"),node("span",stationProtocols[device.protocol]||device.protocol,"mono"),node("span",endpoint,"mono"));
+  } else {
+    detail.append(node("span",missing?"设备已移除":"未绑定设备",missing?"bad":"muted"));
   }
-  bar.onpointerenter=bar.onfocusin=()=>clearTimeout(timer);
-  bar.onpointerleave=bar.onfocusout=collapseLater;
-  document.getElementById("dialog").addEventListener("close",()=>{
-    detailBody=null;
-    collapseLater();
-  });
-  return outcome=>{
-    const key=outcome?.title ? JSON.stringify([outcome.generation,outcome.serial??outcome.title]) : null;
-    const fresh=identity!==key;
-    if(fresh){
-      identity=key;
-      detailBody=null;
-      minimized=dismissed=false;
-      signature=null;
-      bar.classList.remove("minimized");
-      clearTimeout(timer);
-    }
-    const hidden=page!=="mes" || !key || dismissed;
-    const wasHidden=bar.hidden;
-    bar.hidden=hidden;
-    if(hidden){
-      clearTimeout(timer);
-      if(!key)bar.replaceChildren();
-      return;
-    }
-    const next=JSON.stringify(outcome);
-    if(signature===next){
-      if(wasHidden)collapseLater();
-      return;
-    }
-    signature=next;
-    const {total,success,complete=total,cancelled,replaced}=outcome;
-    const failed=!!outcome.postError || complete>success, pending=outcome.checking || complete<total;
-    const tone=cancelled?"cancelled":failed?"failed":pending?"pending":"success";
-    const count=cancelled?"已取消":replaced?(failed?"扩展执行失败":"扩展已执行"):
-      outcome.postError?"后续操作失败":outcome.checking?"扩展核对中":
-      pending?"下发中 "+complete+" / "+total:failed?(success?"部分失败 "+success+" / "+total:"下发失败"):
-      "已确认 "+success+" / "+total;
-    const caption=outcome.caption||outcome.title;
-    const summary=node("span",[outcome.firstError,caption].filter(Boolean).join(" · "));
-    summary.title=summary.textContent;
-    const result=node("strong",count);
-    result.prepend(icon(tone==="success"?"check":tone==="pending"?"state":"alarm"));
-    const fillDetails=()=>detailBody.replaceChildren(node("h3",caption),node("p",count),
-      ...(outcome.details||[]).map(info=>node("p",info)));
-    if(detailBody?.isConnected)fillDetails();
-    const details=button("明细",()=>{
-      detailBody=node("div");
-      fillDetails();
-      dialog("操作回执",[detailBody],null);
-    });
-    const close=button("×",()=>{
-      dismissed=true;
-      bar.hidden=true;
-      clearTimeout(timer);
-    });
-    close.setAttribute("aria-label","关闭操作回执");
-    const restore=button("",()=>{
-      minimized=false;
-      bar.classList.remove("minimized");
-      if(restore.matches(":focus-visible"))details.focus();
-      collapseLater();
-    });
-    restore.className="restore";
-    restore.append(icon("check"));
-    restore.title="展开操作回执 · "+count+" · "+caption;
-    restore.setAttribute("aria-label",restore.title);
-    if(tone!=="success")minimized=false;
-    bar.classList.toggle("minimized",minimized);
-    bar.dataset.tone=tone;
-    bar.replaceChildren(result,summary,details,close,restore);
-    collapseLater();
+  return detail;
+}
+
+const flowObserver=new ResizeObserver(entries=>{
+  for(const {target} of entries)target.onscroll?.();
+});
+function flowHeading(grid,count,heading="工艺流",caption=count+" 站"){
+  const head=actions(icon("lines"),node("h3",heading),node("small",caption));
+  head.classList.add("flow-heading");
+  if(count<2)return head;
+  const move=step=>{
+    const stride=grid.children[1].offsetLeft-grid.children[0].offsetLeft;
+    const current=grid.scrollLeft/stride;
+    grid.scrollLeft=((step>0?Math.floor(current+0.01):Math.ceil(current-0.01))+step)*stride;
   };
-})();
-function deviceList(routes){
-  const list=node("div",null,"route-list");
-  const counts=new Map();
-  for(const v of state.config.variables){
-    const c=counts.get(v.deviceId)||[0,0];
-    c[0]++;if(v.poll)c[1]++;
-    counts.set(v.deviceId,c);
-  }
-  const devices=new Map(state.config.devices.map(d=>[d.id,d]));
-  const online=new Set(state.devices.filter(d=>d.online).map(d=>d.id));
-  list.append(node("h3","设备 · "+routes.length));
-  for(const [id,name] of [["","全部设备"],...routes]){
-    const d=devices.get(id), n=counts.get(id)||[0,0];
-    const b=button("",()=>{variableRoute=id;filterResults()});
-    b.setAttribute("aria-current",String(variableRoute===id));
-    if(id)b.append(node("i",null,"dot "+(online.has(id)?"run":"")));
-    b.append(node("strong",name),node("small",String(id?n[0]:state.config.variables.length)));
-    const detail=id?(d?d.protocol+" · "+d.endpoint:"设备已移除"):state.config.variables.filter(v=>v.poll).length+" 条轮询";
-    const caption=node("small",d?d.protocol:detail);
-    if(d)caption.append(node("span",d.endpoint,"mono"));
-    b.append(caption);
-    b.title=name+" · "+detail;
-    list.append(b);
-  }
-  return list;
+  const back=button("‹",()=>move(-1)),next=button("›",()=>move(1));
+  back.setAttribute("aria-label","上一工站");
+  next.setAttribute("aria-label","下一工站");
+  const nav=actions(back,next);
+  nav.hidden=true;
+  nav.className="actions flow-nav";
+  grid.onscroll=()=>{
+    const end=grid.scrollWidth-grid.clientWidth;
+    nav.hidden=end<=1;
+    back.disabled=grid.scrollLeft<=1;
+    next.disabled=grid.scrollLeft>=end-1;
+  };
+  head.append(nav);
+  flowObserver.observe(grid);
+  return head;
 }

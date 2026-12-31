@@ -25,6 +25,7 @@ Flickable {
         return Math.max(234,Math.min(count<4?318:266,Math.floor((width-(count-1)*gap)/count)))
     }
     readonly property var protocolNames:({"modbus-tcp":"Modbus TCP","modbus-rtu":"Modbus RTU","modbus-ascii":"Modbus ASCII",
+        "mitsubishi-mc":"三菱 MC 3E","omron-fins":"欧姆龙 FINS/TCP","opc-ua":"OPC UA",
         "siemens-s7-1200":"S7-1200","siemens-s7-1500":"S7-1500","panasonic-mewtocol":"MEWTOCOL","raw-tcp":"Raw TCP","raw-serial":"Raw Serial"})
     function endpointLabel(device) {
         const endpoint=String(device?.endpoint || "").trim()

@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Version = "1.0.55",
-    [string]$VersionNum = "1.0.55.0",
+    [string]$Version = "1.0.57",
+    [string]$VersionNum = "1.0.57.0",
     [string]$Notes = "例行版本更新与体验优化。",
     [string]$BaseUrl = ""
 )
@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $releaseDir = Join-Path $root "out\Release"
 
-foreach ($req in @("CommunicationWorkbench.exe", "qt.conf", "Qt6Core.dll", "extensions/Workbench.SDK.dll", "extensions/Workbench.SDK.xml", "使用说明.md", "sdk\protocolplugin.h",
+foreach ($req in @("CommunicationWorkbench.exe", "qt.conf", "Qt6Core.dll", "extensions/Workbench.SDK.dll", "extensions/Workbench.SDK.xml", "使用说明.md", "协议接入.md", "open62541-LICENSE.txt", "sdk\protocolplugin.h",
                    "CSharp-Extensions.md", "examples/BarcodeToPlc/打开扫码示例.cmd", "examples/BarcodeToPlc/BarcodeToPlc.json",
                    "extensions/Workbench.vsix",
                    "examples/CameraScan/打开相机扫码示例.cmd", "examples/CameraScan/CameraScan.json", "examples/CameraScan/README.md",

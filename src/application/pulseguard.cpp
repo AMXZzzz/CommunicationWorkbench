@@ -1,5 +1,8 @@
 #include "pulseguard.h"
 #include "modbuscodec.h"
+#include "mcprotocol.h"
+#include "finsprotocol.h"
+#include <QUrl>
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QFile>
@@ -43,6 +46,14 @@ void PulseGuard::route(const QString &id,const QVariantMap &device)
     QStringList parts;
     for (auto k:{"protocol","endpoint","station","rack","slot"})
         parts<<device.value(k).toString().trimmed().toLower();
+    if (parts[0]=="opc-ua" || parts[0]=="omron-fins" || parts[0]=="mitsubishi-mc") {
+        const auto endpoint=device.value("endpoint").toString().trimmed();
+        const bool ua=parts[0]=="opc-ua";
+        QUrl url(ua && endpoint.startsWith("opc.tcp://",Qt::CaseInsensitive) ? endpoint : "tcp://"+endpoint);
+        url.setScheme(ua ? "opc.tcp" : "tcp");
+        if (url.port()<0) url.setPort(ua ? 4840 : parts[0]=="omron-fins" ? 9600 : 5000);
+        parts={parts[0],url.toString(QUrl::FullyEncoded)};
+    }
     if (parts[1].isEmpty()) parts[1]=id;
     routes[id]=parts.join('|');
 }
@@ -50,7 +61,10 @@ void PulseGuard::route(const QString &id,const QVariantMap &device)
 QVariantMap PulseGuard::point(const QString &id,const QVariantMap &row) const
 {
     const auto route=routes.value(id,id);
-    const auto address=row.value("address").toString().trimmed().toLower();
+    auto address=row.value("address").toString().trimmed();
+    // A string NodeId is case-sensitive. Never acknowledge a pulse using a
+    // different node whose spelling happens to differ only in case.
+    if (!route.startsWith("opc-ua|")) address=address.toLower();
     int area=0,offset=0,bit=-1,n=1;
     QString region=address;
     Values::Format format;
@@ -58,6 +72,24 @@ QVariantMap PulseGuard::point(const QString &id,const QVariantMap &row) const
     if (route.startsWith("modbus-") && Modbus::parseAddress(address,area,offset,bit)) {
         region=QString::number(area);
         if (area>=3) n=qMax(1,(format.bytes+1)/2);
+    }
+    if (route.startsWith("mitsubishi-mc|")) {
+        bool discrete=false;
+        if (Plc::parseMcAddress(address,region,offset,discrete) && !discrete) n=qMax(1,(format.bytes+1)/2);
+    } else if (route.startsWith("omron-fins|")) {
+        Plc::Request request;
+        if (Plc::prepareFins(row,"CDAB",false,{},request).isEmpty()) {
+            region=request.blockPrefix;
+            offset=request.byteOffset/2;
+            bit=request.bitIndex;
+            n=qMax(1,(request.bytes+1)/2);
+        }
+    } else if (route.startsWith("opc-ua|")) {
+        const int semicolon=address.indexOf(';');
+        const bool explicitNs=address.startsWith("ns=") && semicolon>0;
+        const auto identifier=explicitNs ? address.mid(semicolon+1) : address;
+        region="ns="+QString::number(explicitNs ? address.mid(3,semicolon-3).toUInt() : 0)+";"+
+            (identifier.startsWith("i=") ? "i="+QString::number(identifier.mid(2).toUInt()) : identifier);
     }
     return {{"route",route},{"address",address},{"area",region},{"start",offset},{"end",offset+n},
             {"bit",bit},{"kind",format.kind},{"bytes",format.bytes}};
@@ -91,7 +123,8 @@ void PulseGuard::observe(const QString &id,const QVariantMap &row,const QString 
     const auto kind=row.value("kind").toString();
     if (kind=="Hex") {
         QByteArray bytes;
-        if (!Values::parseHex(value,bytes) || bytes.isEmpty() || bytes!=QByteArray(bytes.size(),0)) return;
+        if (!Values::parseHex(value,bytes) || bytes.isEmpty() || bytes.size()!=row.value("byteLength",2).toInt() ||
+            bytes!=QByteArray(bytes.size(),0)) return;
     } else if (kind!="Bool" || value!="OFF") {
         bool ok=false;
         if (value.toDouble(&ok)!=0 || !ok) return;

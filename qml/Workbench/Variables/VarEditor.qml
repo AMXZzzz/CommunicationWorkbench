@@ -16,8 +16,10 @@ WorkbenchPopup {
     property bool canUseRaw: false
     property var deviceChoices: []
     property var runtime:null
+    readonly property string protocol:deviceChoices[chosenDevice]?.protocol||""
+    readonly property bool direct:!!runtime?.protocolOptions?.[protocol]?.direct
     readonly property var addressHint:!raw && runtime && typeof runtime.describeAddress==="function"
-        ? runtime.describeAddress(deviceChoices[chosenDevice]?.protocol||"",addressInput.text) : ({})
+        ? runtime.describeAddress(protocol,addressInput.text) : ({})
     property var availability: null
     property int chosenDevice: 0
     property string chosenRoute:""
@@ -53,7 +55,7 @@ WorkbenchPopup {
         editingKey = original.key || ""
         canUseRaw = available || original.kind === "自由协议"
         var targetKind = original.kind || "Int16"
-        dataType.currentIndex = Math.max(0, dataType.model.indexOf(targetKind))
+        dataType.currentIndex = dataType.model.indexOf(targetKind)
         nameInput.text = original.name || ""
         addressInput.text = original.address || ""
         unitInput.text = original.unit || ""
@@ -84,6 +86,7 @@ WorkbenchPopup {
         var address = addressInput.text.trim()
         var rate = Number(periodInput.text)
         if (!name) { errorText = "请填写变量名称"; nameInput.forceActiveFocus(); return }
+        if (dataType.currentIndex<0) { errorText = "请为当前设备选择支持的数据类型"; dataType.forceActiveFocus(); return }
         if (!raw && !address) { errorText = "请填写变量地址"; addressInput.forceActiveFocus(); return }
         if (addressHint.invalid) { errorText = addressHint.text; addressInput.forceActiveFocus(); return }
         if (addressHint.registerBit !== undefined && dataType.currentText !== "Bool") {
@@ -142,7 +145,7 @@ WorkbenchPopup {
                     WorkbenchComboBox { theme:editor.theme;
                         id: dataType; objectName: "variableType"; Layout.fillWidth: true; Layout.preferredHeight: 35
                         onActivated:{lengthInput.text=String(editor.defaultLength(currentText));places.value=0}
-                        model: editor.kinds.concat(editor.original.kind==="StringFp"?["StringFp"]:[],editor.canUseRaw&&!editor.templateSlot?["自由协议"]:[])
+                        model: editor.direct?editor.kinds:editor.kinds.concat(editor.original.kind==="StringFp"?["StringFp"]:[],editor.canUseRaw&&!editor.templateSlot?["自由协议"]:[])
                     }
                 }
                 ColumnLayout {
@@ -150,8 +153,10 @@ WorkbenchPopup {
                     visible: !editor.raw
                     Caption { text: "地址" }
                     VarInput { id: addressInput; objectName: "variableAddress"; theme: editor.theme; Layout.fillWidth: true; font.family: editor.theme.mono
-                        readonly property string protocol:editor.deviceChoices[editor.chosenDevice]?.protocol||""
+                        readonly property string protocol:editor.protocol
                         placeholderText:protocol.startsWith("modbus-")?"例如 400001 或 400001.3":protocol==="panasonic-mewtocol"?"例如 DT0 或 R100":
+                            protocol==="mitsubishi-mc"?"例如 D100 或 M0":protocol==="omron-fins"?"例如 D100 或 D100.02":
+                            protocol==="opc-ua"?"ns=2;s=Temperature":
                             protocol==="siemens-s7-200smart"?"例如 VW0 或 V0.0":protocol==="siemens-s7-1200"?"例如 DB1.DBW2 或 M0.0":"寄存器地址" }
                 }
             }

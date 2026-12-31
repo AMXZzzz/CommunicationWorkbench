@@ -1,6 +1,9 @@
 #include "workbenchruntime.h"
 #include "modbuscodec.h"
 #include "plcprotocol.h"
+#include "mcprotocol.h"
+#include "finsprotocol.h"
+#include "opcuaclient.h"
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QNetworkProxy>
@@ -95,9 +98,9 @@ public:
         gap.setTimerType(Qt::PreciseTimer);
         connect(&deadline, &QTimer::timeout, this, [this] {
             recordFrame(true,true);
-            // MEWTOCOL has no transaction ID: a late reply would be taken for the next request.
+            // Close single-flight protocol sessions on timeout so late replies cannot satisfy the next call.
             // Closing clears all outstanding work; the link is then retried.
-            if (!online || mew() || driver || !pending) { fail(online ? "通讯超时" : "连接或协商超时"); return; }
+            if (!online || mew() || mc() || fins() || ua || driver || !pending) { fail(online ? "通讯超时" : "连接或协商超时"); return; }
             if (!serialRecoveryKey.isEmpty()) {
                 buffer.clear();
                 owner->m_serialRecovery[{serialRecoveryKey,station}].required=true;
@@ -111,11 +114,14 @@ public:
     bool smart() const {return protocol=="siemens-s7-200smart";}
     bool s7() const {return smart() || protocol=="siemens-s7-1200";}
     bool mew() const {return protocol=="panasonic-mewtocol";}
+    bool mc() const {return protocol=="mitsubishi-mc";}
+    bool fins() const {return protocol=="omron-fins";}
+    bool opcUa() const {return protocol=="opc-ua";}
     bool rawOnly() const {return protocol=="raw-tcp" || protocol=="raw-serial";}
     bool serialModbus() const {return protocol=="modbus-rtu" || protocol=="modbus-ascii";}
     bool claimRoute(const QString &medium,const QString &endpoint)
     {
-        const QString stationKey=s7() ? QString("%1/%2").arg(rack).arg(slot)
+        const QString stationKey=(mc() || fins() || opcUa()) ? QString() : s7() ? QString("%1/%2").arg(rack).arg(slot)
             : serialModbus() || mew() || protocol=="modbus-tcp" ? QString::number(station)
             : config.value("station").toString().trimmed();
         const QStringList key{protocol,medium,endpoint,stationKey};
@@ -142,6 +148,10 @@ public:
             return;
         }
         readModifyWrite = mode == "rmw";
+        const auto directStation=config.value("station").toString().trimmed();
+        if ((mc() || fins() || opcUa()) && !directStation.isEmpty() && directStation!="—" && directStation!="1") {
+            failConfig("该协议使用直连端点，不支持指定站号"); return;
+        }
         if (!rawOnly()) {
             if (!QStringList{"ABCD","BADC","CDAB","DCBA"}.contains(order)) { failConfig("字节序无效"); return; }
         }
@@ -169,20 +179,48 @@ public:
             if (!rackOk || !slotOk || rack<0 || rack>7 || slot<0 || slot>31) { failConfig("S7 机架应为 0–7，槽位应为 0–31");return; }
         }
         if (useTcp) {
-            const QUrl address("tcp://" + endpoint, QUrl::StrictMode);
+            const bool uaUrl=opcUa() && endpoint.startsWith("opc.tcp://",Qt::CaseInsensitive);
+            QUrl address(uaUrl ? endpoint : (opcUa() ? "opc.tcp://" : "tcp://") + endpoint, QUrl::StrictMode);
             const int port = address.port(profile.value("port").toInt());
             if (!address.isValid() || address.host().isEmpty() || port < 1 || port > 65535
-                || !address.path().isEmpty() || address.hasQuery() || address.hasFragment() || !address.userInfo().isEmpty()) {
+                || (!opcUa() && !address.path().isEmpty()) || address.hasQuery() || address.hasFragment() || !address.userInfo().isEmpty()) {
                 failConfig("请填写有效的主机名或 IP 和端口"); return;
             }
             const QString tcpEndpoint=QStringLiteral("%1/%2").arg(address.host().toLower()).arg(port);
-            if (!claimRoute("tcp",tcpEndpoint)) return;
+            if (!claimRoute("tcp",tcpEndpoint+(opcUa() ? address.path(QUrl::FullyEncoded) : QString()))) return;
+            if (opcUa()) {
+                address.setPort(port);
+                ua=std::make_unique<OpcUaClient>();
+                const auto error=ua->open(address.toEncoded(),timeout);
+                if (!error.isEmpty()) { fail(error); return; }
+                deadline.start(timeout);
+                uaTimer.setTimerType(Qt::PreciseTimer);
+                connect(&uaTimer,&QTimer::timeout,this,[this]{
+                    bool activated=false;
+                    OpcUaClient::Result result;
+                    const auto error=ua->iterate(activated,result);
+                    if (!error.isEmpty()) { fail(error);return; }
+                    if (activated && !online) connected();
+                    if (pending && result.complete) finish(result.value,result.error);
+                    const int interval=online && !pending ? 50 : 4;
+                    if (ua && uaTimer.interval()!=interval) uaTimer.setInterval(interval);
+                });
+                uaTimer.start(4);
+                return;
+            }
             if (serialModbus()) serialRecoveryKey="tcp/"+protocol+"/"+tcpEndpoint;
             tcp = new QTcpSocket(this);
             // Field devices use direct TCP even when the system proxy has LAN exceptions.
             tcp->setProxy(QNetworkProxy::NoProxy);
             io = tcp;
             connect(tcp,&QTcpSocket::connected,this,[this]{
+                if (fins()) {
+                    setupPhase=1;
+                    deadline.start(timeout);
+                    const auto hello=Plc::finsConnect();
+                    if (tcp->write(hello)!=hello.size()) fail("发送 FINS/TCP 节点协商失败");
+                    return;
+                }
                 if (!s7()) {connected();return;}
                 setupPhase=1;
                 deadline.start(timeout);
@@ -314,6 +352,8 @@ public:
         recordFrame(true);
         deadline.stop();
         gap.stop();
+        uaTimer.stop();
+        ua.reset();
         if (pending && !serialRecoveryKey.isEmpty())
             owner->m_serialRecovery[{serialRecoveryKey,station}].required=true;
         if (bus) {
@@ -357,6 +397,14 @@ public:
             finish({},"读改写预读已过期，未写入");
             return;
         }
+        if (ua) {
+            frameClock.start();
+            deadline.start(timeout);
+            const auto error=ua->submit(pending->plc);
+            if (!error.isEmpty()) {fail(error);return;}
+            uaTimer.start(4);
+            return;
+        }
         ++transaction;
         syncFunction=0;
         if (!serialRecoveryKey.isEmpty()) {
@@ -364,7 +412,9 @@ public:
             if (recovery.required)
                 syncFunction=recovery.useEventCounter ? Modbus::GetCommEventCounter : Modbus::ReportServerId;
         }
-        const auto frame = driver ? pending->extension.wire : s7() ? Plc::s7Wire(pending->plc,transaction) : mew() ? pending->plc.wire
+        const auto frame = driver ? pending->extension.wire : s7() ? Plc::s7Wire(pending->plc,transaction)
+                                : fins() ? Plc::finsWire(pending->plc,finsClient,finsServer,quint8(transaction))
+                                : (mew() || mc()) ? pending->plc.wire
                                 : Modbus::adu(protocol,transaction,station,syncFunction
                                         ? QByteArray(1,char(syncFunction)) : pending->request.pdu);
         deadline.start(timeout);
@@ -379,7 +429,7 @@ public:
         const auto &pdu=pending->request.pdu;
         if (!syncFunction && pdu.size()==5 && (pdu.at(0)==3 || pdu.at(0)==4))
             registers=qFromBigEndian<quint16>(pdu.constData()+3);
-        if (!pending->write && mew() && !pending->plc.bit) registers=(pending->plc.bytes+1)/2;
+        if (!pending->write && (mew() || mc() || fins()) && !pending->plc.bit) registers=(pending->plc.bytes+1)/2;
         const int micros=int(frameClock.nsecsElapsed()/1000);
         frameClock.invalidate();
         owner->m_traffic[id].record(micros,failed,timedOut,registers,pending->queueMs);
@@ -429,6 +479,44 @@ public:
         }
         finish(error.isEmpty()?value:QString{},error);
     }
+    void receiveDirectPlc()
+    {
+        // MC 3E has no transaction ID. Never carry even a partial unsolicited
+        // header into a later request. FINS can also send confirmation frames.
+        const int header=mc() ? 9 : 8;
+        while (!buffer.isEmpty()) {
+            if (mc() && !pending) {fail("收到意外的 MC 应答");return;}
+            if (buffer.size()<header) return;
+            if (mc() ? !buffer.startsWith(QByteArray::fromHex("d000")) : !buffer.startsWith("FINS")) {
+                fail("无效的 PLC 应答帧头");return;
+            }
+            const quint32 size=mc() ? qFromLittleEndian<quint16>(buffer.constData()+7)
+                                    : qFromBigEndian<quint32>(buffer.constData()+4);
+            if (size<(mc() ? 2u : 8u) || size>(mc() ? 65535u : 2020u)) {fail("PLC 应答长度无效");return;}
+            const int length=header+int(size);
+            if (buffer.size()<length) return;
+            if (mc() && buffer.size()!=length) {fail("MC 应答包含多余报文");return;}
+            const auto frame=buffer.first(length);
+            buffer.remove(0,length);
+            if (setupPhase) {
+                const auto error=Plc::finsConfirm(frame,finsClient,finsServer);
+                if (!error.isEmpty()) {fail(error);return;}
+                setupPhase=0;
+                connected();
+                continue;
+            }
+            if (fins() && frame.size()==16 && qFromBigEndian<quint32>(frame.constData()+8)==6 &&
+                qFromBigEndian<quint32>(frame.constData()+12)==0) continue;
+            if (!pending) {fail("收到意外的 FINS 应答");return;}
+            QString value;
+            bool refused=false;
+            auto error=mc() ? Plc::decodeMc(pending->plc,frame,value,&refused)
+                            : Plc::decodeFins(pending->plc,frame,finsClient,finsServer,quint8(transaction),value,&refused);
+            if (!error.isEmpty() && !refused) {fail(error);return;}
+            if (refused && pending->write && pending->key.startsWith("pulse/")) error+="，未写入";
+            finish(value,error);
+        }
+    }
     void receive(const QByteArray &chunk)
     {
         if ((!online && !setupPhase) || chunk.isEmpty()) return;
@@ -440,6 +528,8 @@ public:
             if (!pending) { buffer.clear(); return; }
             QString value,error;
             if (driver->takeResponse(pending->extension.context,buffer,value,error)) finish(value,error);
+        } else if (mc() || fins()) {
+            receiveDirectPlc();
         } else if (s7()) {
             while (buffer.size()>=4) {
                 const int length=word(buffer,2);
@@ -569,7 +659,9 @@ public:
     int minIoInterval=0;
     bool readModifyWrite=false;
     int setupPhase=0, rack=0, slot=1, pduSize=0;
-    QTimer deadline,gap;
+    quint8 finsClient=0,finsServer=0;
+    std::unique_ptr<OpcUaClient> ua;
+    QTimer deadline,gap,uaTimer;
     QByteArray buffer;
     QQueue<Pending> queue;
     std::optional<Pending> pending;
@@ -665,6 +757,9 @@ QVariantMap WorkbenchRuntime::describeAddress(const QString &protocol,const QStr
 QVariantMap WorkbenchRuntime::addressHint(const QString &protocol,const QString &address)
 {
     if(protocol=="modbus-tcp" || protocol=="modbus-rtu" || protocol=="modbus-ascii")return Modbus::describeAddress(address);
+    if(protocol=="mitsubishi-mc")return {{"text","MC 3E 二进制，字地址 D100、W10，位地址 M0、X10。"}};
+    if(protocol=="omron-fins")return {{"text","FINS/TCP 字地址 D100、CIO0，位地址 D100.02、W0.01。"}};
+    if(protocol=="opc-ua")return {{"text","NodeId 示例 ns=2;s=Temperature、ns=2;i=1001。变量类型需与节点一致。"}};
     if(protocol=="panasonic-mewtocol")return {{"text","触点示例 R10A、X0。字区示例 DT0、WR15。"}};
     if(protocol.startsWith("siemens-s7-"))return {{"text",protocol=="siemens-s7-200smart"?"V 区示例 VB0、VW2、VD4、V7.3。":"地址示例 DB1.DBW2、DB1.DBX0.1、MW10。"}};
     return {};
@@ -778,10 +873,16 @@ void WorkbenchRuntime::enqueue(const QString &id,const QString &key,const QVaria
         if (error.isEmpty() && (entry.extension.wire.isEmpty() || entry.extension.wire.size()>maxFrame))
             error=QStringLiteral("协议插件生成了空报文或报文超长");
     }
+    else if (link->mc()) error=Plc::prepareMc(row,link->order,write,input,entry.plc);
+    else if (link->fins()) error=Plc::prepareFins(row,link->order,write,input,entry.plc);
+    else if (link->opcUa()) error=OpcUaClient::prepare(row,write,input,entry.plc);
     else if (link->s7()) error=Plc::prepareS7(row,link->order,write,input,link->pduSize,entry.plc);
     else if (link->mew()) error=Plc::prepareMew(row,link->station,link->order,write,input,entry.plc);
     else error = Modbus::prepare(row,link->order,write,input,entry.request,link->readModifyWrite);
-    if (!error.isEmpty()) {emit variableResult(id,key,write ? "write" : "read",{},error);return;}
+    if (!error.isEmpty()) {
+        if (write && key.startsWith("pulse/") && !error.contains("未写入")) error+="，未写入";
+        emit variableResult(id,key,write ? "write" : "read",{},error);return;
+    }
     entry.queuedAt.start();
     link->queue.enqueue(std::move(entry));
     link->pump();
@@ -811,6 +912,8 @@ void WorkbenchRuntime::startRaw(const QString &id,const QString &key,const QVari
         RawSession session; session.key = key;
         QString error;
         if (!link || !link->online) error = "设备未连接";
+        else if (link->opcUa() || link->mc() || link->fins())
+            error="此设备使用独立协议会话，收发原始报文请使用自由协议 TCP 设备";
         else if (key.isEmpty()) error = "自由协议变量缺少标识";
         else if (rawOwnsTransport(id)) error = "通讯通道已被自由协议占用";
         else if (!rawMarkers(row,session))

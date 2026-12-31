@@ -110,6 +110,13 @@ Item {
         return devices.map(d=>Object.assign({},d,{label:names.get(d.name)>1?d.name+" · "+d.id:d.name}))
     }
     function nameOf(index,missingRoute=""){return index===-1?"全部设备":index===-2?(missingRoute||orphanRoute||"未绑定设备"):deviceChoices[index]?.label||""}
+    function routeSummary(device) {
+        if(!device)return ""
+        const spec=runtime?.protocolOptions?.[device.protocol]
+        if(spec?.opcUa)return "OPC UA · "
+        if(spec?.direct)return device.order+" · "
+        return "站 "+device.station+" · "+device.order+" · "
+    }
     function detailOf(index){
         if(index===-1){
             const missing=store.layout.orphans.size
@@ -314,7 +321,7 @@ Item {
             VarTable {
                 id:table;canConfigure:view.canConfigure;Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumWidth:200
                 theme:view.theme;rows:view.visibleRows;pointStore:store;deviceFilter:view.deviceIndex;orphanDeviceId:view.orphanRoute;selectedKey:view.currentKey;allDevices:view.deviceIndex===-1
-                scopeName:view.nameOf(view.deviceIndex);scopeHint:(view.devices[view.deviceIndex]?"站 "+view.devices[view.deviceIndex].station+" · "+view.devices[view.deviceIndex].order+" · ":"")+view.currentRows.length+" 变量 · "+view.currentRows.filter(r=>r.poll).length+" 轮询";filter:view.filterMode;routeLabel:view.nameOf
+                scopeName:view.nameOf(view.deviceIndex);scopeHint:view.routeSummary(view.devices[view.deviceIndex])+view.currentRows.length+" 变量 · "+view.currentRows.filter(r=>r.poll).length+" 轮询";filter:view.filterMode;routeLabel:view.nameOf
                 onSelectRow:key=>view.selectRow(key)
                 onTogglePoll:key=>view.togglePolling(key)
                 onOpenRaw:key=>view.openRaw(key)

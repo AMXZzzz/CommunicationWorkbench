@@ -23,7 +23,8 @@ struct Profile {
 
     QVariantMap asMap() const {
         return {{"modes",modes},{"port",port},{"slot",slot},{"order",order},{"bits",bits},
-                {"raw",raw},{"serialFirst",serialFirst},{"fixedBits",fixedBits}};
+                {"raw",raw},{"serialFirst",serialFirst},{"fixedBits",fixedBits},
+                {"opcUa",id=="opc-ua"},{"direct",id=="opc-ua" || id=="omron-fins" || id=="mitsubishi-mc"}};
     }
 };
 const QList<Profile> known {
@@ -33,6 +34,9 @@ const QList<Profile> known {
     {"panasonic-mewtocol",{"tcp","serial"},9094,-1,"CDAB"},
     {"siemens-s7-1200",{"tcp"},102,1},
     {"siemens-s7-200smart",{"tcp"},102,0},
+    {"mitsubishi-mc",{"tcp"},5000,-1,"CDAB"},
+    {"omron-fins",{"tcp"},9600,-1,"CDAB"},
+    {"opc-ua",{"tcp"},4840},
     {"raw-tcp",{"tcp"},-1,-1,"ABCD",8,true},
     {"raw-serial",{"serial"},-1,-1,"ABCD",8,true}
 };

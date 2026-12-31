@@ -1,6 +1,8 @@
 #include "readplan.h"
 #include "modbuscodec.h"
 #include "plcprotocol.h"
+#include "mcprotocol.h"
+#include "finsprotocol.h"
 #include <QtEndian>
 #include <algorithm>
 
@@ -26,6 +28,7 @@ QList<Read> plan(const QVariantList &rows,const QString &protocol,const QString 
     QList<Range> ranges;
     const bool modbus = protocol=="modbus-tcp" || protocol=="modbus-rtu" || protocol=="modbus-ascii";
     const bool mew = protocol=="panasonic-mewtocol";
+    const bool mc = protocol=="mitsubishi-mc", fins = protocol=="omron-fins";
     const bool s7 = protocol=="siemens-s7-1200" || protocol=="siemens-s7-200smart";
     // Leave headroom in the smallest supported S7 PDU. MEWTOCOL uses normal frames.
     // Opt-in for validated Modbus register maps only. Other protocols retain exact ranges.
@@ -45,9 +48,11 @@ QList<Read> plan(const QVariantList &rows,const QString &protocol,const QString 
                 p.size=(r.bytes+1)&~1;
                 p.mask=r.registerMask;
             }
-        } else if (mew || s7) {
+        } else if (mew || s7 || mc || fins) {
             Plc::Request r;
-            const auto error=mew ? Plc::prepareMew(row,1,order,false,{},r)
+            const auto error=mc ? Plc::prepareMc(row,order,false,{},r)
+                                 : fins ? Plc::prepareFins(row,order,false,{},r)
+                                 : mew ? Plc::prepareMew(row,1,order,false,{},r)
                                  : Plc::prepareS7(row,order,false,{},240,r);
             if (error.isEmpty() && !r.blockPrefix.isEmpty()) {
                 range.prefix=r.blockPrefix;
@@ -83,7 +88,8 @@ QList<Read> plan(const QVariantList &rows,const QString &protocol,const QString 
         if (group.parts.size()==1) group.parts.clear();
         else {
             group.row["kind"]="Hex";
-            group.row["address"]=first.prefix+QString::number(s7 ? start : start/2);
+            const int radix=mc && (first.prefix=="W" || first.prefix=="ZR") ? 16 : 10;
+            group.row["address"]=first.prefix+QString::number(s7 ? start : start/2,radix).toUpper();
             group.row["byteLength"]=end-start;
         }
         result.append(group);

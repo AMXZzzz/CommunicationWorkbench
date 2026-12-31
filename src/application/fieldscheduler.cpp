@@ -244,15 +244,19 @@ void FieldScheduler::complete(const QString &id, const QString &token, const QSt
     auto &p = it.value();
     p.token.clear();
     const auto ticket = p.ticket;
-    if (p.stage == Pulse::Asserting && error.isEmpty()) {
+    // A qualified UA success (e.g. GoodClamped) can still energize a point.
+    // Schedule the reset, retain the warning and require an actual zero readback.
+    const bool acceptedWithWarning=error.startsWith("OPC UA 已接受写入");
+    if (p.stage == Pulse::Asserting && (error.isEmpty() || acceptedWithWarning)) {
+        p.acceptedWarning=error;
         p.stage = Pulse::Waiting;
         p.due = m_clock.elapsed() + p.duration;
         arm(p.due);
-        emit pulseNotice(id,ticket,"脉冲置位已确认，等待复位");
+        emit pulseNotice(id,ticket,acceptedWithWarning ? error+"，等待复位" : QStringLiteral("脉冲置位已确认，等待复位"));
         return;
     }
     // A competing change can belong to a different writer. Do not clear it on retry.
-    if (p.stage == Pulse::Resetting && !error.isEmpty() && !p.retried && !error.startsWith("读改写冲突")) {
+    if (p.stage == Pulse::Resetting && !error.isEmpty() && !p.retried && !acceptedWithWarning && !error.startsWith("读改写冲突")) {
         p.retried = true;
         p.stage = Pulse::Waiting;
         p.due = m_clock.elapsed() + 200;
@@ -264,10 +268,11 @@ void FieldScheduler::complete(const QString &id, const QString &token, const QSt
     // A local validation failure or explicit protocol rejection is not a lost acknowledgement.
     const bool refused=error.contains("未写入") || error.contains("未发送") ||
         error.startsWith("Modbus 异常码") || error.startsWith("读改写冲突");
-    if (!error.isEmpty() && (asserted || !refused)) guard.uncertain(id,p.row);
+    const auto warning=p.acceptedWarning;
+    if (!warning.isEmpty() || (!error.isEmpty() && (asserted || !refused))) guard.uncertain(id,p.row);
     const auto blocked=guard.blocked(id,p.row);
     m_pulses.erase(it);
-    const auto outcome = error.isEmpty() ? QString() :
+    const auto outcome = error.isEmpty() ? (warning.isEmpty()?QString():warning+" · "+blocked) :
         (asserted ? "脉冲复位未确认：" : "脉冲置位未确认：") + error + (blocked.isEmpty()?QString("，请核对现场"):" · "+blocked);
     emit variableResult(id,ticket,"write",value,outcome);
     arm(0);

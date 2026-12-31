@@ -74,6 +74,7 @@ private:
         enum Stage { Asserting, Waiting, Resetting, Reconnecting } stage = Asserting;
         qint64 due = 0;
         bool retried = false;
+        QString acceptedWarning;
     };
     void pump();
     void arm(qint64 deadline);

@@ -355,6 +355,11 @@ async function checkRemoteLogin(page,password) {
   await signIn();
   await page.click("#logout");
   await page.locator("#login").waitFor();
+  // A subsequent login must rebuild the page even without a browser reload.
+  await signIn();
+  await page.locator(".station .commands").first().waitFor();
+  await page.click("#logout");
+  await page.locator("#login").waitFor();
   await page.reload();
   await signIn();
 }

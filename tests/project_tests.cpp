@@ -21,6 +21,24 @@ class ProjectTests final : public QObject {
             {"variables",QVariantList{variable}},{"lines",QVariantList{}},{"templates",QVariantList{}}};
     }
 private slots:
+    void directDevicePointTypes() {
+        QTemporaryDir root;
+        ProjectStore store(root.filePath("direct.json"));
+        store.load();
+        for (const auto &protocol:QStringList{"mitsubishi-mc","omron-fins","opc-ua"}) {
+            auto data=project(),d=device,v=variable;
+            d["protocol"]=protocol;
+            v["address"]=protocol=="opc-ua"?"ns=1;s=Counter":"D100";
+            data["devices"]=QVariantList{d};
+            data["variables"]=QVariantList{v};
+            QCOMPARE(store.save(data),QString());
+            for (const auto &kind:QStringList{"自由协议","StringFp"}) {
+                v["kind"]=kind;
+                data["variables"]=QVariantList{v};
+                QVERIFY(store.save(data).contains("不支持该变量类型"));
+            }
+        }
+    }
     void bracketNamesStayLiteral() {
         QTemporaryDir root;
         ProjectStore a(root.filePath("line1.json")),b(root.filePath("line[1].json"));

@@ -112,8 +112,8 @@ Item {
         protocolPicker.currentIndex = protocols.indexOf(d.protocol)
         const transport=String(d.transport || "").toLowerCase()
         transportPicker.currentIndex=transport==="serial"?1:transport==="tcp"?2:0
-        const tcp=Endpoints.splitTcpEndpoint(serialEditor ? "" : originalEndpoint)
-        hostField.text=tcp.host;tcpPortField.text=tcp.port
+        const tcp=Endpoints.splitTcpEndpoint(serialEditor ? "" : originalEndpoint,profile)
+        hostField.text=tcp.host+tcp.path;tcpPortField.text=tcp.port
         const serial=serialEditor ? /^([^\s·,]+)(?:\s*[·, ]\s*(\d+)\s+([5-8])([NEOMS])(1\.5|1|2))?$/i.exec(originalEndpoint) : null
         refreshPorts(serial && !serial[1].includes(":") ? serial[1] : "")
         baudPicker.editText=serial?.[2] || "9600"
@@ -160,6 +160,8 @@ Item {
                     if (!d || typeof d.id!=="string" || !d.id.trim() || typeof d.name!=="string" || !d.name.trim() || typeof d.endpoint!=="string" || typeof d.protocol!=="string" || !d.protocol.trim()) throw Error("每条设备需有 ID、名称、协议和端点")
                     const idx=records.findIndex(row=>row.id===d.id)
                     const record={id:d.id,name:d.name,endpoint:d.endpoint,protocol:d.protocol,station:String(d.station ?? "—"),order:String(d.order ?? defaultByteOrder(d.protocol)).toUpperCase(),online:false,state:"未连接"}
+                    if(profiles[d.protocol]?.direct)record.station="1"
+                    if(profiles[d.protocol]?.opcUa)record.order="ABCD"
                     if(!orderField.model.includes(record.order)) throw Error("字节序应为 ABCD、BADC、CDAB 或 DCBA")
                     if(!protocols.includes(record.protocol)) throw Error("不支持的协议：" + record.protocol)
                     if(d.readGapRegisters!==undefined)record.readGapRegisters=d.readGapRegisters
@@ -201,10 +203,10 @@ Item {
             if(profile.slot>=0){
                 if(!rackField.acceptableInput || !slotField.acceptableInput){problem="请填写有效的机架和槽位";return}
                 item.rack=Number(rackField.text);item.slot=Number(slotField.text)
-            }
-            if(!rawEditor && orderField.currentIndex<0){problem="请选择设备字节序";return}
-            item.station=rawEditor ? item.station ?? "—" : stationField.text.trim() || "—"
-            item.order=rawEditor ? item.order || "ABCD" : orderField.currentText
+            }else{delete item.rack;delete item.slot}
+            if(!rawEditor && !profile.opcUa && orderField.currentIndex<0){problem="请选择设备字节序";return}
+            item.station=profile.direct ? "1" : rawEditor ? item.station ?? "—" : stationField.text.trim() || "—"
+            item.order=profile.opcUa ? "ABCD" : rawEditor ? item.order || "ABCD" : orderField.currentText
             if(modbusEditor && readGap.currentIndex>0)item.readGapRegisters=readGap.currentIndex
             else delete item.readGapRegisters
             if(modbusEditor && bitMode.currentIndex===1)item.bitWriteMode="rmw"
@@ -386,11 +388,12 @@ Item {
                                     }
                                     RowLayout {
                                         width:parent.width;height:19;spacing:6
-                                        readonly property bool raw:!!page.profiles[card.record.protocol]?.raw
-                                        Small {text:parent.raw?"传输方式":"站号"}
-                                        Small {Layout.fillWidth:true;text:parent.raw?(page.profiles[card.record.protocol]?.modes[0]==="tcp"?"TCP 客户端":"串口"):card.record.station ?? "—";color:page.theme.ink;font.family:page.theme.mono}
-                                        Small {visible:!parent.raw;text:"字节序"}
-                                        Small {visible:!parent.raw;text:card.record.order ?? "—";color:page.theme.ink;font.family:page.theme.mono}
+                                        readonly property var spec:page.profiles[card.record.protocol]||({})
+                                        readonly property bool showOrder:!spec.raw && !spec.opcUa
+                                        Small {text:parent.spec.opcUa?"会话":parent.spec.raw||parent.spec.direct?"传输方式":"站号"}
+                                        Small {Layout.fillWidth:true;text:parent.spec.opcUa?"匿名 · 无加密":parent.spec.raw||parent.spec.direct?(parent.spec.modes[0]==="tcp"?"TCP 客户端":"串口"):card.record.station ?? "—";color:page.theme.ink;font.family:page.theme.mono}
+                                        Small {visible:parent.showOrder;text:"字节序"}
+                                        Small {visible:parent.showOrder;text:card.record.order ?? "—";color:page.theme.ink;font.family:page.theme.mono}
                                     }
                                     Item { width:1; height:5 }
                                     AbstractButton {
@@ -533,13 +536,13 @@ Item {
                     WorkbenchComboBox { theme:page.theme;id:transportPicker;objectName:"devTransport";Layout.fillWidth:true
                         visible:page.editingMedia.length>1
                         model:["按端点自动识别","串口","TCP"];Accessible.name:"传输方式"}
-                    Small {visible:!page.serialEditor;text:"设备 IP / 主机名"}
+                    Small {visible:!page.serialEditor;text:page.profile.opcUa?"主机及路径":"设备 IP / 主机名"}
                     Field {
                         id:hostField;objectName:"devHost";visible:!page.serialEditor;Layout.fillWidth:true
-                        Accessible.name:"设备 IP 或主机名";placeholderText:"例如 192.168.1.50 或 scanner.local"
+                        Accessible.name:page.profile.opcUa?"主机及路径":"设备 IP 或主机名";placeholderText:page.profile.opcUa?"例如 192.168.1.50/UA/Line":"例如 192.168.1.50 或 scanner.local"
                         onEditingFinished:{
-                            const pasted=Endpoints.splitTcpEndpoint(text)
-                            if(pasted.port && !page.tcpAddress.error){tcpPortField.text=pasted.port;text=pasted.host}
+                            const pasted=Endpoints.splitTcpEndpoint(text,page.profile)
+                            if(pasted.port && !page.tcpAddress.error){tcpPortField.text=pasted.port;text=pasted.host+pasted.path}
                         }
                     }
                     Small {visible:!page.serialEditor;text:"TCP 端口"}
@@ -566,12 +569,12 @@ Item {
                         WorkbenchComboBox { theme:page.theme;id:parityPicker;Layout.preferredWidth:54;model:["N","E","O","M","S"];Accessible.name:"校验位"}
                         WorkbenchComboBox { theme:page.theme;id:stopPicker;Layout.preferredWidth:58;model:["1","1.5","2"];Accessible.name:"停止位"}
                     }
-                    Small {visible:!page.rawEditor;text:"站号"} Field {id:stationField;objectName:"devStation";visible:!page.rawEditor;Layout.fillWidth:true;Accessible.name:"站号"}
+                    Small {visible:stationField.visible;text:"站号"} Field {id:stationField;objectName:"devStation";visible:!page.rawEditor && !page.profile.direct;Layout.fillWidth:true;Accessible.name:"站号"}
                     Small {text:"自动连接"}
                     WorkbenchCheckBox{id:autoLink;objectName:"devAutoConnect";theme:page.theme;text:"打开现场工程时连接此设备"}
-                    Small {visible:!page.rawEditor;text:"字节序"} WorkbenchComboBox { theme:page.theme;id:orderField;objectName:"devByteOrder";visible:!page.rawEditor;model:["ABCD","BADC","CDAB","DCBA"];Layout.fillWidth:true;Accessible.name:"字节序"}
+                    Small {visible:orderField.visible;text:"字节序"} WorkbenchComboBox { theme:page.theme;id:orderField;objectName:"devByteOrder";visible:!page.rawEditor && !page.profile.opcUa;model:["ABCD","BADC","CDAB","DCBA"];Layout.fillWidth:true;Accessible.name:"字节序"}
                     Small {visible:suggestOrder.visible;text:"协议建议"}
-                    Action {id:suggestOrder;visible:!page.rawEditor && orderField.currentText!==page.defaultByteOrder(page.editingProtocol);text:"采用 "+page.defaultByteOrder(page.editingProtocol);onClicked:orderField.currentIndex=orderField.model.indexOf(page.defaultByteOrder(page.editingProtocol))}
+                    Action {id:suggestOrder;visible:orderField.visible && orderField.currentText!==page.defaultByteOrder(page.editingProtocol);text:"采用 "+page.defaultByteOrder(page.editingProtocol);onClicked:orderField.currentIndex=orderField.model.indexOf(page.defaultByteOrder(page.editingProtocol))}
                     Small {visible:page.modbusEditor;text:"寄存器位写入"}
                     WorkbenchComboBox {
                         id:bitMode;objectName:"devBitWriteMode";theme:page.theme;Layout.fillWidth:true

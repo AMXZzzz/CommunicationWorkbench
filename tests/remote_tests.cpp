@@ -5,6 +5,7 @@
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -244,6 +245,7 @@ private slots:
             if(csrf.isEmpty())QTest::qWait(80);
         }
         QVERIFY2(!csrf.isEmpty(),host.readAll().constData());
+        checkBrowserScripts(QUrl(base));
         const auto initial=call("state");
         QCOMPARE(status,200);
         QVERIFY(initial["config"].toObject()["devices"].toArray().isEmpty());
@@ -251,6 +253,12 @@ private slots:
         QCOMPARE(profiles["siemens-s7-1200"].toObject()["slot"].toInt(-1),1);
         QCOMPARE(profiles["siemens-s7-200smart"].toObject()["slot"].toInt(-1),0);
         QCOMPARE(profiles["panasonic-mewtocol"].toObject()["order"].toString(),"CDAB");
+        QCOMPARE(profiles["mitsubishi-mc"].toObject()["port"].toInt(),5000);
+        QCOMPARE(profiles["omron-fins"].toObject()["port"].toInt(),9600);
+        QCOMPARE(profiles["opc-ua"].toObject()["port"].toInt(),4840);
+        QVERIFY(profiles["opc-ua"].toObject()["opcUa"].toBool());
+        for(const auto &key:{"mitsubishi-mc","omron-fins","opc-ua"})
+            QCOMPARE(profiles[key].toObject()["modes"].toArray(),QJsonArray{"tcp"});
         QCOMPARE(profiles["modbus-tcp"].toObject()["port"].toInt(),502);
         QCOMPARE(profiles["raw-tcp"].toObject()["port"].toInt(),-1);
         QVERIFY(!cursor.isEmpty() && !etag.isEmpty());
@@ -259,11 +267,17 @@ private slots:
         const QJsonArray routes{
             QJsonObject{{"RouteId","s7"},{"ProtocolId","siemens-s7-1200"},{"Address","127.0.0.1"}},
             QJsonObject{{"RouteId","mew"},{"ProtocolId","panasonic-mewtocol"},{"Address","127.0.0.1"}},
-            QJsonObject{{"RouteId","ascii"},{"ProtocolId","modbus-ascii"},{"TransportKind","Serial"},{"SerialPort","COM5"}}};
+            QJsonObject{{"RouteId","ascii"},{"ProtocolId","modbus-ascii"},{"TransportKind","Serial"},{"SerialPort","COM5"}},
+            QJsonObject{{"RouteId","mc"},{"ProtocolId","mitsubishi-mc"},{"Address","127.0.0.1"}},
+            QJsonObject{{"RouteId","fins"},{"ProtocolId","omron-fins"},{"Address","127.0.0.1"}},
+            QJsonObject{{"RouteId","ua"},{"ProtocolId","opc-ua"},{"Address","127.0.0.1"},{"EndpointPath","/UA/Line"}}};
         const auto imported=call("action",{{"kind","parseConfigPack"},{"section","devices"},
             {"revision",initial["revision"]},{"text",QString::fromUtf8(QJsonDocument(routes).toJson())}});
         const auto parsed=imported["records"].toArray();
-        QCOMPARE(parsed.size(),3);
+        QCOMPARE(parsed.size(),6);
+        QCOMPARE(parsed.at(3).toObject()["endpoint"].toString(),"127.0.0.1:5000");
+        QCOMPARE(parsed.at(4).toObject()["endpoint"].toString(),"127.0.0.1:9600");
+        QCOMPARE(parsed.at(5).toObject()["endpoint"].toString(),"127.0.0.1:4840/UA/Line");
         QCOMPARE(parsed.at(0).toObject()["slot"].toInt(),1);
         QCOMPARE(parsed.at(0).toObject()["endpoint"].toString(),"127.0.0.1:102");
         QCOMPARE(parsed.at(1).toObject()["order"].toString(),"CDAB");
@@ -331,6 +345,42 @@ private slots:
     }
 
 private:
+    static void checkBrowserScripts(QUrl url)
+    {
+        // The login page and its scripts must load before the browser has a session.
+        QNetworkAccessManager browser;
+        browser.setProxy(QNetworkProxy::NoProxy);
+        auto get=[&](const QString &path){
+            url.setPath(path);
+            QNetworkRequest request{url};
+            request.setTransferTimeout(3000);
+            request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+            auto *reply=browser.get(request);
+            QSignalSpy finished(reply,&QNetworkReply::finished);
+            if(!reply->isFinished())finished.wait(4000);
+            return reply;
+        };
+        auto *page=get("/");
+        QCOMPARE(page->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(),200);
+        QVERIFY(page->rawHeader("Content-Type").startsWith("text/html"));
+        const auto html=QString::fromUtf8(page->readAll());
+        const QRegularExpression script("<script\\b[^>]*\\ssrc\\s*=\\s*[\"']([^\"']+)[\"']",
+                                        QRegularExpression::CaseInsensitiveOption);
+        auto missing=QString::fromUtf8(WORKBENCH_TEST_SCRIPTS).split(',');
+        auto matches=script.globalMatch(html);
+        while(matches.hasNext()){
+            const auto name=matches.next().captured(1);
+            QVERIFY2(missing.removeOne(name),qPrintable("Unexpected or duplicate script: "+name));
+            auto *reply=get("/"+name);
+            QVERIFY2(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()==200,qPrintable(name));
+            QVERIFY2(reply->rawHeader("Content-Type").startsWith("text/javascript"),qPrintable(name));
+            QVERIFY2(!reply->readAll().trimmed().isEmpty(),qPrintable(name));
+        }
+        QVERIFY2(missing.isEmpty(),qPrintable("Missing script tags: "+missing.join(", ")));
+        // index.html exists in the resources but is only served through the root path.
+        QCOMPARE(get("/index.html")->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(),401);
+    }
+
     // Count completed requests at the wire while a client consumes incremental snapshots.
     // Only correctness is gated; host scheduling and machine speed vary across CI workers.
     template<typename Call>

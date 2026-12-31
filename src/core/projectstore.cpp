@@ -98,7 +98,7 @@ QString validate(const QJsonObject &p)
                 return QStringLiteral("配置项目格式有误：") + QString::fromLatin1(key);
         }
     }
-    QSet<QString> devices;
+    QSet<QString> devices,directDevices;
     for (const auto row : p.value("devices").toArray()) {
         const auto d = row.toObject();
         const auto id = d.value("id").toString();
@@ -118,6 +118,9 @@ QString validate(const QJsonObject &p)
                 (protocol!="modbus-tcp" && protocol!="modbus-rtu" && protocol!="modbus-ascii"))
                 return QStringLiteral("设备的寄存器位写入方式无效：")+id;
         }
+        const auto protocol=d.value("protocol").toString().trimmed().toLower();
+        if (protocol=="mitsubishi-mc" || protocol=="omron-fins" || protocol=="opc-ua")
+            directDevices.insert(id);
         devices.insert(id);
     }
     QSet<QString> keys, rawDevices;
@@ -129,6 +132,9 @@ QString validate(const QJsonObject &p)
         if (key.isEmpty() || keys.contains(key) || (!unbound && !devices.contains(device)) || v.value("name").toString().isEmpty())
             return QStringLiteral("变量缺少有效的标识、名称或所属设备");
         keys.insert(key);
+        if (!unbound && directDevices.contains(device) &&
+            (v.value("kind")=="自由协议" || v.value("kind")=="StringFp"))
+            return QStringLiteral("当前协议不支持该变量类型：")+v.value("name").toString();
         if (v.value("kind") == QStringLiteral("自由协议")) {
             if (rawDevices.contains(device)) return QStringLiteral("同一设备存在多条自由协议变量");
             rawDevices.insert(device);

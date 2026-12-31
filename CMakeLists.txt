@@ -1,11 +1,33 @@
 cmake_minimum_required(VERSION 3.22)
-project(CommunicationWorkbench VERSION 1.0.55 LANGUAGES CXX)
+project(CommunicationWorkbench VERSION 1.0.57 LANGUAGES C CXX)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT CommunicationWorkbench)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/out/$<CONFIG>")
+endif()
+
+# Pin the exact OPC UA stack and verify it before running its build scripts.
+include(FetchContent)
+set(UA_BUILD_EXAMPLES OFF CACHE BOOL "")
+set(UA_BUILD_UNIT_TESTS OFF CACHE BOOL "")
+set(UA_ENABLE_PUBSUB OFF CACHE BOOL "")
+set(UA_ENABLE_PUBSUB_INFORMATIONMODEL OFF CACHE BOOL "")
+set(UA_ENABLE_ENCRYPTION OFF CACHE STRING "")
+set(UA_LOGLEVEL 400 CACHE STRING "")
+set(UA_ENABLE_AMALGAMATION OFF CACHE BOOL "")
+set(OPEN62541_VERSION "v1.4.23")
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+FetchContent_Declare(open62541
+    URL https://codeload.github.com/open62541/open62541/tar.gz/refs/tags/v1.4.23
+    URL_HASH SHA256=5e40feef351d5379379b1cad46b7b70d96c2377f641038c174cf5ba6079e6e95
+)
+FetchContent_MakeAvailable(open62541)
+if(MSVC)
+    target_compile_options(open62541-object PRIVATE /utf-8)
 endif()
 
 find_package(Qt6 6.10 REQUIRED COMPONENTS Quick QuickControls2 Network SerialPort HttpServer Widgets Concurrent Sql)
@@ -19,10 +41,13 @@ add_library(workbench_core STATIC
     src/protocols/protocolcatalog.h src/protocols/protocolcatalog.cpp
     src/protocols/modbuscodec.h src/protocols/modbuscodec.cpp
     src/protocols/plcprotocol.h src/protocols/mewtocol.cpp src/protocols/s7protocol.cpp
+    src/protocols/mcprotocol.h src/protocols/mcprotocol.cpp
+    src/protocols/finsprotocol.h src/protocols/finsprotocol.cpp
+    src/protocols/opcuaclient.h src/protocols/opcuaclient.cpp
     src/runtime/workbenchruntime.h src/runtime/workbenchruntime.cpp
 )
 target_include_directories(workbench_core PUBLIC src/core src/protocols src/runtime)
-target_link_libraries(workbench_core PUBLIC Qt6::Core Qt6::Network Qt6::SerialPort)
+target_link_libraries(workbench_core PUBLIC Qt6::Core Qt6::Network Qt6::SerialPort PRIVATE open62541::open62541)
 
 add_library(workbench_application STATIC
     src/application/fieldservice.h src/application/fieldservice.cpp
@@ -142,6 +167,8 @@ endif()
 set(remote_assets
     remote/trend-plot.js remote/trends.js remote/live.js
     remote/index.html remote/app.css remote/app.js remote/shell.js remote/engineering.js remote/settings.js
+    remote/session.js remote/runtime.js remote/forms.js remote/devices.js
+    remote/variables.js remote/raw.js remote/mes.js remote/logs.js
     remote/palettes.js remote/appearance.js remote/endpoints.js remote/monitors.js remote/variable-tooltip.js
     remote/workbench.svg remote/favicon.svg
     remote/wallpapers/blue-collage.png remote/wallpapers/sakura-station.png remote/wallpapers/comet-sky.jpg
@@ -232,6 +259,15 @@ if(WORKBENCH_BUILD_TESTS)
     add_test(NAME workbench_runtime COMMAND workbench_runtime_tests -o "${test_reports}/workbench_runtime.junit.xml,junitxml")
     set_tests_properties(workbench_runtime PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${test_qt_bin}")
 
+    qt_add_executable(workbench_protocol_tests tests/protocol_tests.cpp)
+    target_link_libraries(workbench_protocol_tests PRIVATE workbench_application Qt6::Test open62541::open62541)
+    set_target_properties(workbench_protocol_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>")
+    if(MSVC)
+        target_compile_options(workbench_protocol_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME workbench_protocols COMMAND workbench_protocol_tests -o "${test_reports}/workbench_protocols.junit.xml,junitxml")
+    set_tests_properties(workbench_protocols PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${test_qt_bin}")
+
     # 3. C++ ProjectStore Tests
     qt_add_executable(workbench_project_tests tests/project_tests.cpp)
     target_link_libraries(workbench_project_tests PRIVATE workbench_storage Qt6::Test)
@@ -249,7 +285,13 @@ if(WORKBENCH_BUILD_TESTS)
         target_link_libraries(workbench_remote_tests PRIVATE iphlpapi crypt32)
     endif()
     add_dependencies(workbench_remote_tests CommunicationWorkbench)
-    target_compile_definitions(workbench_remote_tests PRIVATE WORKBENCH_TEST_APP="$<TARGET_FILE:CommunicationWorkbench>")
+    set(test_browser_scripts ${remote_assets})
+    list(FILTER test_browser_scripts INCLUDE REGEX "[.]js$")
+    list(TRANSFORM test_browser_scripts REPLACE "^remote/" "")
+    list(JOIN test_browser_scripts "," test_browser_script_names)
+    target_compile_definitions(workbench_remote_tests PRIVATE
+        WORKBENCH_TEST_APP="$<TARGET_FILE:CommunicationWorkbench>"
+        WORKBENCH_TEST_SCRIPTS="${test_browser_script_names}")
     set_target_properties(workbench_remote_tests PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests/$<CONFIG>"
         QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
@@ -328,6 +370,8 @@ if(WIN32)
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:CommunicationWorkbench>/sdk" "$<TARGET_FILE_DIR:CommunicationWorkbench>/plugins"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/src/protocols/protocolplugin.h" "$<TARGET_FILE_DIR:CommunicationWorkbench>/sdk"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/docs/使用说明.md" "$<TARGET_FILE_DIR:CommunicationWorkbench>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${open62541_SOURCE_DIR}/LICENSE" "$<TARGET_FILE_DIR:CommunicationWorkbench>/open62541-LICENSE.txt"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/docs/协议接入.md" "$<TARGET_FILE_DIR:CommunicationWorkbench>"
         DEPENDS CommunicationWorkbench
         VERBATIM
     )

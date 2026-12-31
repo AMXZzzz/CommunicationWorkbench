@@ -89,7 +89,7 @@ async function run(browser) {
     });
     assert.equal(delta,null);
   }
-  for (const width of [3624,1920,1660,1659,1440,1280,1255,1024,821,820,600,390,360,320]) {
+  for (const width of [3624,1920,1660,1659,1440,1280,1255,1024,821,820,600,568,390,360,320]) {
     await page.setViewportSize({width,height:width===390?844:width===1440?866:720});
     for(const id of ["mes","variables","devices","log","lines","templates","settings"]) {
       await go(id);
@@ -109,6 +109,8 @@ async function run(browser) {
     await wideWorkspace(page,go,push);
     await variableFeedback(page,go,push,dir);
     await soloCards(page,go,push,dir);
+    await directProtocolForms(page,go,push);
+    await sessionReset(page,go,push);
     await page.evaluate(()=>auth(false));
     for (const [width,height] of [[1440,864],[390,844],[320,640],[690,350]]){
       await page.setViewportSize({width,height});
@@ -123,6 +125,97 @@ async function run(browser) {
   assert.deepEqual(actions,[]);
   assert.equal(await page.locator("#notice").innerText(),"");
   console.log("Browser layout checks passed");
+}
+
+// Switch accounts without reloading scripts. Only the first session opens a raw channel.
+async function directProtocolForms(page,go,push){
+  const data=fixture();
+  const profiles={
+    "mitsubishi-mc":{port:5000,order:"CDAB",modes:["tcp"],direct:true},
+    "omron-fins":{port:9600,order:"CDAB",modes:["tcp"],direct:true},
+    "opc-ua":{port:4840,order:"ABCD",modes:["tcp"],direct:true,opcUa:true}
+  };
+  for(const [protocol,p] of Object.entries(profiles)){
+    data.protocols.push(protocol);
+    data.config.devices.push({id:protocol,name:protocol,protocol,endpoint:"localhost:"+p.port,station:"1",order:p.order});
+  }
+  await push({...data,protocolOptions:profiles,revision:17});
+  await go("devices");
+  const saves=[];
+  const respond=route=>{
+    const req=route.request().postDataJSON();
+    if(req.kind==="deviceFormOptions")return route.fulfill({json:profiles[req.protocol]||{modes:["tcp"],order:"ABCD"}});
+    if(req.kind==="inspectAddress")return route.fulfill({json:{text:""}});
+    if(req.kind==="configure"){saves.push(req.records.at(-1));return route.fulfill({json:{}})}
+    return route.fallback();
+  };
+  await page.route("**/api/action",respond);
+  const dlg=page.locator("#dialog");
+  const field=name=>dlg.locator("label").filter({hasText:new RegExp("^"+name)}).locator("input,select");
+  for(const [protocol,p] of Object.entries(profiles)){
+    await page.evaluate(()=>recordForm("devices"));
+    await field("名称").fill(protocol);
+    await field("协议").selectOption(protocol);
+    assert.equal(await field("站号").isVisible(),false);
+    assert.equal(await field("字节序").isVisible(),!p.opcUa);
+    assert.equal(await field("TCP 端口").getAttribute("placeholder"),p.port+"（协议默认）");
+    const host=dlg.locator('[name="tcpHost"]');
+    await host.fill(p.opcUa?"opc.tcp://localhost:14840/UA/Line":"localhost");
+    await field("名称").focus();
+    if(p.opcUa){
+      assert.equal(await host.inputValue(),"localhost/UA/Line");
+      assert.equal(await field("TCP 端口").inputValue(),"14840");
+    }
+    await page.locator("#accept").click();
+    await dlg.waitFor({state:"hidden"});
+    const sent=saves.at(-1);
+    assert.equal(sent.protocol,protocol);
+    assert.equal(sent.endpoint,p.opcUa?"localhost:14840/UA/Line":"localhost:"+p.port);
+    assert.equal(sent.station,"1");
+    assert.equal(sent.order,p.order);
+  }
+  await page.evaluate(()=>recordForm("variables"));
+  await field("名称").fill("温度");
+  for(const protocol of Object.keys(profiles)){
+    await field("所属设备").selectOption(protocol);
+    assert.equal(await field("类型").locator('option[value="自由协议"]').evaluate(opt=>opt.disabled && opt.hidden),true,protocol);
+  }
+  await field("类型").selectOption("Float");
+  await field("地址").fill("ns=2;s=Temperature");
+  await page.locator("#accept").click();
+  await dlg.waitFor({state:"hidden"});
+  assert.equal(saves.at(-1).address,"ns=2;s=Temperature");
+  await page.unroute("**/api/action",respond);
+}
+
+async function sessionReset(page,go,push){
+  const data=fixture();
+  data.config.devices.push({id:"aux",name:"串口",protocol:"raw-serial",endpoint:"COM3"});
+  data.devices.push({id:"aux",online:true,status:"在线"});
+  data.config.variables.push({deviceId:"aux",key:"rx",name:"通道",kind:"自由协议",access:"RAW",poll:false});
+  await push({...data,revision:18});
+  await go("mes");
+  const line=page.getByLabel("选择产线",{exact:true});
+  await line.selectOption("line");
+  await page.locator(".line-param-input").fill("165.5");
+  await go("variables");
+  await page.locator("#write-d0-2").fill("13");
+  await page.getByRole("button",{name:"收发",exact:true}).click();
+  await page.getByRole("button",{name:"返回变量"}).waitFor();
+  await page.route("**/api/logout",r=>r.fulfill({json:{}}));
+  await page.route("**/api/login",r=>r.fulfill({json:{csrf:"second",canConfigure:false,canOperate:false}}));
+  await page.locator("#logout").click();
+  await page.locator("#password").fill("fixture");
+  const request=page.waitForRequest(r=>new URL(r.url()).pathname==="/api/state");
+  await page.locator("#login button").click();
+  assert.equal(new URL((await request).url()).search,"");
+  await page.locator(".variable-table").waitFor();
+  assert.ok(await page.locator("#search").isVisible());
+  assert.equal(await page.locator(".write-cell input").count(),0);
+  await go("mes");
+  assert.equal(await line.inputValue(),"");
+  assert.equal(await page.locator(".line-param-input").inputValue(),"");
+  assert.ok(await page.locator(".line-param-input").isDisabled());
 }
 
 async function mobileReceipt(page,bar){
@@ -428,6 +521,16 @@ async function checkLayout(page,id,width) {
     for(const node of document.querySelectorAll(surfaces.join(","))){
       if(node.clientWidth && node.scrollWidth>node.clientWidth+1)
         problems.push([node.id||node.className||node.tagName,node.scrollWidth,node.clientWidth]);
+    }
+    // Measure both ResizeObserver states synchronously, including a stale nav after rotation.
+    for(const nav of document.querySelectorAll(".flow-heading .flow-nav")){
+      const head=nav.parentElement,initial=nav.hidden;
+      nav.hidden=true;
+      const withoutNav=head.getBoundingClientRect().height;
+      nav.hidden=false;
+      const withNav=head.getBoundingClientRect().height;
+      nav.hidden=initial;
+      if(withNav!==withoutNav)problems.push(["flow heading shifted",withNav,withoutNav]);
     }
     for(const card of document.querySelectorAll(".device-grid>*")){
       if(innerWidth>560 && card.offsetWidth>308)problems.push(["device width",card.offsetWidth]);

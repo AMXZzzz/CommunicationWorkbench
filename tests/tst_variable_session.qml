@@ -649,6 +649,60 @@ TestCase {
         tryCompare(dialog,"visible",false)
         compare(cards.requests,0)
     }
+    function test_direct_tcp_editors_and_pack_roundtrip(){
+        const win=createTemporaryObject(fieldWindow,test,{width:1100,height:800})
+        const cards=findChild(win,"cards"),vars=findChild(win,"vars")
+        const profiles={
+            "mitsubishi-mc":{modes:["tcp"],port:5000,order:"CDAB",direct:true},
+            "omron-fins":{modes:["tcp"],port:9600,order:"CDAB",direct:true},
+            "opc-ua":{modes:["tcp"],port:4840,order:"ABCD",direct:true,opcUa:true}
+        }
+        cards.runtime={protocolOptions:profiles}
+        cards.protocols=Object.keys(profiles)
+        cards.commitRecords=function(records){cards.devices=records;return ""}
+        const dialog=findChild(cards,"devDialog")
+        for(const protocol of cards.protocols){
+            const profile=profiles[protocol]
+            cards.edit(-1)
+            tryCompare(dialog,"opened",true)
+            const item=name=>findChild(dialog.contentItem,name)
+            item("devName").text=protocol
+            const picker=item("devProtocol")
+            picker.currentIndex=cards.protocols.indexOf(protocol)
+            picker.activated(picker.currentIndex)
+            verify(!item("devStation").visible)
+            verify(!item("devTransport").visible)
+            compare(item("devByteOrder").visible,!profile.opcUa)
+            compare(item("devByteOrder").currentText,profile.order)
+            item("devHost").text=profile.opcUa?"opc.tcp://localhost/UA/Line":"localhost"
+            verify(cards.endpointReady)
+            cards.save()
+            tryCompare(dialog,"visible",false)
+            const d=cards.devices[cards.devices.length-1]
+            compare(d.endpoint,"localhost:"+profile.port+(profile.opcUa?"/UA/Line":""))
+            compare(d.station,"1")
+            compare(d.order,profile.order)
+            const pack=Exchange.exportDevice(d,profiles)
+            compare(pack.Address,"localhost")
+            compare(pack.Port,profile.port)
+            if(profile.opcUa)compare(pack.EndpointPath,"/UA/Line")
+            compare(Exchange.device(Exchange.fields(pack),profiles).endpoint,d.endpoint)
+        }
+        cards.edit(2)
+        tryCompare(dialog,"opened",true)
+        compare(findChild(dialog.contentItem,"devHost").text,"localhost/UA/Line")
+        compare(findChild(dialog.contentItem,"devTcpPort").text,"4840")
+        dialog.close()
+        tryCompare(dialog,"visible",false)
+        const editor=findChild(vars,"variableEditor")
+        editor.runtime=cards.runtime
+        editor.showFor(null,true,2)
+        tryCompare(editor,"opened",true)
+        verify(!findChild(editor.contentItem,"variableType").model.includes("自由协议"))
+        const v=record("temp","Float","ns=2;s=Temperature")
+        compare(Exchange.variable(Exchange.fields(Exchange.exportVariable(v))).address,v.address)
+        editor.close()
+    }
     function test_bit_write_mode_is_per_device_and_survives_transfer(){
         const win=createTemporaryObject(fieldWindow,test,{width:1100,height:800})
         const cards=findChild(win,"cards")

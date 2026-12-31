@@ -63,6 +63,9 @@ var chapters = [
                         ["panasonic-mewtocol", "TCP / 串口", "9094 / 串口", "CDAB", "站号 1–99 十进制，含 BCC 校验"],
                         ["siemens-s7-1200", "TCP", "102", "ABCD", "默认机架 0、槽位 1，COTP+PDU 协商"],
                         ["siemens-s7-200smart", "TCP", "102", "ABCD", "默认机架 0、槽位 0，V 区自动映射 DB1"],
+                        ["mitsubishi-mc", "TCP", "5000", "CDAB", "三菱 MC 3E 二进制直连，端口须与 PLC 开放设置一致"],
+                        ["omron-fins", "TCP", "9600", "CDAB", "欧姆龙 FINS/TCP 直连，握手自动分配节点号"],
+                        ["opc-ua", "TCP", "4840", "—", "支持 opc.tcp://主机:端口/路径，匿名、无加密，仅用于可信隔离网络"],
                         ["raw-tcp / raw-serial", "TCP / 串口", "自定义", "—", "自由协议原始报文收发（扫码枪/称重仪等）"]
                     ]
                 }
@@ -112,6 +115,9 @@ var chapters = [
                         ["Modbus 保持寄存器位", "400001.3、holding:0.3", "选 Bool，位号 0–15。设备默认用 FC22 掩码写，可在设备属性中选择 FC03 + FC06 读改写。读值变化时取消，最后一次读取和写入之间仍可能覆盖其他来源的改动。"],
                         ["松下 MEWTOCOL 字", "DT100、LD0、FL0、WR15、WX0、WY0", "DT/LD/FL/SV/EV 用 RD/WD；WX/WY/WR/WL 用 RCC/WCC"],
                         ["松下 MEWTOCOL 位", "R10A、R10.10、X0、Y3、L1F、T0、C0", "末位为十六进制位号（0–F），X/T/C 只读"],
+                        ["三菱 MC 3E", "D100、W10、M0、X1A", "D/R/M 地址按十进制，W/X/Y/B 按十六进制。位设备选 Bool，X 只读"],
+                        ["欧姆龙 FINS/TCP", "D100、CIO0、D100.02、W0.01", "支持 D、CIO、W、H、A。点号后为十进制位号 0–15，位地址选 Bool"],
+                        ["OPC UA 节点", "ns=2;s=Temperature、ns=2;i=1001", "字符串标识保留大小写，数字标识用 i。数据类型应与节点一致，ByteString 选 Hex"],
                         ["西门子 S7 DB 块", "DB1.DBX0.0、DB1.DBB4、DB1.DBW2、DB1.DBD12", "支持 X(位)/B(字节)/W(字)/D(双字)"],
                         ["西门子 S7 过程区", "M0.1、MW10、MD20、I0.0、Q0.1、VB0、VW2", "I 区只读；200-SMART 的 V 区自动映射至 DB1"]
                     ]

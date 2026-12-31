@@ -816,6 +816,8 @@ Response RemoteAccess::handle(const QHttpServerRequest &r,Deferred &defer,Stream
     }
     if (r.method() == Method::Get &&
         (path == "/" || path == "/app.js" || path == "/app.css" || path == "/shell.js" || path == "/engineering.js" || path=="/settings.js" ||
+         path=="/session.js" || path=="/runtime.js" || path=="/forms.js" || path=="/devices.js" ||
+         path=="/variables.js" || path=="/raw.js" || path=="/mes.js" || path=="/logs.js" ||
          path=="/palettes.js" || path=="/appearance.js" || path=="/endpoints.js" || path=="/monitors.js" || path=="/variable-tooltip.js" || path=="/live.js" || path=="/trend-plot.js" || path=="/trends.js" ||
          path=="/workbench.svg" || path=="/favicon.svg" ||
          path=="/wallpapers/blue-collage.png" || path=="/wallpapers/sakura-station.png" || path=="/wallpapers/comet-sky.jpg" ||

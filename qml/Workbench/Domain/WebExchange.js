@@ -120,7 +120,15 @@ function device(d,profiles) {
     const id=required(d.routeId,"设备 ID"), protocol=required(d.protocolId,"设备协议")
     const profile=profiles?.[protocol]
     let endpoint
-    if(transport==="serial"){
+    if(profile?.direct){
+        if(transport!=="tcp")throw Error(protocol+" 仅支持 TCP")
+        const host=required(d.address,"设备地址")
+        const path=profile.opcUa && d.endpointPath ? d.endpointPath : ""
+        if(path && (!path.startsWith("/") || Endpoints.splitTcpEndpoint(host,profile).path))throw Error("OPC UA 路径无效或重复")
+        const address=Endpoints.tcpFields(profile,host+path,d.port)
+        if(address.error)throw Error(id+" · "+address.error)
+        endpoint=address.endpoint
+    }else if(transport==="serial"){
         const parity={none:"N",even:"E",odd:"O",mark:"M",space:"S"}[String(d.parity||"None").toLowerCase()]
         if(!parity)throw Error("串口校验位无效："+id)
         const stop={one:"1",onepointfive:"1.5",two:"2","1":"1","1.5":"1.5","2":"2"}[String(d.stopBits||"1").toLowerCase()]
@@ -135,6 +143,8 @@ function device(d,profiles) {
     }
     const result={id:id,name:d.name||id,protocol:protocol,transport:transport,endpoint:endpoint,station:d.station||"1",
             order:d.byteOrder||profile?.order||"ABCD",minIoIntervalMs:d.minIoIntervalMs??(transport==="serial"?15:0)}
+    if(profile?.direct)result.station="1"
+    if(profile?.opcUa)result.order="ABCD"
     if (profile?.slot>=0) {
         result.rack=d.rack??0
         result.slot=d.slot??profile.slot
@@ -162,6 +172,7 @@ function exportDevice(d,profiles) {
         const address=Endpoints.tcpFields(profile,endpoint,"")
         if(address.error)throw Error(d.name+" · "+address.error)
         row.Address=address.host;row.Port=Number(address.port)
+        if(address.path)row.EndpointPath=address.path
     }
     if(d.rack!==undefined)row.Rack=d.rack
     if(d.slot!==undefined)row.Slot=d.slot

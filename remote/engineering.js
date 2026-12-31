@@ -12,7 +12,7 @@ function deviceOptions() {
       d.protocol +
       " · " +
       d.endpoint +
-      (!isRawProtocol(d.protocol) && d.station && d.station !== "—" ? " · 站 " + d.station : ""),
+      deviceStation(d),
   );
   return state.config.devices.map((d, i) => [
     d.id,
@@ -657,26 +657,12 @@ function templateApplyButton(template){
 }
 const selectedItem={lines:"",templates:""};
 
-const stationProtocols={
-  "modbus-tcp":"Modbus TCP","modbus-rtu":"Modbus RTU","modbus-ascii":"Modbus ASCII",
-  "siemens-s7-1200":"S7-1200","siemens-s7-1500":"S7-1500","panasonic-mewtocol":"MEWTOCOL",
-  "raw-tcp":"Raw TCP","raw-serial":"Raw Serial"
-};
-function stationConnection(device,missing=false) {
-  const detail=node("span",null,"station-link");
-  if(device) {
-    let endpoint=(device.endpoint||"").trim();
-    if(device.transport?.toLowerCase()==="serial" || /^COM\d+\b/i.test(endpoint)){
-      endpoint=endpoint.split("·")[0].trim();
-      if(device.station!=null && device.protocol!=="raw-serial")endpoint+=" · 站 "+device.station;
-    }
-    detail.title=[device.name,device.protocol,device.endpoint].filter(Boolean).join(" · ");
-    detail.dataset.protocol=device.protocol||"";
-    detail.append(icon("devices"),node("span",stationProtocols[device.protocol]||device.protocol,"mono"),node("span",endpoint,"mono"));
-  } else {
-    detail.append(node("span",missing?"设备已移除":"未绑定设备",missing?"bad":"muted"));
-  }
-  return detail;
+function resetEngineeringSelection(){
+  selectedItem.lines="";
+  selectedItem.templates="";
+}
+function selectConfigLine(id){
+  selectedItem.lines=id;
 }
 
 function stationPreview(card, station, number, device, points, edit) {

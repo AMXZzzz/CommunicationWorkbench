@@ -24,7 +24,7 @@
   <a href="#构建与部署">源码构建</a>
 </p>
 
-**CommunicationWorkbench** 帮助自动化工程师通过网口或串口读写 PLC 变量、调试扫码枪、排查通讯故障。支持 [Modbus、松下 MEWTOCOL、西门子 S7 和自由协议](docs/使用说明.md#支持协议与寻址)。
+**CommunicationWorkbench** 帮助自动化工程师通过网口或串口读写 PLC 变量、调试扫码枪、排查通讯故障。支持 [Modbus、松下 MEWTOCOL、西门子 S7、自由协议](docs/使用说明.md#支持协议与寻址) 和 [三菱 MC、欧姆龙 FINS、OPC UA](docs/协议接入.md)。
 
 - **点表复用**　工站、报警和 C# 扩展共用变量，电脑和手机看同一条产线。
 - **现场排障**　点击工站读数，直接查看对应设备、寄存器地址和更新时间。
@@ -146,7 +146,7 @@ public sealed class SpeedMonitor : Extension
 <details>
 <summary>编译、测试与制作安装包</summary>
 
-在 Windows x64 上准备 MSVC、CMake 3.22+、Qt 6.10+ 和 .NET SDK 10 或 11。Qt 组件包括 Quick、QuickControls2、Network、SerialPort、WebSockets、HttpServer、Widgets 和 Concurrent。首次构建会还原 Roslyn 依赖，插件测试需要 Node.js 18+。
+在 Windows x64 上准备 MSVC（C/C++）、CMake 3.22+、Python 3、Qt 6.10+ 和 .NET SDK 10 或 11。Qt 组件包括 Quick、QuickControls2、Network、SerialPort、WebSockets、HttpServer、Widgets 和 Concurrent。首次构建会还原 Roslyn 依赖并下载校验 open62541 v1.4.23 的源码，插件测试需要 Node.js 18+。离线构建可通过 `-DFETCHCONTENT_SOURCE_DIR_OPEN62541=本地源码绝对路径` 指定已解压的同版本源码。
 
 仓库预设使用 Visual Studio 2026。将下面的 Qt 路径换成本机安装目录。仅构建 Qt 现场功能时，配置命令可加 `-DWORKBENCH_CSHARP=OFF`。
 
